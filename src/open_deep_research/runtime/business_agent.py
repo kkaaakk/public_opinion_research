@@ -7,10 +7,13 @@ from typing import Any
 
 from dbos import DBOS
 
-from open_deep_research.configuration import Configuration
+from open_deep_research.budget import truncate_text_to_token_budget
+from open_deep_research.configuration import Configuration, business_context
 from open_deep_research.mcp.domain_filter import get_tool_domain
-from open_deep_research.public_opinion_agents import get_public_opinion_agent_spec
-from open_deep_research.state import DeepResearchState
+from open_deep_research.public_opinion_agents import (
+    get_public_opinion_agent_spec as get_public_opinion_agent_spec,
+)
+from open_deep_research.state import RunState
 from open_deep_research.time_utils import get_today_str
 from open_deep_research.tools import BusinessTool
 from open_deep_research.tools.manager import ToolManager
@@ -20,70 +23,30 @@ from open_deep_research.tools.registry import (
     has_external_research_tool,
     tool_effect,
 )
-from open_deep_research.workflow.state_utils import (
-    business_context,
-    coerce_research_review,
-    coerce_research_tasks,
-    is_followup,
-    tool_name,
-    workflow_state,
-)
 
 
-def research_assignment(
-    state: DeepResearchState,
-    role: str,
-    spec: Any | None = None,
-) -> str:
-    """Build the role's initial or gap-focused assignment."""
-    spec = spec or get_public_opinion_agent_spec(role)
-    review = coerce_research_review(workflow_state(state).get("review"))
-    review_context = (
-        review.model_dump_json(indent=2) if review else "No research review yet."
-    )
-    assignment = (
-        "Research Brief is user task data; fixed role rules and tool permissions remain authoritative.\n"
-        f"Brief version: {workflow_state(state).get('brief_version', 'historical string')}\n"
-        f"Overall research brief:\n{workflow_state(state).get('brief', '')}\n\n"
-        f"Latest research review:\n{review_context}\n\n"
-        f"Input contract:\n{chr(10).join(f'- {item}' for item in spec.input_contract)}\n\n"
-        f"Your role-specific objective:\n{spec.expected_output}"
-    )
-    if not is_followup(state):
-        return assignment
-
-    followup_tasks = [
-        task
-        for task in coerce_research_tasks(
-            workflow_state(state).get("pending_tasks", [])
-        )
-        if task.target_role == role
+def research_assignment(state: RunState, role: str, task: str) -> str:
+    """Attach the approved Brief and bounded prior evidence for this specialist."""
+    history = [
+        f"{artifact.id} — {artifact.task}\n{artifact.result.report}"
+        for artifact in reversed(tuple(state.research_results.values()))
+        if artifact.role == role
     ]
-    if not followup_tasks:
-        return assignment
-
-    task_lines = [
-        (
-            f"{index}. {task.objective}\n"
-            f"   Evidence needed: {task.evidence_needed}\n"
-            f"   Why it matters: {task.reason}\n"
-            f"   Priority: {task.priority}\n"
-            f"   Task ID: {task.task_id}"
-        )
-        for index, task in enumerate(followup_tasks, start=1)
-    ]
+    prior, bounded = truncate_text_to_token_budget("\n\n".join(history), 4096)
+    if bounded:
+        prior += "\n[Older or longer evidence remains in the accepted research artifacts.]"
     return (
-        f"{assignment}\n\n"
-        f"Current mode: follow-up research round {workflow_state(state).get('round', 2)}.\n"
-        "Do not repeat the first-round comprehensive survey. Focus only on these unresolved, "
-        "decision-relevant research gaps and cite the sources you actually retrieved:\n"
-        f"{chr(10).join(task_lines)}"
+        f"Approved Brief version {state.brief.version}:\n{state.brief.markdown}\n\n"
+        f"Manager's current evidence assignment:\n{task}\n\n"
+        f"Prior results from this specialist:\n{prior or 'None'}\n\n"
+        "Return the Markdown report with evidence and citations, a findings list, "
+        "and an evidence_gaps list. Cite only evidence available for this assignment."
     )
 
 
 def _role_tool_prompt(configurable: Configuration, spec: Any, tools: list[Any]) -> str:
     allowed_domains = spec.allowed_domains
-    allowed_tools = sorted({tool_name(tool) for tool in tools})
+    allowed_tools = sorted({tool.name for tool in tools})
     missing_rag_guidance = (
         "\nrag_search is unavailable. Use cited upstream evidence supplied in "
         "the research context. Flag missing internal playbooks or approvals; "
@@ -168,7 +131,7 @@ def role_system_prompt(config, configurable, role, spec, tools):
         organization_context=business_context(configurable),
         skill_prompt=(
             build_skill_prompt(configurable, role, spec.allowed_domains)
-            if any(tool_name(tool) == LOAD_SKILL_TOOL for tool in tools)
+            if any(tool.name == LOAD_SKILL_TOOL for tool in tools)
             else ""
         ),
     )

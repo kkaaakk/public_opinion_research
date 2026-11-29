@@ -13,8 +13,9 @@ from open_deep_research.web.run_data import (
     role_deliverables,
     stage_budget,
 )
-from open_deep_research.workflow.dbos_config import VERSION
-from open_deep_research.workflow.python_state import ANALYSIS_ROLES
+from open_deep_research.workflow.dbos_config import MANAGER_JOURNAL_VERSIONS, VERSION
+
+_HISTORICAL_ANALYSIS_ROLES = ("risk_assessment", "response_strategy")
 
 
 def execution_view(
@@ -121,7 +122,7 @@ def execution_calls(store, run_id, version, offset, limit):
 
 def stage_errors(client, run_id, version):
     """Read safe error summaries from failed native business workflows."""
-    if version == VERSION:
+    if version in MANAGER_JOURNAL_VERSIONS:
         error = client.get_event(run_id, "failure", 0)
         return [error] if error else []
     failed = client.list_workflows(
@@ -142,7 +143,7 @@ def stage_errors(client, run_id, version):
 
 def stage_results(client, run_id, version):
     """Read the new Run and relay, or project retained native historical results."""
-    if version != VERSION:
+    if version not in MANAGER_JOURNAL_VERSIONS:
         return _historical_stage_results(client, run_id)
     stages = client.get_event(run_id, "completed_stages", 0) or []
     current = client.get_event(run_id, "current_stage", 0) or ""
@@ -171,6 +172,7 @@ def stage_results(client, run_id, version):
             *(name for name, _ in stages),
             *(f"{report['role']}_agent" for report in reports),
             *(["research_review"] if delivery.get("review") else []),
+            *(["report_agent"] if version == VERSION and delivery.get("review") else []),
         ],
         "current_step": current,
         "role_reports": reports,
@@ -208,7 +210,7 @@ def _historical_stage_results(client, run_id):
         stages = client.get_event(workflow.workflow_id, "completed_stages", 0) or {}
         other_stages.extend(stages.items())
         if workflow.name == "por.research":
-            for role in ANALYSIS_ROLES:
+            for role in _HISTORICAL_ANALYSIS_ROLES:
                 result = client.get_event(workflow.workflow_id, f"analysis:{role}", 0)
                 if result is None:
                     continue

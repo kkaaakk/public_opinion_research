@@ -7,7 +7,6 @@ from open_deep_research.public_opinion_agents import (
     PUBLIC_OPINION_AGENT_SPECS,
     get_public_opinion_agent_spec,
 )
-from open_deep_research.state import agents_reducer
 
 
 # 验证注册表只包含当前精简角色。
@@ -22,25 +21,20 @@ def test_public_opinion_agent_registry_has_compact_roles() -> None:
 
 # 验证历史角色配置映射到当前角色体系。
 def test_legacy_public_opinion_roles_are_mapped_to_compact_roles() -> None:
-    """Old seven-agent role configs remain compatible."""
+    """Supported public evidence aliases resolve to a single specialist."""
     config = Configuration(
         business_scenario="public_opinion_risk",
         enabled_business_agents=[
             "news_intelligence",
             "social_sentiment",
             "internal_knowledge",
-            "fact_verification",
             "competitor_impact",
-            "compliance_risk",
-            "pr_strategy",
         ],
     )
 
     assert config.enabled_business_agents == [
         "public_signal",
         "internal_knowledge",
-        "risk_assessment",
-        "response_strategy",
     ]
 
 
@@ -65,41 +59,3 @@ def test_each_public_opinion_agent_owns_prompt_contract_and_policy() -> None:
         assert "<Execution Strategy>" in prompt
         assert "<Output Schema>" in prompt
         assert spec.expected_output in prompt
-
-
-# 验证角色状态合并保持每个角色的报告隔离。
-def test_agents_reducer_keeps_reports_by_role() -> None:
-    """Role updates cannot overwrite another role's report."""
-    current = {
-        "public_signal": {"report": "old public report"},
-        "risk_assessment": {"report": "old risk report"},
-    }
-    update = {
-        "public_signal": {"report": "new public report"},
-        "response_strategy": {"report": "new response report"},
-    }
-
-    merged = agents_reducer(current, update)
-
-    assert merged["public_signal"]["report"] == (
-        "old public report\n\n--- Additional role research report ---\nnew public report"
-    )
-    assert merged["risk_assessment"]["report"] == "old risk report"
-    assert merged["response_strategy"]["report"] == "new response report"
-
-
-def test_role_reports_override_previous_run() -> None:
-    """A new research phase replaces prior formal reports instead of merging them."""
-
-    merged = agents_reducer(
-        {
-            "public_signal": {"report": "OLD_REPORT"},
-            "risk_assessment": {"report": "STALE_REPORT"},
-        },
-        {
-            "type": "override",
-            "value": {"public_signal": {"report": "NEW_REPORT"}},
-        },
-    )
-
-    assert merged == {"public_signal": {"report": "NEW_REPORT"}}

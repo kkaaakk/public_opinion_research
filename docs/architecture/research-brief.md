@@ -18,7 +18,7 @@ flowchart TD
   B -->|AI revision| V["Bounded model call in por.run"]
   V --> B
   B -->|approve current version| M["Lock Brief and start Manager"]
-  M --> A["Evidence, Review, follow-up, risk and strategy"]
+  M --> A["Evidence collection, Review and approved report"]
   A --> R["Bounded report and native Event"]
   R --> F["por.finalize → por.events"]
 ~~~
@@ -180,15 +180,16 @@ matching release; they are not migrated or replayed by this release.
 
 ## Review and reporting
 
-The Manager dispatches Review after enabled evidence producers respond. Gaps
-carry forward when an assignment produces no evidence. Deterministic round
-and dependency gates govern further calls and report generation.
+The Manager reviews completed evidence and chooses any follow-up assignments.
+When it finishes collecting, it sends a structured Review to Report Agent.
+The app binds that Review to the accepted evidence version. Report Agent draws
+on the full approved Brief, current research, organization context and revision
+feedback. It combines analysis, risk assessment and response strategy in Markdown.
 
-`por.run` synthesizes the report from the complete approved Brief, accepted
-role reports, analyses and latest Review. A bounded `por.llm` call supplies
-Markdown. The application validates its structure and appends unresolved
-evidence gaps. The Finalizer can apply an authorized root rewind while the
-relay keeps the original Stream and Run ID. [Result delivery](agent-loop.md#交付与执行状态)
+The Manager reads the candidate and returns its structured final decision.
+The root checks the approval, evidence version, Review and report structure
+before publishing. The Finalizer applies authorized recovery on the original
+Run ID and the relay retains its Stream. [Research and delivery](agent-loop.md#研究复核与终稿)
 
 ## Deployment and rollback
 

@@ -25,7 +25,7 @@ AGENT = PublicOpinionAgentSpec(
         "No internal company fact may be assumed unless provided by upstream RAG evidence.",
     ),
     output_schema=(
-        "Role and scope.",
+        "Assignment scope and evidence coverage.",
         "Queries and tools used, including platform keyword variants, Actor IDs, cost caps and run status.",
         "Public signal timeline with concrete dates.",
         "Social evidence: representative notes, videos, posts or comments with platform, URL, published_at, author, content excerpt, interaction counts as returned, and record type (post or comment).",
@@ -68,7 +68,6 @@ AGENT = PublicOpinionAgentSpec(
         "Summarize confidence and gaps without making final legal or PR recommendations.",
     ),
     handoff_policy=(
-        "Pass claims, representative evidence, source URLs, observed indicators and confidence notes to risk_assessment.",
-        "Pass monitoring keywords and public narrative themes to response_strategy.",
+        "Give the Manager decision-relevant findings, citations, confidence and remaining evidence gaps.",
     ),
 )

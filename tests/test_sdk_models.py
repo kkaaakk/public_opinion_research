@@ -55,6 +55,85 @@ def _chat_text(request, *, content, finish="stop"):
     return body
 
 
+def test_deepseek_chat_native_agent_tool_and_final_output_wire_contract(monkeypatch):
+    from open_deep_research.runtime.sdk_runtime import MeteredModel
+    from open_deep_research.state import ManagerResult
+    from open_deep_research.workflow.manager import ReportAssignment
+
+    model_ref = "deepseek:deepseek-flash"
+    requests = []
+    review = {
+        "research_complete": True,
+        "confirmed_findings": ["Cited date"],
+        "unresolved_claims": [],
+        "conflicts": [],
+        "research_gaps": [],
+    }
+    markdown = "# Brief\nVerified facts.\n\n## Action\nReview the timing."
+
+    def respond(request):
+        assert request.url.path.endswith("/chat/completions")
+        body = json.loads(request.content)
+        requests.append(body)
+        if len(requests) == 1:
+            assert body["response_format"] == {"type": "json_object"}
+            [function] = [tool["function"] for tool in body["tools"]]
+            assert function["strict"] is False and function["name"] == "report_agent"
+            schema = function["parameters"]
+            assert "review" in schema["properties"]
+            assert set(schema["$defs"]["ResearchReview"]["properties"]) == set(review)
+            reply = _chat_text(request, content=None, finish="tool_calls")
+            reply["choices"][0]["message"].update(
+                reasoning_content="Synthetic reasoning fixture.",
+                tool_calls=[{
+                    "id": "call-report",
+                    "type": "function",
+                    "function": {
+                        "name": "report_agent",
+                        "arguments": json.dumps({"review": review, "feedback": None}),
+                    },
+                }],
+            )
+        elif len(requests) == 2:
+            assert not body.get("tools") and not body.get("response_format")
+            assert "Cited date" in json.dumps(body["messages"])
+            reply = _chat_text(request, content=markdown)
+        else:
+            assert len(requests) == 3 and body["response_format"] == {"type": "json_object"}
+            assert any(
+                item.get("reasoning_content") == "Synthetic reasoning fixture."
+                for item in body["messages"]
+            )
+            assert {"role": "tool", "tool_call_id": "call-report", "content": markdown} in body["messages"]
+            reply = _chat_text(
+                request,
+                content=json.dumps({"approved": True, "report_id": "candidate", "reason": "Reviewed"}),
+            )
+        return httpx2.Response(200, json=reply)
+
+    _mock_http(monkeypatch, respond)
+
+    async def scenario():
+        async with sdk_models.sdk_model(model_ref) as provider:
+            model = MeteredModel(provider, model_ref)
+            report = Agent(name="report_agent", model=model, instructions="Write Markdown.")
+            agent = Agent(
+                name="manager",
+                model=model,
+                output_type=ManagerResult,
+                tools=[report.as_tool(
+                    "report_agent", "Draft a report", parameters=ReportAssignment, max_turns=1
+                )],
+            )
+            return await Runner.run(
+                agent, "Verify the incident", max_turns=3,
+                run_config=RunConfig(tracing_disabled=True),
+            )
+
+    result = asyncio.run(scenario())
+    assert result.final_output == ManagerResult(approved=True, report_id="candidate", reason="Reviewed")
+
+
 def test_openai_plan_and_review_validate_and_bill_each_structured_attempt(monkeypatch):
     brief = "# Scope\n\n## Objective\nVerify recall claims and document independent evidence."
     payloads = iter(
@@ -63,15 +142,10 @@ def test_openai_plan_and_review_validate_and_bill_each_structured_attempt(monkey
             {"action": "ready", "questions": [], "brief_md": brief},
             {
                 "research_complete": False,
-                "next_tasks": [
-                    {
-                        "task_id": "notice",
-                        "objective": "Find notice",
-                        "target_role": "public_signal",
-                        "evidence_needed": "Official recall notice",
-                        "reason": "Verify date",
-                    }
-                ],
+                "confirmed_findings": [],
+                "unresolved_claims": ["Date unknown"],
+                "conflicts": [],
+                "research_gaps": ["Official recall notice"],
             },
         ]
     )
@@ -114,7 +188,7 @@ def test_openai_plan_and_review_validate_and_bill_each_structured_attempt(monkey
         )
     assert decision.brief_md == brief and used["total_tokens"] == 30
     assert (
-        review.next_tasks[0].priority == "medium" and review_usage["model_calls"] == 1
+        review.research_gaps == ["Official recall notice"] and review_usage["model_calls"] == 1
     )
     assert [identity for identity, _ in receipts] == [1, 2, 3]
     assert [usage["total_tokens"] for _, usage in receipts] == [15, 15, 15]
@@ -264,7 +338,7 @@ def test_retry_admission_sees_consumed_budget_and_never_sends_rejected_attempt(
         )
 
     _mock_http(monkeypatch, respond)
-    cfg = Configuration(budget_enabled=True, max_model_calls=2)
+    cfg = Configuration(budget_enabled=True, max_model_calls=4)
     with budget_capture() as used, model_budget_admission(cfg, dict):
         with pytest.raises(ModelBudgetExceeded):
             asyncio.run(

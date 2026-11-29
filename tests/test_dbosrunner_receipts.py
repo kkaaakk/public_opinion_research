@@ -50,7 +50,7 @@ def test_finished_receipt_retries_control_only(
     run = case.create()
     done = case.wait(run, lambda r: r["events_complete"])
     assert injected and done["status"] == "completed", done["error"]
-    assert done["usage"]["model_calls"] == 18 and done["usage"]["total_tokens"] == 203
+    assert done["usage"]["model_calls"] == 16 and done["usage"]["total_tokens"] == 199
     assert sum(len(m.calls) for m in case.models) == 4
     assert case.calls == {"public_signal": 1, "internal_knowledge": 1}
     events = case.client.read_events(run["run_id"], "alice", 0, 1000)
@@ -89,11 +89,11 @@ def test_failed_generations_keep_the_final_report_reservation(native_case, monke
 
     install_inference(monkeypatch, infer)
 
-    async def invalid_plan(state, config):
+    async def invalid_plan(messages, config, usage):
         await generate_text("openai:invalid-plan", "brief")
 
     monkeypatch.setattr(engine.intake, "plan_research", invalid_plan)
-    case.cfg["configurable"].update(max_model_calls=10, reserve_final_report_call=True)
+    case.cfg["configurable"].update(max_model_calls=12)
     run = case.create()
 
     def observed(generation):
@@ -130,7 +130,7 @@ def test_parallel_models_share_run_limit_and_final_report_reservation(native_cas
     from open_deep_research.llm.generation import generate_text
 
     case = native_case
-    case.cfg["configurable"].update(max_model_calls=10, reserve_final_report_call=True)
+    case.cfg["configurable"].update(max_model_calls=11)
     run = case.create(approval=True)
     paused = case.wait(run, lambda r: r["status"] == "awaiting_approval")
     assert paused["usage"]["model_calls"] == 8
@@ -157,7 +157,7 @@ def test_parallel_models_share_run_limit_and_final_report_reservation(native_cas
         )
         token = execution.stage_context.set(scope)
         try:
-            if reserve:
+            if reserve == budget.MANAGER_REPORT_RESERVE:
                 await asyncio.to_thread(barrier.wait, 10)
 
             await generate_text("openai:shared-budget", "request")
@@ -167,10 +167,11 @@ def test_parallel_models_share_run_limit_and_final_report_reservation(native_cas
         finally:
             execution.stage_context.reset(token)
 
-    handles = [DBOS.start_workflow(inference, True) for _ in range(2)]
+    handles = [DBOS.start_workflow(inference, budget.MANAGER_REPORT_RESERVE) for _ in range(2)]
     assert sorted(h.get_result() for h in handles) == [False, True]
-    assert invoked == [True]
-    assert DBOS.start_workflow(inference, False).get_result()
-    assert not DBOS.start_workflow(inference, False).get_result()
-    assert invoked == [True, False]
-    assert case.client.get(run["run_id"], "alice")["usage"]["model_calls"] == 10
+    assert invoked == [budget.MANAGER_REPORT_RESERVE]
+    assert DBOS.start_workflow(inference, budget.REPORT_AUDIT_RESERVE).get_result()
+    assert DBOS.start_workflow(inference, 0).get_result()
+    assert not DBOS.start_workflow(inference, 0).get_result()
+    assert invoked == [budget.MANAGER_REPORT_RESERVE, budget.REPORT_AUDIT_RESERVE, 0]
+    assert case.client.get(run["run_id"], "alice")["usage"]["model_calls"] == 11

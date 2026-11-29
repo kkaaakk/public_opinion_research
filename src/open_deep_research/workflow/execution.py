@@ -223,18 +223,18 @@ class StageContext:
     generation: int
     config: Any
     initial_usage: dict
-    reserve_report: bool = True
+    reserve_report: int = 0
     expires_at: float | None = None
-    research_round: int = 1
+    max_model_output_tokens: int | None = None
+    estimated_model_input_tokens: int | None = None
     ordinals: dict = field(default_factory=dict)
     unsettled: bool = False
 
-    def for_tool(self, name, call_id, round_):
+    def for_tool(self, name, call_id):
         return replace(
             self,
-            stage_id=f"{self.run_id}:{name}:{digest(call_id)[:16]}:{round_}",
+            stage_id=f"{self.run_id}:{name}:{digest(call_id)[:16]}",
             name=name,
-            research_round=round_,
             ordinals={},
         )
 

@@ -3,7 +3,7 @@
 
 Model requests use SDK Usage and share the same physical admission and receipt
 policy. This module also owns model/tool/search limits, token budgets, warnings,
-degradation reasons, and per-stage budget deltas for the State reducers.
+degradation reasons, and per-stage accounting notes.
 """
 
 from __future__ import annotations
@@ -31,7 +31,9 @@ TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens")
 TOKEN_DETAIL_FIELDS = ("input_token_details", "output_token_details")
 BUDGET_LIST_FIELDS = ("budget_warnings", "degradation_reasons")
 SEARCH_TOOL_NAMES = {"web_search", "rag_search"}
-MIN_MODEL_CALLS_PER_RESEARCH_UNIT = 2
+REPORT_AUDIT_RESERVE = 1
+MANAGER_REPORT_RESERVE = 2
+RESEARCH_RESERVE = 3
 
 # Per-tool-call attribution for model calls executed *inside* a tool (e.g. per-URL
 # webpage summarization in ``tavily_search``).  Model attempts and provider tokens
@@ -50,6 +52,10 @@ class ModelBudgetExceeded(RuntimeError):
     """Reject a nested model attempt before its provider request starts."""
 
 
+class DeliveryReserveReached(ModelBudgetExceeded):
+    """The remaining allowance is reserved for delivery."""
+
+
 # Cross-Agent admission uses the existing request row lock for one atomic
 # check-and-insert. A blocked call closes that transaction before sleeping, so
 # it holds neither a pool connection nor the row lock while another Agent's
@@ -62,12 +68,14 @@ MODEL_BILL_POLL_SECONDS = 0.5
 def require_physical_model_budget(config, baseline, actual, *, reserve_report):
     """Check paid attempts, including prior failures and outstanding receipts."""
     total = merge_budget_usage(baseline, actual)
-    if is_over_model_budget(config, total) or not can_spend_model_call(
-        config, total, reserve_final_report_call=reserve_report
+    if is_over_model_budget(config, total):
+        raise ModelBudgetExceeded("Physical call receipts exhausted the research budget")
+    if (
+        not can_spend_model_call(config, total, reserve_report=reserve_report)
+        or remaining_input_tokens(config, total, reserve_report=reserve_report) == 0
+        or remaining_output_tokens(config, total, reserve_report=reserve_report) == 0
     ):
-        raise ModelBudgetExceeded(
-            "Physical call receipts exhausted the research budget"
-        )
+        raise DeliveryReserveReached("Remaining model allowance is reserved for report delivery")
 
 
 def model_bill(db, run_id, *, config=None, generation=None):
@@ -157,7 +165,8 @@ def compose_run_usage(initial, model_charges, tool_counts, notes=None):
 
 
 def start_model_attempt(
-    scope, workflow_id, executor_id, call_id, bounds=None, *, wait_seconds=None
+    scope, workflow_id, executor_id, call_id, bounds=None, *,
+    estimated_input_tokens=None, wait_seconds=None,
 ):
     """Admit one physical model attempt after any in-flight token bill settles.
 
@@ -215,6 +224,26 @@ def start_model_attempt(
                         actual,
                         reserve_report=scope.reserve_report,
                     )
+                output_limit = (bounds or {}).get("output_tokens")
+                total = merge_budget_usage(scope.initial_usage, actual)
+                input_remaining = remaining_input_tokens(
+                    config, total, reserve_report=scope.reserve_report
+                )
+                if input_remaining is not None and (estimated_input_tokens or 0) > input_remaining:
+                    if scope.reserve_report:
+                        raise DeliveryReserveReached("Model input would consume the delivery reserve")
+                    raise ModelBudgetExceeded("Model input exceeds the remaining allowance")
+                output_remaining = remaining_output_tokens(
+                    config, total, reserve_report=scope.reserve_report
+                )
+                if output_remaining is not None and output_limit is not None and output_limit > output_remaining:
+                    if estimated_input_tokens is None:
+                        # Direct bounded generation (e.g. Brief and RAG query
+                        # rewrite) keeps its provider contract.
+                        if scope.reserve_report:
+                            raise DeliveryReserveReached("Model output would consume the delivery reserve")
+                        raise ModelBudgetExceeded("Model output would exceed the remaining allowance")
+                    output_limit = output_remaining
                 reservation = dict(
                     bounds or {},
                     generation=generation,
@@ -222,6 +251,8 @@ def start_model_attempt(
                     executor=executor_id,
                     epoch=getattr(workflow, "recovery_attempts", None),
                 )
+                if output_limit is not None:
+                    reservation["output_tokens"] = output_limit
                 db.execute(
                     text(
                         "INSERT INTO por_domain.model_attempts(run_id,id,stage_id,reservation) "
@@ -229,7 +260,7 @@ def start_model_attempt(
                     ),
                     dict(keys, stage=scope.stage_id, reservation=dumps(reservation)),
                 )
-                return keys["id"]
+                return keys["id"], output_limit
 
         # The transaction above is closed before sleeping. A blocked caller
         # holds neither a pool connection nor the request row lock. Check the
@@ -279,17 +310,22 @@ async def begin_model_call(model_ref, max_output_tokens):
         resolve_context_capacity(model_ref), scope.config.context_capacity_tokens or 0
     )
     bounds = {"input_tokens": capacity, "output_tokens": max_output_tokens or capacity}
-    call_id, cancellation = await owned_io(
+    (call_id, output_limit), cancellation = await owned_io(
         start_model_attempt,
         scope,
         DBOS.workflow_id,
         DBOS.executor_id,
         scope.call_id("model"),
         bounds,
+        estimated_input_tokens=scope.estimated_model_input_tokens,
     )
     if cancellation is not None:
         await end_model_call(call_id, {})
         raise cancellation
+    if scope.estimated_model_input_tokens is not None:
+        scope.max_model_output_tokens = (
+            output_limit if max_output_tokens is not None or scope.config.max_output_tokens is not None else None
+        )
     return call_id
 
 
@@ -325,8 +361,7 @@ def model_budget_admission(
 ) -> Iterator[None]:
     """Guard nested generation with this role's own projection.
 
-    This is a local fast check over one Role's snapshot: it reserves the final
-    report call so analysis and compression cannot consume it. It never claims
+    This is a local fast check over one role's snapshot. It never claims
     the Run-wide ceiling, which only :func:`start_model_attempt` enforces across
     parallel Agents.
     """
@@ -334,7 +369,14 @@ def model_budget_admission(
     baseline_capture = _BUDGET_CAPTURE.get()
 
     def admit(prior_attempts: dict[str, Any]) -> None:
+        from open_deep_research.workflow.execution import stage_context
+
         projected = usage()
+        scope = stage_context.get()
+        if scope is not None:
+            # The atomic physical admission has a complete bill, including
+            # work from interrupted attempts. Keep the caller's cancellation check.
+            return
         active_capture = _BUDGET_CAPTURE.get()
         if active_capture is not None and active_capture is not baseline_capture:
             # Tool/report subcaptures are merged into the role only on exit;
@@ -342,7 +384,7 @@ def model_budget_admission(
             projected = merge_budget_usage(projected, active_capture)
         projected = merge_budget_usage(projected, prior_attempts)
         if is_over_model_budget(configurable, projected) or not can_spend_model_call(
-            configurable, projected, reserve_final_report_call=True
+            configurable, projected, reserve_report=RESEARCH_RESERVE
         ):
             raise ModelBudgetExceeded(
                 "Nested model budget exhausted; final report reserve retained."
@@ -614,17 +656,14 @@ def remaining_model_calls(
     configurable: Configuration,
     usage: Any,
     *,
-    reserve_final_report_call: bool = False,
+    reserve_report: int = 0,
 ) -> int | None:
     """Return the remaining model-call allowance, or None when unlimited."""
     limit = configurable.max_model_calls
     if not configurable.budget_enabled or limit is None:
         return None
 
-    reserve = (
-        1 if reserve_final_report_call and configurable.reserve_final_report_call else 0
-    )
-    return max(0, limit - reserve - normalize_budget_usage(usage)["model_calls"])
+    return max(0, limit - reserve_report - normalize_budget_usage(usage)["model_calls"])
 
 
 # 判断剩余预算能否再调用模型，可额外为最终报告预留一次调用。
@@ -632,11 +671,11 @@ def can_spend_model_call(
     configurable: Configuration,
     usage: Any,
     *,
-    reserve_final_report_call: bool = False,
+    reserve_report: int = 0,
 ) -> bool:
     """Return whether another model call can be made."""
     remaining = remaining_model_calls(
-        configurable, usage, reserve_final_report_call=reserve_final_report_call
+        configurable, usage, reserve_report=reserve_report
     )
     return remaining is None or remaining > 0
 
@@ -692,20 +731,6 @@ def filter_tool_calls_for_budget(
             skipped.append(tool_call)
 
     return allowed, skipped
-
-
-# 返回还可启动的研究单元数量；未限制时返回 None。
-def available_research_unit_slots(
-    configurable: Configuration, usage: Any
-) -> int | None:
-    """Return how many new researcher subgraphs can start, or None when unlimited."""
-    if not configurable.budget_enabled or configurable.max_model_calls is None:
-        return None
-
-    current = normalize_budget_usage(usage)["model_calls"]
-    reserve = 1 if configurable.reserve_final_report_call else 0
-    remaining = max(0, configurable.max_model_calls - reserve - current)
-    return remaining // MIN_MODEL_CALLS_PER_RESEARCH_UNIT
 
 
 # 模型准入只受模型调用与令牌上限约束，工具次数耗尽不得阻断模型请求。
@@ -831,21 +856,44 @@ def truncate_text_to_token_budget(text: str, token_budget: int) -> tuple[str, bo
 
 
 # 读取可用输入令牌余额；未设置上限时返回 None。
-def remaining_input_tokens(configurable: Configuration, usage: Any) -> int | None:
+def remaining_input_tokens(
+    configurable: Configuration, usage: Any, *, reserve_report: int = 0
+) -> int | None:
     """Return remaining input tokens, if the user configured that budget."""
     if not configurable.budget_enabled or configurable.max_input_tokens is None:
         return None
-    return configurable.max_input_tokens - normalize_budget_usage(usage)["input_tokens"]
+    reserve = 0
+    if reserve_report:
+        from open_deep_research.llm.context import resolve_context_capacity
+
+        # Allow a full Manager context for scheduling and audit. The Report
+        # Agent can bound source excerpts independently of its Brief and Review.
+        cfg = configurable
+        manager_input = resolve_context_capacity(cfg.research_model, cfg.context_capacity_tokens)
+        report_input = min(32768, resolve_context_capacity(cfg.final_report_model, cfg.context_capacity_tokens))
+        reserve = manager_input
+        if reserve_report >= MANAGER_REPORT_RESERVE:
+            reserve += report_input
+        if reserve_report >= RESEARCH_RESERVE:
+            reserve += manager_input
+    return max(0, configurable.max_input_tokens - normalize_budget_usage(usage)["input_tokens"] - reserve)
 
 
 # 读取可用输出令牌余额；未设置上限时返回 None。
-def remaining_output_tokens(configurable: Configuration, usage: Any) -> int | None:
+def remaining_output_tokens(
+    configurable: Configuration, usage: Any, *, reserve_report: int = 0
+) -> int | None:
     """Return remaining output tokens, if the user configured that budget."""
     if not configurable.budget_enabled or configurable.max_output_tokens is None:
         return None
-    return (
-        configurable.max_output_tokens - normalize_budget_usage(usage)["output_tokens"]
-    )
+    reserve = 0
+    if reserve_report:
+        reserve = configurable.research_model_max_tokens
+        if reserve_report >= MANAGER_REPORT_RESERVE:
+            reserve += configurable.final_report_model_max_tokens
+        if reserve_report >= RESEARCH_RESERVE:
+            reserve += configurable.research_model_max_tokens
+    return max(0, configurable.max_output_tokens - normalize_budget_usage(usage)["output_tokens"] - reserve)
 
 
 # 将各项用量、上限、预警和降级原因整理为报告中的预算摘要。

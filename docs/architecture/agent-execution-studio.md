@@ -21,10 +21,10 @@
 | `timestamp` 和 `observed_at` | 公开事件时间和生产者记录的事实时间。 |
 | `unit_id`、`execution_id`、`step` | 阶段、执行实例和名称。 |
 | `sdk_event` | 经过筛选的调用身份、状态和已观察用量。 |
-| `research_review`、`research_followup` | Review 结果及实际补研轮次。 |
+| `research_review` | 与证据版本绑定的最终 Review。补研按独立取证调用显示。历史 Run 继续显示已记录的 `research_followup`。 |
 | `agent_report`、`report` | 已产生的阶段报告和最终报告。 |
 | `settlement`、`usage`、`run_status`、`done` | 清算、用量、Run 状态和本代次交付。 |
 
 刷新后先读快照和持久前缀，再从最后一个完整序号订阅。断线后保留相同游标，丢弃残帧。等待交互时切换到快照轮询。连接结束后重新核对 Run 快照。历史交付完成要求当前代次终态、非待清算、`events_complete` 为真且没有待应用重试。
 
-工具活动只展示服务端公开的元数据。报告内容及来源由已保留阶段产物提供。 [运行状态与架构](agent-loop.md#交付与执行状态)
+工具活动只展示服务端公开的元数据。报告内容及来源由已保留阶段产物提供。 [运行状态与架构](agent-loop.md#研究复核与终稿)

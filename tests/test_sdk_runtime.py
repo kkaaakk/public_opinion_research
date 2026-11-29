@@ -97,7 +97,7 @@ class _SDKFixture:
 
     def __init__(
         self, role="public_signal", *, model=None, tools=None, config=None,
-        initial_budget=None, research_round=1, task_id=None,
+        initial_budget=None, task_id=None,
     ):
         self.role = role
         self.config = config or Configuration(research_model="openai:fixture")
@@ -112,7 +112,7 @@ class _SDKFixture:
             organization_context="fixture organization",
         )
         self.harness = SDKContextHarness(
-            role=role, task_id=task_id or role, research_round=research_round,
+            role=role, task_id=task_id or role,
             config=self.config, runtime_config=cfg,
         )
         self.budget = RunBudget(initial_budget or {})
@@ -134,7 +134,7 @@ class _SDKFixture:
             self.budget.delta = usage
             with model_budget_admission(self.config, self.budget.projected):
                 result = await self.harness.run(
-                    self.agent, task, max_turns=self.config.max_react_tool_calls
+                    self.agent, task, max_turns=self.config.specialist_max_turns
                 )
         capture_budget_usage(usage)
         return SimpleNamespace(report=result.final_output, budget=usage)
@@ -351,7 +351,7 @@ def test_explicit_tool_failure_status_is_retained(kind):
     ("limits", "initial_calls", "expected_calls"),
     [
         ({"max_model_calls": 5}, 5, 0),
-        ({"max_model_calls": 2}, 0, 1),
+        ({"max_model_calls": 4}, 0, 1),
         ({"max_input_tokens": TOKENS.input_tokens}, 0, 1),
     ],
     ids=["before-first-request", "final-report-reserve", "token-ceiling"],

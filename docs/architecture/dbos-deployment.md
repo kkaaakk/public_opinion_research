@@ -1,6 +1,6 @@
 # DBOS 部署、数据库和恢复
 
-当前应用版本为 `por-manager-v1`，由 `workflow/dbos_config.py:VERSION` 固定，并同时用于入队与 Executor 配置。SDK Runtime 版本为 `sdk-manager-v1`。新环境使用 `--initialize-only`，旧环境先盘点并排空。 [执行架构](agent-loop.md) · [可靠性验收](../audits/dbos-architecture-closeout.md#故障验收清单)
+当前应用版本为 `por-manager-v2`，由 `workflow/dbos_config.py:VERSION` 固定，并同时用于入队与 Executor 配置。SDK Runtime 版本为 `sdk-manager-v2`。新环境使用 `--initialize-only`，旧环境先盘点并排空。 [执行架构](agent-loop.md) · [可靠性验收](../audits/dbos-architecture-closeout.md#故障验收清单)
 
 ## Local setup
 
@@ -88,12 +88,12 @@ PostgreSQL/DBOS。Web 准入可接受本次 Run 的 RAG 开关，模型、预算
 
 ## 应用版本切换
 
-`por-manager-v1` 只执行同版本 journal。`por-resume-v1`、`por-role-recovery-v1`、`por-native-history-v1` 及其前代都需要匹配发行版完成控制、恢复和终态交付。终态历史可以继续通过 Run API 读取。旧版本的角色 Workflow、原生结果与 Stream 仍属于历史记录。
+`por-manager-v2` 只执行同版本 journal。`por-manager-v1`、`por-resume-v1`、`por-role-recovery-v1`、`por-native-history-v1` 及其前代都需要匹配发行版完成控制、恢复和终态交付。终态历史可以继续通过 Run API 读取。旧版本的角色 Workflow、原生结果与 Stream 仍属于历史记录。
 
 1. 停止旧版新 Run 准入，保留旧 API 和 Executor。用其版本处理排队、研究、澄清、审批以及已接受的重试与取消。历史 Run 的回执有疑问时，在匹配版本核对。
 2. 以 `--migration-check` 盘点根、子 Workflow、Finalizer 和 relay。已经交付失败终态并决定停止恢复的旧 relay 可在保留 Stream 后，用匹配版 DBOSClient 对该 relay 做原生取消。完成后确认进程退出，并备份同一时点的 `por_dbos` 与 `por_domain`。
 3. 启动同版本的新 Executor/API。模式检查会拒绝不兼容的未结束 Workflow。此切换沿用现有业务 schema。此前仍有 `units` 的历史部署按已有归档迁移处理。 [业务 schema 迁移](../audits/dbos-domain-simplification.md)
-4. 回滚时先停止新准入，再由匹配 `por-manager-v1` 的 Executor 处理本版已接纳的 Run。旧版只恢复匹配其版本的 journal，切换后的记录随同对应环境保留。
+4. 回滚时先停止新准入，再由匹配 `por-manager-v2` 的 Executor 处理本版已接纳的 Run。旧版只恢复匹配其版本的 journal，切换后的记录随同对应环境保留。
 
 旧终态 Run 的版本、报告、交付前缀和领域账本都保留。用户不能在新版本重开旧 journal。需要重新研究时以新请求和新键接纳。Executor 恢复中应继续使用原版本与原 Executor ID，只有确认旧进程停止后才复用 ID。
 
@@ -128,7 +128,15 @@ uv run por inspect $runId --json
 uv run por report $runId --output .tmp/manager-acceptance.md
 ~~~
 
-Smoke 使用 `config.smoke.yaml` 的一轮研究、Tavily 和三个启用角色，不启动 RAG 或插件。配置预算为 96 次模型、20 次工具、10 次搜索，输入和输出上限为 800,000 和 80,000 tokens，保留最终报告调用。页面摘要会消耗模型预算，使用窄主题控制成本。需要验证内部知识、并行取证和社媒时，在独立的正式验收环境使用 `config.yaml`，准备相应本地索引、插件和凭据。后续调整预算时保留正式报告额度。
+Smoke 使用 `config.smoke.yaml`、Tavily、Public Signal 和 Report Agent。Manager 按证据决定补研，研究配置关闭 RAG 和插件。配置预算为 96 次模型、20 次工具、10 次搜索，输入和输出上限为 800,000 和 80,000 tokens，保留派工、报告和最终审核额度。页面摘要会消耗模型预算，使用窄主题控制成本。需要验证内部知识、并行取证和社媒时，在独立的正式验收环境使用 `config.yaml`，准备相应本地索引、插件和凭据。正式验收时核对引用、风险评估、响应方案、Review 的证据版本和最终审核的报告 ID。
+
+部署自定义 YAML 时改用 `manager_max_turns` 和 `specialist_max_turns`，移除固定补研轮次和原单次报告预留开关。`enabled_business_agents` 只列取证角色。Report Agent 固定装配。
+
+有只读数据库访问的验收者可核对根 Workflow 持久化的审核事实。输出只包含审核决定和证据版本。
+
+~~~powershell
+.venv/Scripts/python.exe -c "import json,sys; from open_deep_research.workflow.dbos_config import native_client; result=native_client().retrieve_workflow(sys.argv[1]).get_result(); print(json.dumps({'report_approval': result['report_approval'], 'research_version': result['review']['research_version']}, ensure_ascii=False))" $runId
+~~~
 
 Web 使用另一个终端构建和启动，访问 FastAPI 输出的地址并在工作台配置已有操作者令牌。开发模式可改用 `npm --prefix frontend run dev` 与同一 API。
 
@@ -138,7 +146,7 @@ npm --prefix frontend run build
 uv run deep-research-web
 ~~~
 
-正常顺序为入队、图片与 Plan、可选澄清、Brief 审批、取证、Review 与必要补研、风险、策略、报告、SSE 完成。`por status` 查看阶段和交付水位，`por inspect` 查看根 Step、调用账本和脱敏事件，Executor 的标准日志用于定位错误。确认 `status=completed`、`settlement=settled`、`events_complete=true`，浏览器断线重连后核对报告和终态。使用 History 检查同一 Run，核对来源、证据缺口和实际用量。
+正常顺序为入队、图片与 Plan、可选澄清、Brief 人工审批、Manager 取证及必要补研、Review、Report Agent 起草或修订、Manager 审核和 SSE 完成。`por status` 查看阶段和交付水位，`por inspect` 查看根 Step、调用账本和脱敏事件，Executor 的标准日志用于定位错误。确认 `status=completed`、`settlement=settled`、`events_complete=true`，浏览器断线重连后核对报告和终态。使用 History 检查同一 Run，核对来源、证据缺口和实际用量。
 
 工作台的停止按钮提交取消。启用 Web API 后，也可用已有的 HTTP CLI。`PUBLIC_OPINION_API_TOKEN` 由用户的现有部署环境提供。
 

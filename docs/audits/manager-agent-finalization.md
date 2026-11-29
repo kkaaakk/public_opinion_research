@@ -169,3 +169,54 @@ Python 有效行按 `tokenize` 的实际语法 token 覆盖的非空物理行统
 - GitHub 首轮离线 CI 暴露了取消与 DBOS 所有权撤销的竞态，以及迁移后预算夹具的字段边界。根现在在本地排空后通知 Finalizer，最终确认基于原生记录的 Executor。预算用例继续核对已计入的模型次数与输入 tokens。本地定向复验 46 项通过。
 - 本地未执行全量 pytest、PostgreSQL 集成、跨 Executor 进程故障注入矩阵、真实模型、Tavily、Apify、社媒或 RAG 全量质量评测。固定旧进程身份、供应商回执、生产队列容量和真实业务质量留待后续验收。 [验收命令](../architecture/dbos-deployment.md#人工验收)
 - 旧版本的应用、Executor、Event/Stream 与已完成输出需要按历史窗口保留。切换前排空并核对旧 journal，新版本的历史投影不会触发旧执行。保守切点拒绝一些含后缀保护调用的人工 rewind，账本核对或从新请求开展研究仍依照部署流程。 [切换与故障恢复](../architecture/dbos-deployment.md#应用版本切换)
+
+
+## 第 03 轮 · Manager 接管报告与审核
+
+本轮基于 Draft PR #77 的 `4a6514f69c0e977d6f92a3ca4419bfcb500d322a`。主分支核对点为 `a51ff58abf5eac6eb8d0cea47cd13b1b732aefd9`。沿用 `codex/manager-agent-finalization`。前文记录第 02 轮用于对照的执行路径。
+
+研究阶段由 Manager 和三个专业 Agent 组成。Manager 的 SDK Tool 参数承载任务、最终 Review 和修改意见。Report Agent 在既有 `por.manager_tool` Step 内读取已接受的研究，并保存候选全文及其版本关联。Manager 的原生模型 Step 保存最终结构化输出所用的响应。SDK 重放时再次解析 `ManagerResult`，并与重新接受的候选、Review 和证据版本核对。根负责发出已审核报告及预算摘要。 [执行链和工具契约](../architecture/agent-loop.md)
+
+`state.py` 改为五字段 `RunState` 和角色专用产物。删除了 `workflow/python_state.py`、`workflow/state_utils.py`、`workflow/research.py`，以及固定补研轮次、独立 Review、风险与策略 Agent 和根层的独立报告推理。旧 journal 使用原版运行。两代 Manager journal 的历史仍由原生根 Event 和 relay 索引读取。 [版本切换](../architecture/dbos-deployment.md#应用版本切换)
+
+协调调用沿用 `coordination=True`。实际预算仍在请求行锁内检查并入账，工具准入即消耗额度。取证留下后续 Manager 派工、报告生成和审核的模型调用及 Token 余量。Report Agent 留出审核额度。SDK 调用的输出上限受账本余额约束，输入准入使用应用的 Token 估算，账本按供应商实际用量结算。子 Harness 的清算和受保护回执查回沿用原路径。
+
+锁定版 SDK 的 `Agent.as_tool(parameters=...)` 直接声明结构化输入。HTTP 替身用生产 Chat 适配器检验 DeepSeek JSON 模式、嵌套 Review 参数、工具回复和 reasoning 回传。兼容在请求层处理，SDK Runner 根据原生 `output_type` 解析业务结构。真实 DeepSeek 服务、实际检索和研究质量由人工验收。 [DeepSeek JSON 模式](https://api-docs.deepseek.com/guides/json_mode/) · [DeepSeek 工具调用](https://api-docs.deepseek.com/guides/tool_calls/)
+
+RAG 的 dataset-v1 冻结摘要为 `b0017ecb387d3ba9ef918e1f05096e9211fde3d7352211467aeeab86b910f82d`。`test/tool` 的评测指纹前后均为 `3ec90d0e158adee4f5a99b890ef8f89dd1f1fd9f33e3cc5d7cf5e70a4da03fef`。本地记录目录没有匹配的正式结果，本轮未启动真实评测。该指纹检查覆盖直接 RAG 工具的内容与配置。Manager 的任务规划和证据判断由独立业务验收覆盖。
+
+### 代码量和分支统计
+
+有效 Python 行沿用前文的 `tokenize` 口径。分支点由 AST 统计条件、循环、异常分支、match 分支、逻辑短路和推导式。Manager 主链包括 State、预算、根 Workflow、交易、规划、Manager、报告及相关 SDK Harness 和工具执行模块。测试统计 `tests/` 下的 Python，Web 统计 `frontend/src/` 的 TS、TSX、CSS。文档统计 `docs/`、README 和 AGENTS 的非空 Markdown 行。
+
+| 范围 | 基线 | 本轮 | 变化 |
+| --- | ---: | ---: | ---: |
+| 后端生产 Python 有效行 | 19,498 | 18,854 | −644 |
+| 后端生产 Python 分支点 | 3,238 | 3,153 | −85 |
+| Manager 主链 Python 有效行 | 4,471 | 3,986 | −485 |
+| Manager 主链 Python 分支点 | 840 | 748 | −92 |
+| Web 源码非空行 | 7,320 | 7,325 | +5 |
+| 测试 Python 有效行 | 23,761 | 23,660 | −101 |
+| 业务配置 YAML 非空行 | 203 | 194 | −9 |
+| 文档 Markdown 非空行 | 9,860 | 9,902 | +42 |
+
+### 离线验证
+
+完整离线套件运行如下。使用 `PYTHON_DOTENV_DISABLED=1`、`OPENAI_AGENTS_DISABLE_TRACING=1` 和 socket guard。SQLite 测试使用真实 DBOS journal、DBOSRunner、Runner 与 SSE relay，PG 账本、模型和供应商通过受控替身。
+
+~~~powershell
+uv sync --extra dev --locked --python 3.11
+.venv/Scripts/python.exe -m pytest --disable-socket --allow-unix-socket --allow-hosts=127.0.0.1,::1 -q --tb=short --disable-warnings -r fs
+.venv/Scripts/python.exe -m ruff check --select E,F,I --ignore E501 src/open_deep_research tests/conftest.py (Get-ChildItem tests/test_*.py | ForEach-Object { $_.FullName })
+.venv/Scripts/python.exe -m compileall -q src/open_deep_research tests
+.venv/Scripts/python.exe scripts/export_web_openapi.py
+npm --prefix frontend run api:types
+npm --prefix frontend run typecheck
+npm --prefix frontend run lint
+npm --prefix frontend run build
+git diff --check
+~~~
+
+完整离线回归 916 通过、0 失败。Windows 跳过 2 项 POSIX 信号用例，166 项集成用例仅收集。拒绝交付和预算的定向复验 9 项通过，SDK 适配、压缩、历史投影和持久准入的定向复验 27 项通过。两次定向复验均包含在全量结果中。锁定环境、Ruff、编译、OpenAPI 导出、前端类型生成、TypeScript、ESLint、Vite 构建及差异空白检查通过。Plan / Report 合成 fixture 各两次通过。Windows 的进程终止用例在解除本机进程权限限制后通过。
+
+验收参见部署文档。真实 DeepSeek、Tavily、Apify 和本地企业检索的整链验收，以及真实 PostgreSQL 合同和本机 Langfuse 连通性仍需独立执行。 [人工验收](../architecture/dbos-deployment.md#人工验收)

@@ -13,7 +13,6 @@ from sdk_model_support import Reply, install_sequence
 
 from open_deep_research.budget import (
     append_budget_summary,
-    available_research_unit_slots,
     budget_capture,
     budget_from_sdk_usage,
     budget_usage_with_reason,
@@ -28,6 +27,7 @@ from open_deep_research.budget import (
     is_over_budget,
     is_over_model_budget,
     merge_budget_usage,
+    remaining_model_calls,
     truncate_text_to_token_budget,
 )
 from open_deep_research.configuration import Configuration
@@ -36,7 +36,7 @@ from open_deep_research.llm.generation import (
     generate_structured,
     generate_text,
 )
-from open_deep_research.state import Summary, runtime_reducer
+from open_deep_research.state import Summary
 
 
 # 构造带指定令牌元数据的测试消息。
@@ -271,9 +271,9 @@ def test_parallel_agent_deltas_reduce_once():
 
     state: dict = {}
     for delta in (researcher_a, researcher_b, supervisor):
-        state = runtime_reducer(state, {"budget": delta})
+        state = merge_budget_usage(state, delta)
 
-    budget = state["budget"]
+    budget = state
     assert budget["model_calls"] == 3
     assert budget["input_tokens"] == 35
     assert budget["output_tokens"] == 7
@@ -369,22 +369,21 @@ def test_filter_tool_calls_skips_after_search_budget():
 
 
 # 验证计算研究单元余额时为最终报告预留模型调用。
-def test_available_research_units_reserves_final_report_call():
+def test_research_admission_preserves_three_delivery_calls():
     configurable = Configuration(
         budget_enabled=True,
         max_model_calls=5,
-        reserve_final_report_call=True,
     )
 
-    assert available_research_unit_slots(configurable, {"model_calls": 2}) == 1
-    assert available_research_unit_slots(configurable, {"model_calls": 3}) == 0
+    assert remaining_model_calls(configurable, {"model_calls": 1}, reserve_report=3) == 1
+    assert remaining_model_calls(configurable, {"model_calls": 2}, reserve_report=3) == 0
 
 
 # 验证关闭预算管理时研究单元不受数量限制。
-def test_budget_disabled_has_unlimited_research_unit_slots():
+def test_budget_disabled_has_unlimited_model_calls():
     configurable = Configuration(budget_enabled=False, max_model_calls=1)
 
-    assert available_research_unit_slots(configurable, {"model_calls": 100}) is None
+    assert remaining_model_calls(configurable, {"model_calls": 100}, reserve_report=3) is None
 
 
 # 验证预算摘要保留执行中的降级原因。
@@ -495,7 +494,7 @@ def test_estimate_text_tokens_handles_empty_text():
 
 
 # 验证运行状态合并保留列表信息和令牌统计。
-def test_runtime_reducer_keeps_list_and_token_state():
+def test_budget_merge_keeps_degradation_notes_without_model_calls():
     first = merge_budget_usage(
         {},
         budget_usage_with_reason("first reason"),
@@ -505,11 +504,9 @@ def test_runtime_reducer_keeps_list_and_token_state():
         budget_usage_with_reason("second reason"),
     )
 
-    state = runtime_reducer({}, {"budget": first})
-    state = runtime_reducer(state, {"budget": second})
-
-    assert state["budget"]["degradation_reasons"] == ["first reason", "second reason"]
-    assert state["budget"]["model_calls"] == 0
+    usage = merge_budget_usage(first, second)
+    assert usage["degradation_reasons"] == ["first reason", "second reason"]
+    assert usage["model_calls"] == 0
 
 
 # 验证工具消息不会被误当作模型令牌用量来源。

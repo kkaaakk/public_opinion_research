@@ -19,11 +19,11 @@ AGENT = PublicOpinionAgentSpec(
     ),
     input_contract=(
         "Overall research brief for this public-opinion research phase.",
-        "Organization context and any upstream public-signal report if available.",
+        "Organization context and this specialist's prior evidence if available.",
         "Only cite facts that are returned by rag_search or explicitly present in the user request.",
     ),
     output_schema=(
-        "Role and scope.",
+        "Assignment scope and evidence coverage.",
         "RAG queries used.",
         "Cited internal facts with source path, page/heading/field metadata when available.",
         "Relevant prior cases, approved PR principles, FAQs, product notes, and compliance rules.",
@@ -53,7 +53,6 @@ AGENT = PublicOpinionAgentSpec(
         "Return gaps that risk_assessment or response_strategy must handle carefully.",
     ),
     handoff_policy=(
-        "Pass cited company facts and rule excerpts to risk_assessment.",
-        "Pass approved language, FAQs, and historical response patterns to response_strategy.",
+        "Give the Manager decision-relevant findings, citations, confidence and remaining evidence gaps.",
     ),
 )

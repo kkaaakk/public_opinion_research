@@ -241,7 +241,7 @@ class ToolExecutor:
         if not executed:
             call.harness.restore_tool(saved["record"])
             self.budget.add(saved["budget"])
-        return saved["record"]["observation"]
+        return tool_result_text(saved["record"]["observation"])
 
     async def _perform(self, call: _Invocation) -> Any:
         """Admit, run and settle one call; never replayed by this function."""

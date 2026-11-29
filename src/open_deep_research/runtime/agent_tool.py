@@ -4,11 +4,21 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from agents import Agent, RunConfig
+from agents.exceptions import MaxTurnsExceeded, ModelBehaviorError
 from agents.tool_context import ToolContext
 from langchain_core.runnables import RunnableConfig
+from pydantic import BaseModel, ValidationError
 
-from open_deep_research.budget import budget_capture
+from open_deep_research.budget import (
+    REPORT_AUDIT_RESERVE,
+    RESEARCH_RESERVE,
+    DeliveryReserveReached,
+    ModelBudgetExceeded,
+    budget_capture,
+)
 from open_deep_research.configuration import Configuration
+from open_deep_research.ids import stable_id
+from open_deep_research.llm.generation import ModelOutputError
 from open_deep_research.mcp.domain_filter import get_tool_domain
 from open_deep_research.observability.telemetry import telemetry_enabled
 from open_deep_research.runtime.sdk_context import (
@@ -16,17 +26,29 @@ from open_deep_research.runtime.sdk_context import (
     AgentContext,
     SDKContextHarness,
 )
-from open_deep_research.runtime.tool_executor import ToolExecutor
-from open_deep_research.state import ResearchRoleResult, ResearchTask
+from open_deep_research.runtime.tool_executor import ToolExecutor, _ToolRejected
+from open_deep_research.state import (
+    ReportArtifact,
+    ResearchArtifact,
+    ResearchResult,
+    ReviewedResearch,
+)
 from open_deep_research.tools import BusinessTool, register_tool
-from open_deep_research.workflow.execution import stage_context, stage_timeout
+from open_deep_research.workflow.execution import (
+    persisted_control_error,
+    stage_context,
+    stage_timeout,
+)
 
 
-def _has_evidence(observation) -> bool:
+def _has_evidence(name, domain, observation) -> bool:
+    # Starting or polling a social Actor establishes a receipt, not evidence.
+    if domain == "core" or (domain == "social_media" and name != "get-dataset-items"):
+        return False
     if not isinstance(observation, str):
         return bool(observation)
     text = observation.strip()
-    return text not in {"", "[]", "{}"} and not text.startswith(
+    return text not in {"", "[]", "{}", "null"} and not text.startswith(
         (
             "No valid search results",
             "No relevant local knowledge",
@@ -36,11 +58,14 @@ def _has_evidence(observation) -> bool:
     )
 
 
-async def _final_text(result) -> str:
-    text = result.final_output
-    if not isinstance(text, str) or not text.strip():
-        raise ValueError("Specialist did not produce a report")
-    return text.strip()
+async def _final_output(result) -> str:
+    """Extract only a completed Agent's native final output."""
+    output = result.final_output
+    if isinstance(output, ResearchResult) and output.report.strip():
+        return output.model_dump_json()
+    if isinstance(output, str) and output.strip():
+        return output.strip()
+    raise ModelOutputError("Specialist did not produce a final result")
 
 
 def specialist_tool(
@@ -52,16 +77,22 @@ def specialist_tool(
     declarations: list[BusinessTool],
     config: Configuration,
     runtime_config: RunnableConfig,
-    assignment: Callable[[str], tuple[int, str, list[ResearchTask]]],
+    parameters: type[BaseModel],
+    assignment: Callable,
+    enabled: bool = True,
 ) -> BusinessTool:
-    """Install one POR callback around the SDK's Agent Tool."""
+    """Wrap native structured input and full output in the existing Tool Step."""
     catalog = {tool.name: tool for tool in declarations}
+    is_report = role == "report_agent"
     native = agent.as_tool(
         role,
         description,
-        custom_output_extractor=_final_text,
+        parameters=parameters,
+        input_builder=lambda _: "Complete the assignment supplied for this call.",
+        custom_output_extractor=_final_output,
+        is_enabled=enabled,
         failure_error_function=None,
-        max_turns=config.max_react_tool_calls if catalog else 1,
+        max_turns=1 if is_report else config.specialist_max_turns,
         run_config=RunConfig(
             call_model_input_filter=SDKContextHarness.filter_model_input,
             tracing_disabled=not telemetry_enabled(),
@@ -71,14 +102,27 @@ def specialist_tool(
     )
 
     async def invoke(context: ToolContext[AgentContext], arguments: str):
+        if not enabled:
+            raise _ToolRejected(f"{role} is disabled for this Run.")
+        try:
+            params = parameters.model_validate_json(arguments)
+        except ValidationError:
+            raise _ToolRejected(f"Invalid structured arguments for {role}.") from None
+
         parent = context.context
         budget = parent.tool_executor.budget
-        round_, instruction, tasks = assignment(role)
+        prompt_error = None
+        try:
+            instruction, review, output_limit = assignment(params, budget.projected())
+        except ModelBudgetExceeded as exc:
+            prompt_error = str(exc)
+        if prompt_error is not None:
+            raise _ToolRejected(prompt_error)
+
         executor = ToolExecutor(role, domains, config, runtime_config, budget, catalog)
         harness = SDKContextHarness(
             role=role,
             task_id=context.tool_call_id,
-            research_round=round_,
             config=config,
             runtime_config=runtime_config,
             settlement_timeout=parent.harness.settlement_timeout,
@@ -88,11 +132,17 @@ def specialist_tool(
         context.context = replace(parent, harness=harness, assignment=instruction)
         scope = stage_context.get()
         child_scope = (
-            scope.for_tool(role + "_agent", context.tool_call_id, round_)
-            if scope is not None
+            scope.for_tool(role if is_report else role + "_agent", context.tool_call_id)
+            if scope
             else None
         )
+        if child_scope is not None:
+            child_scope.reserve_report = (
+                REPORT_AUDIT_RESERVE if is_report else RESEARCH_RESERVE
+            )
+            child_scope.max_model_output_tokens = output_limit
         token = stage_context.set(child_scope)
+        output = rejection = None
         with budget_capture() as usage:
             try:
                 async with (
@@ -100,7 +150,24 @@ def specialist_tool(
                     harness.invocation(),
                 ):
                     await executor.confirm_operations(allow_lookup=True)
-                    report = await native.on_invoke_tool(context, arguments)
+                    output = await native.on_invoke_tool(context, arguments)
+                await executor.confirm_operations()
+            except Exception as exc:
+                control = persisted_control_error(exc)
+                if child_scope is not None and child_scope.unsettled:
+                    raise
+                if isinstance(control, DeliveryReserveReached):
+                    rejection = str(control)
+                elif control is None and isinstance(
+                    exc, (ModelOutputError, ModelBehaviorError, MaxTurnsExceeded)
+                ):
+                    rejection = (
+                        f"{role} did not produce a valid result ({type(exc).__name__})."
+                    )
+                else:
+                    if child_scope is not None:
+                        (control or exc).model_reserve = child_scope.reserve_report
+                    raise
                 await executor.confirm_operations()
             finally:
                 if child_scope is not None and child_scope.unsettled:
@@ -109,27 +176,56 @@ def specialist_tool(
                 context.context = parent
                 budget.add(usage)
 
-        if not catalog:
-            return {"report": report, "round": round_}
+        if rejection is not None:
+            raise _ToolRejected(rejection)
+        if not isinstance(output, str) or not output.strip():
+            raise _ToolRejected(f"{role} did not complete.")
+        identity = context.tool_call_id
+        if is_report:
+            # A failed candidate can be revised by the Manager in a later turn.
+            from open_deep_research.workflow.reporting import validate_report
+
+            try:
+                validate_report(output)
+            except ModelOutputError as exc:
+                raise _ToolRejected(str(exc)) from None
+            assert isinstance(review, ReviewedResearch)
+            return ReportArtifact(
+                id=stable_id(
+                    "REPORT",
+                    parent.harness.task_id,
+                    identity,
+                    review.model_dump_json(),
+                    output,
+                ),
+                markdown=output,
+                review=review,
+            ).model_dump(mode="json")
+
         evidence = any(
             item.status == "succeeded"
-            and get_tool_domain(catalog[item.tool_name]) != "core"
-            and _has_evidence(item.observation)
+            and item.tool_name in catalog
+            and _has_evidence(
+                item.tool_name,
+                get_tool_domain(catalog[item.tool_name]),
+                item.observation,
+            )
             for item in harness.results.values()
-            if item.tool_name in catalog
         )
-        if not evidence:
-            report += "\n\nNo evidence-producing tool returned successfully for this assignment."
-        result = ResearchRoleResult(
+        result = ResearchResult.model_validate_json(output)
+        return ResearchArtifact(
+            id=stable_id(
+                "RESEARCH",
+                parent.harness.task_id,
+                identity,
+                result.model_dump_json(),
+                evidence,
+            ),
             role=role,
-            round=round_,
-            report=report,
+            task=params.task.strip(),
+            result=result,
             evidence_collected=evidence,
-        )
-        return {
-            "research_result": result.model_dump(mode="json"),
-            "tasks": [task.model_dump(mode="json") for task in tasks],
-        }
+        ).model_dump(mode="json")
 
     return register_tool(
         replace(native, on_invoke_tool=invoke), domain="core", effect="read"

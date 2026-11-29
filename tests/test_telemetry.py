@@ -42,9 +42,9 @@ from open_deep_research.tools import register_tool
 from open_deep_research.tools.manager import ToolManager
 
 
-def _harness(role="public_signal", task_id="telemetry-task", research_round=2):
+def _harness(role="public_signal", task_id="telemetry-task"):
     return SDKContextHarness(
-        role=role, task_id=task_id, research_round=research_round
+        role=role, task_id=task_id
     )
 
 
@@ -311,7 +311,7 @@ def test_parallel_harness_native_spans_are_distinct_and_private(
         )
         assert tool.attributes["por.role"] == parent.attributes["por.role"]
         assert tool.attributes["por.generation"] == 1
-        assert tool.attributes["por.research_round"] == 2
+        assert "por.research_round" not in tool.attributes
     assert len({s.attributes["por.invocation_id"] for s in tools}) == 2
     names = {s.name for s in spans}
     assert "sdk_invocation" in names

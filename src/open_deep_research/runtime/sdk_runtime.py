@@ -3,49 +3,148 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+import json
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from agents import Model
+from agents import FunctionTool, Model
 from dbos import DBOS
 from dbos import error as dbos_error
 
-from open_deep_research.budget import admit_model_call, merge_budget_usage
+from open_deep_research.budget import (
+    admit_model_call,
+    estimate_text_tokens,
+    merge_budget_usage,
+)
 from open_deep_research.llm.errors import ModelInvocationError
 from open_deep_research.llm.generation import (
     ModelOutputError,
     _completion_error,
+    _json_instructions,
     metered_model_response,
 )
+from open_deep_research.models.providers import parse_model_ref, sdk_api_for
 from open_deep_research.runtime.tool_executor import tool_usage
 from open_deep_research.workflow.dbos_config import native_client
 from open_deep_research.workflow.execution import stage_context
 
-SDK_RUNTIME_VERSION = "sdk-manager-v1"
+SDK_RUNTIME_VERSION = "sdk-manager-v2"
 
 
 class MeteredModel(Model):
     """Admit SDK inference and write each physical model receipt."""
 
-    def __init__(self, model):
+    def __init__(self, model, model_ref=None, config=None):
         self.model = model
         self.model_name = getattr(model, "model_name", type(model).__name__)
+        self.model_ref = model_ref
+        ref = parse_model_ref(model_ref) if model_ref else None
+        self.deepseek_chat = bool(
+            ref
+            and ref.provider == "deepseek"
+            and sdk_api_for(ref, config) == "chat_completions"
+        )
 
-    async def get_response(self, *args, **kwargs):
+    async def get_response(
+        self,
+        system_instructions,
+        input,
+        model_settings,
+        tools,
+        output_schema,
+        handoffs,
+        tracing,
+        **kwargs,
+    ):
         scope = stage_context.get()
+        max_tokens = model_settings.max_tokens
+        if scope is not None and scope.max_model_output_tokens is not None:
+            max_tokens = scope.max_model_output_tokens
+        if self.deepseek_chat:
+            # Preserve the SDK's native schemas and validation. The standard
+            # DeepSeek Chat endpoint uses JSON mode and non-beta tool schemas.
+            tools = [
+                replace(tool, strict_json_schema=False)
+                if isinstance(tool, FunctionTool)
+                else tool
+                for tool in tools
+            ]
+            if output_schema is not None:
+                system_instructions = (
+                    (system_instructions or "") + "\n\n"
+                    "This instruction describes the final answer. Use the supplied tools when needed.\n"
+                    + _json_instructions(output_schema)
+                )
+                model_settings = replace(
+                    model_settings,
+                    extra_args={
+                        **(model_settings.extra_args or {}),
+                        "response_format": {"type": "json_object"},
+                    },
+                )
+                # Passing both options makes the SDK Chat adapter reject the
+                # duplicate response_format. Runner still owns the output schema.
+                output_schema = None
+
+        async def request(identity):
+            return await self._response(
+                identity,
+                system_instructions=system_instructions,
+                input=input,
+                model_settings=replace(
+                    model_settings,
+                    max_tokens=attempt.max_model_output_tokens
+                    if attempt is not None
+                    else max_tokens,
+                ),
+                tools=tools,
+                output_schema=output_schema,
+                handoffs=handoffs,
+                tracing=tracing,
+                **kwargs,
+            )
+
+        attempt = token = None
+        if scope is not None:
+            estimated_input = 0
+            if scope.config.max_input_tokens is not None:
+                estimated_input = estimate_text_tokens(
+                    json.dumps(
+                        [
+                            system_instructions,
+                            input,
+                            [
+                                tool.params_json_schema
+                                for tool in tools
+                                if isinstance(tool, FunctionTool)
+                            ],
+                        ],
+                        ensure_ascii=False,
+                        default=str,
+                    )
+                )
+            attempt = replace(
+                scope,
+                estimated_model_input_tokens=estimated_input,
+                max_model_output_tokens=max_tokens,
+            )
+            token = stage_context.set(attempt)
         try:
             admit_model_call({})
             response, usage, completion = await metered_model_response(
-                scope.config.research_model if scope else self.model_name,
-                lambda identity: self._response(identity, *args, **kwargs),
-                max_output_tokens=scope.config.research_model_max_tokens
-                if scope
-                else None,
+                self.model_ref
+                or (scope.config.research_model if scope else self.model_name),
+                request,
+                max_output_tokens=max_tokens,
             )
         except ModelOutputError as exc:
             raise ModelInvocationError(
                 type(exc).__name__, budget_usage=exc.budget_usage
             ) from exc
+        finally:
+            if token is not None:
+                scope.unsettled |= attempt.unsettled
+                stage_context.reset(token)
         if completion.status is not None and (
             error := _completion_error(completion, allow_tool_call=True)
         ):

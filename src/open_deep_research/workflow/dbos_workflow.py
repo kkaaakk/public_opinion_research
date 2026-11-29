@@ -10,6 +10,11 @@ from copy import deepcopy
 from dbos import DBOS
 from dbos import error as dbos_error
 
+from open_deep_research.budget import (
+    RESEARCH_RESERVE,
+    append_budget_summary,
+    merge_budget_usage,
+)
 from open_deep_research.configuration import Configuration
 from open_deep_research.llm.generation import ModelOutputError
 from open_deep_research.observability.telemetry import (
@@ -17,12 +22,14 @@ from open_deep_research.observability.telemetry import (
     correlation,
     dbos_scope,
 )
+from open_deep_research.state import ApprovedBrief, RunState
 from open_deep_research.web.run_data import (
     RunConflict,
     db_time,
     digest,
     dumps,
     finalizer_id,
+    initial_budget,
     public_payload,
     read_request,
     retry_generation,
@@ -48,7 +55,6 @@ from open_deep_research.workflow.execution import (
     stage_context,
     stage_timeout,
 )
-from open_deep_research.workflow.python_state import apply_patch, copy_state
 from open_deep_research.workflow.transactions import commit_stage, stage_event
 
 LOGGER = logging.getLogger(__name__)
@@ -86,12 +92,10 @@ def stage_scope():
 async def publish_stage(scope, result):
     """Commit public business output, then publish the native facts reading it.
 
-    The generated report is exposed before its publication is attempted, so a
-    failed or retried stage transaction never makes an existing report
-    unreadable. The completed-stage index stays a native event: it describes
-    delivery progress, never the business outcome itself.
+    The approved report is exposed before publishing the stage transaction, so a
+    publication failure preserves the verified artifact for recovery.
     """
-    if report := result.get("patch", {}).get("report", {}).get("final"):
+    if report := result.get("report"):
         await DBOS.set_event_async("report", report)
     await asyncio.to_thread(commit_stage, scope, "completed", result=result)
     steps = await DBOS.get_event_async(DBOS.workflow_id, "completed_stages", 0) or []
@@ -105,17 +109,14 @@ async def publish_stage(scope, result):
 async def observe_stage(
     run_id,
     name,
-    state,
     config,
     *,
     stage_id=None,
-    reserve_report=True,
+    reserve_report=RESEARCH_RESERVE,
     expires_at=None,
     timeout=None,
 ):
     """Publish stage progress and apply the existing business deadline."""
-    round_ = state.get("workflow", {}).get("round", 1)
-
     scope = StageContext(
         run_id,
         stage_id or f"{DBOS.workflow_id}:{name}",
@@ -125,7 +126,6 @@ async def observe_stage(
         config["initial_budget"],
         reserve_report,
         expires_at,
-        round_,
     )
     token = stage_context.set(scope)
     try:
@@ -134,7 +134,6 @@ async def observe_stage(
             unit_id=scope.stage_id,
             step=name,
             execution_id=scope.execution_id,
-            research_round=round_,
             generation=scope.generation,
         ):
             try:
@@ -165,6 +164,10 @@ async def observe_stage(
                     error_type=type(exc).__name__,
                     step=name,
                     unknown_outcome=unknown,
+                    model_reserve=next(
+                        (cause.model_reserve for cause in error_chain(exc) if hasattr(cause, "model_reserve")),
+                        scope.reserve_report,
+                    ),
                 )
                 if any(
                     isinstance(cause, ModelOutputError) for cause in error_chain(exc)
@@ -190,23 +193,21 @@ def record_cancelled_stage(scope, error):
 
 def business_config(request):
     config = deepcopy(request["data"]["config"])
-    config["initial_budget"] = (
-        request["data"]["initial"].get("runtime", {}).get("budget", {})
-    )
+    config["initial_budget"] = initial_budget(request["data"])
     config["research_date"] = request["data"]["research_date"]
     return config
 
 
-async def enrich_images(run_id, state, config):
-    async with observe_stage(run_id, "enrich_query_images", state, config):
-        image_state = {**state, "messages": [await uploaded_query_message(run_id)]}
-        patch = await intake.enrich_query_images(image_state, config)
-        await publish_stage(stage_scope(), {"patch": patch})
-        if patch.get("messages"):
-            await DBOS.set_event_async(
-                "query_image_context", patch["messages"][0].content
-            )
-        apply_patch(state, patch, source=run_id + ":enrich_query_images")
+async def enrich_images(run_id, messages, config, usage):
+    async with observe_stage(run_id, "enrich_query_images", config):
+        message, delta = await intake.enrich_query_images(
+            [await uploaded_query_message(run_id)], config, usage
+        )
+        await publish_stage(stage_scope(), {"budget": delta})
+        if message is not None:
+            await DBOS.set_event_async("query_image_context", message.content)
+            messages.append(message)
+        return merge_budget_usage(usage, delta)
 
 
 async def uploaded_query_message(run_id):
@@ -276,7 +277,7 @@ async def end_approval(run_id, reason):
     return {"approval": reason}
 
 
-async def prepare_research(run_id, req, state, config):
+async def prepare_research(run_id, req, messages, config):
     """Prepare, approve and lock the Brief within the owning Workflow."""
     from langchain_core.messages import HumanMessage
 
@@ -287,25 +288,25 @@ async def prepare_research(run_id, req, state, config):
         validate_brief,
     )
 
+    usage = config["initial_budget"]
     for round_ in range(1, MAX_CLARIFICATION_ROUNDS + 2):
         await DBOS.set_event_async("phase", "planning")
         await send_event(run_id, "run_status", status="running")
         if round_ == 1 and req["data"]["request"].get("images"):
-            await enrich_images(run_id, state, config)
+            usage = await enrich_images(run_id, messages, config, usage)
         source = f"{run_id}:plan:{round_}"
         async with observe_stage(
-            run_id, "plan_research", state, config, stage_id=source
+            run_id, "plan_research", config, stage_id=source
         ):
-            planned = await intake.plan_research(state, config)
-            await publish_stage(stage_scope(), planned)
-            apply_patch(state, planned["patch"], source=source)
-        decision = planned["decision"]
-        if decision["action"] == "ready":
+            decision, delta = await intake.plan_research(messages, config, usage)
+            await publish_stage(stage_scope(), {"budget": delta})
+            usage = merge_budget_usage(usage, delta)
+        if decision.action == "ready":
             break
         if round_ > MAX_CLARIFICATION_ROUNDS:
             raise ValueError("Planner requested clarification at the round limit")
         challenge = dict(
-            questions=decision["questions"],
+            questions=[question.model_dump(mode="json") for question in decision.questions],
             round=round_,
             max_rounds=MAX_CLARIFICATION_ROUNDS,
             expires_at=await approval_deadline(req),
@@ -323,32 +324,26 @@ async def prepare_research(run_id, req, state, config):
         if reply is None:
             await DBOS.set_event_async("approval_end", "expired")
             await send_event(run_id, "clarification_ended", decision="expired")
-            return {"clarification": "expired"}
+            return {"clarification": "expired"}, usage
         # Structured control was validated by admission. It is task data, never system instructions.
-        apply_patch(
-            state,
-            {
-                "messages": [
-                    HumanMessage(
-                        id="clarification-" + challenge["version"],
-                        additional_kwargs={"clarification_skipped": reply["skip"]},
-                        content=(
-                            "Clarification questions: "
-                            + dumps(challenge["questions"])
-                            + "\nUser response: "
-                            + (
-                                "Skipped. Continue with existing information; do not invent unspecified details."
-                                if reply["skip"]
-                                else dumps(reply["answers"])
-                            )
-                        ),
+        messages.append(
+            HumanMessage(
+                id="clarification-" + challenge["version"],
+                additional_kwargs={"clarification_skipped": reply["skip"]},
+                content=(
+                    "Clarification questions: "
+                    + dumps(challenge["questions"])
+                    + "\nUser response: "
+                    + (
+                        "Skipped. Continue with existing information; do not invent unspecified details."
+                        if reply["skip"]
+                        else dumps(reply["answers"])
                     )
-                ],
-            },
-            source=f"{run_id}:clarification:{round_}",
+                ),
+            )
         )
 
-    brief = validate_brief(state["workflow"]["brief"])
+    brief = validate_brief(decision.brief_md)
     plan = dict(
         brief=brief,
         expires_at=await approval_deadline(req),
@@ -366,10 +361,10 @@ async def prepare_research(run_id, req, state, config):
         )
         command = await receive_interaction("approval", req["owner"], plan)
         if command is None:
-            return await end_approval(run_id, "expired")
+            return await end_approval(run_id, "expired"), usage
         decision = command.get("decision")
         if decision == "reject":
-            return await end_approval(run_id, "reject")
+            return await end_approval(run_id, "reject"), usage
         if decision == "edit":
             brief = validate_brief(command["brief_md"])
             plan = dict(
@@ -386,31 +381,23 @@ async def prepare_research(run_id, req, state, config):
                 continue
             await DBOS.set_event_async("phase", "revising_brief")
             await send_event(run_id, "run_status", status="running")
-            apply_patch(
-                state,
-                {"workflow": {"brief": plan["brief"]}},
-                source=f"{run_id}:approval:{plan['version']}",
-            )
             source = f"{run_id}:brief-revision:{key_hash}"
             async with observe_stage(
                 run_id,
                 "revise_brief",
-                state,
                 config,
                 stage_id=source,
                 expires_at=plan["expires_at"],
             ):
-                revised = await intake.revise_brief(
-                    state, config, feedback=command["feedback"]
+                brief, error, delta = await intake.revise_brief(
+                    plan["brief"], messages, config, usage, feedback=command["feedback"]
                 )
-                await publish_stage(stage_scope(), revised)
-                apply_patch(state, revised["patch"], source=source)
+                await publish_stage(stage_scope(), {"budget": delta})
+                usage = merge_budget_usage(usage, delta)
             if await clock() >= plan["expires_at"]:
-                return await end_approval(run_id, "expired")
-            error = revised["revision_error"]
+                return await end_approval(run_id, "expired"), usage
             plan = dict(plan, ai_revision=dict(revision, error=error))
             if error is None:
-                brief = validate_brief(state["workflow"]["brief"])
                 plan.update(
                     brief=brief, **brief_metadata(brief, plan["revision"] + 1, run_id)
                 )
@@ -418,39 +405,50 @@ async def prepare_research(run_id, req, state, config):
             continue
         if decision == "approve":
             break
-    apply_patch(
-        state,
-        {
-            "workflow": {
-                "brief": plan["brief"],
-                "brief_version": plan["version"],
-                "brief_hash": plan["content_hash"],
-                "brief_revision": plan["revision"],
-            }
-        },
-        source=f"{run_id}:brief",
-    )
     await DBOS.set_event_async("brief_locked", plan["version"])
     await DBOS.set_event_async("phase", "research")
     await send_event(run_id, "run_status", status="running")
+    return ApprovedBrief(plan["brief"], plan["version"]), usage
 
 
 @DBOS.workflow(name="por.run")
 @dbos_scope
 async def run_workflow(run_id):
-    from open_deep_research.workflow.manager import run_manager
+    from open_deep_research.workflow.manager import physical_usage, run_manager
+    from open_deep_research.workflow.reporting import require_approved_report
 
     generation = await asyncio.to_thread(run_generation, run_id)
     notify = True
     try:
         request = await load_request(run_id)
         config = business_config(request)
-        state = copy_state(request["data"]["initial"], source=f"{run_id}:request")
-        terminal = await prepare_research(run_id, request, state, config)
-        if terminal is not None:
-            return terminal
-        await run_manager(run_id, state, config, request["data"]["run_seconds"])
-        return state
+        messages = list(request["data"]["messages"])
+        brief, usage = await prepare_research(run_id, request, messages, config)
+        if not isinstance(brief, ApprovedBrief):
+            return brief
+        state = RunState(brief)
+        async with observe_stage(
+            run_id, "manager_research", config, timeout=request["data"]["run_seconds"]
+        ):
+            decision, notes = await run_manager(run_id, state, config, usage)
+            await publish_stage(stage_scope(), {"budget": notes})
+
+        async with observe_stage(run_id, "deliver_report", config, reserve_report=0) as cfg:
+            candidate = require_approved_report(state, decision)
+            usage = await DBOS.run_step_async(
+                {"name": "por.manager_usage"},
+                physical_usage,
+                run_id,
+                config["initial_budget"],
+                merge_budget_usage(usage, notes),
+            )
+            report = append_budget_summary(candidate.markdown, Configuration.from_runnable_config(cfg), usage)
+            await publish_stage(stage_scope(), {"report": report})
+        return {
+            "report": {"final": report},
+            "report_approval": decision.model_dump(mode="json"),
+            "review": candidate.review.model_dump(mode="json"),
+        }
     except BaseException as exc:
         notify = not getattr(exc, "unsettled", False)
         raise
@@ -675,7 +673,10 @@ def failure_target(workflow, steps=None):
     return dict(
         workflow_id=workflow.workflow_id,
         start_step=start,
-        model_reserve=stage_name != "generate_final_report"
+        model_reserve=failure.get(
+            "model_reserve",
+            0 if stage_name == "deliver_report" else RESEARCH_RESERVE,
+        )
         if step_name in MODEL_STEPS or step_name == "por.manager_tool"
         else None,
         completed_at=workflow.completed_at,

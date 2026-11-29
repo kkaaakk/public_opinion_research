@@ -5,14 +5,15 @@
 The FastAPI and CLI Run API enqueue `por.run`, `por.events` and `por.finalize`.
 `por.run` owns image intake, Plan and native clarification/approval. An approved
 Brief enters the Manager Agent via official DBOSRunner 0.3.0. Public Signal,
-Internal Knowledge, Risk Assessment and Response Strategy are native SDK Agent
-Tools on OpenAI Agents SDK 0.24.0. Review is a bounded Manager Tool. Report
-synthesis runs in the root. Read [the migration audit](docs/audits/manager-agent-finalization.md),
+Internal Knowledge and Report are native SDK Agent Tools on OpenAI Agents SDK
+0.24.0. The Manager reviews evidence and approves a candidate through its native
+structured final output. The Report Agent owns writing, risk and response strategy.
+The root validates and delivers the approved report. Read [the migration audit](docs/audits/manager-agent-finalization.md),
 [the execution architecture](docs/architecture/agent-loop.md) and
 [deployment](docs/architecture/dbos-deployment.md) before changing those boundaries.
 
-The application version is `por-manager-v1` and SDK Runtime is `sdk-manager-v1`.
-Older journals, including `por-resume-v1`, require their matching release to drain
+The application version is `por-manager-v2` and SDK Runtime is `sdk-manager-v2`.
+Older journals, including `por-manager-v1`, require their matching release to drain
 or recover. Existing historical records remain available through read-only
 projections. The DBOS journal and native status own execution. Only the durable
 Finalizer may apply an authorized rewind, once per failure generation. Business
@@ -28,8 +29,10 @@ Context and bounded cleanup. An existing Apify Actor Run ID permits a read-only
 lookup. An unconfirmed effect without proof of absence or a usable receipt stops
 execution. Do not introduce parallel executors or extra child checkpoints.
 
-Research State carries only `messages`, `workflow`, `agents`, `report` and
-`runtime.budget`. SDK history and compaction remain invocation-local. Unknown
+RunState carries the approved Brief, evidence by SDK call ID, the versioned
+Review, current report and final approval. Only the Manager accepts checked
+artifacts from committed Steps. SDK history and compaction remain invocation-local.
+The physical ledgers own budget and the root handles the pre-approval transcript. Unknown
 model aliases use the configurable 32,768-token application window. RAG owns
 its indexing and retrieval. Runtime selectors validate and discard the former
 `python`/`dbos` and `openai_agents` aliases, with retired engines rejected.
@@ -39,7 +42,7 @@ business graph, handwritten loop and memory stores are retired.
 ## Source ownership
 
 - `src/open_deep_research/workflow/`: intake, planning, research orchestration,
-  reporting and native DBOS workflows; pure State reducers remain explicit.
+  delivery and native DBOS workflows.
 - `runtime/`: SDK Runner integration, Harness and role assembly; `public_opinion_agents/`:
   the two research agents and their prompts, contracts and tool policies.
 - `tools/plugins.py` owns plugin manifest, Skill and MCP assembly; `plugins/social-research/`

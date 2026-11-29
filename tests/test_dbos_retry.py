@@ -12,6 +12,7 @@ from dbos_support import (
     record_scripted_model_attempt,
     retry_observed_failure,
 )
+from manager_sdk_support import before_report_model
 from sqlalchemy import text
 
 from open_deep_research.web.run_data import (
@@ -19,7 +20,6 @@ from open_deep_research.web.run_data import (
     publish_event,
 )
 from open_deep_research.workflow import dbos_workflow as engine
-from open_deep_research.workflow import reporting, research
 from open_deep_research.workflow.dbos_config import domain_engine
 
 pytestmark = pytest.mark.integration
@@ -32,14 +32,13 @@ def test_terminal_delivery_drains_reordered_committed_messages(
     from dbos import DBOS
 
     case = native_case
-    original_review, original_send = research.research_review, engine.send_event
+    original_send = engine.send_event
     attempts = []
 
-    async def review(state, cfg):
+    async def review():
         attempts.append(1)
         if len(attempts) == 1:
             raise RuntimeError("Safe read failure")
-        return await original_review(state, cfg)
 
     def enqueue_terminal_first(run_id, data):
         with domain_engine().begin() as db:
@@ -67,7 +66,7 @@ def test_terminal_delivery_drains_reordered_committed_messages(
         else:
             await original_send(run_id, event_type, **data)
 
-    monkeypatch.setattr(research, "research_review", review)
+    before_report_model(monkeypatch, review)
     monkeypatch.setattr(engine, "send_event", send)
     run = case.create()
     failed = wait_delivered(case, run, "failed", 0)
@@ -136,12 +135,11 @@ def test_old_retry_key_never_grants_a_later_failure_and_new_key_can_retry(
 ):
     """Promote the final-review reproducer, including in-flight and success ACKs."""
     case = native_case
-    original = research.research_review
     entered = {i: threading.Event() for i in (2, 3)}
     release = {i: threading.Event() for i in (2, 3)}
     attempts = []
 
-    async def review(state, cfg):
+    async def review():
         attempt = len(attempts) + 1
         attempts.append(attempt)
         if attempt > 1:
@@ -151,9 +149,8 @@ def test_old_retry_key_never_grants_a_later_failure_and_new_key_can_retry(
         if attempt <= 2:
             await record_scripted_model_attempt()
             raise RuntimeError("Synthetic settled safe read failure")
-        return await original(state, cfg)
 
-    monkeypatch.setattr(research, "research_review", review)
+    before_report_model(monkeypatch, review)
     run = case.create()
     first = wait_delivered(case, run, "failed", 0)
     assert_consistent(case, run, first)
@@ -241,7 +238,7 @@ def test_old_retry_key_never_grants_a_later_failure_and_new_key_can_retry(
         events = assert_consistent(case, run, completed)
         # Usage is composed from the model_attempts ledger since por-call-ledger-v1;
         # the stage-note double count this file once asserted (28) is gone.
-        assert completed["usage"]["model_calls"] == 20
+        assert completed["usage"]["model_calls"] == 18
         assert attempts == [1, 2, 3]
         assert len(case.models) == 2
         assert case.calls == {"public_signal": 1, "internal_knowledge": 1}
@@ -276,16 +273,14 @@ def test_concurrent_distinct_keys_authorize_one_native_failure(
     native_case, monkeypatch
 ):
     case = native_case
-    original = research.research_review
     attempts = []
 
-    async def review(state, cfg):
+    async def review():
         attempts.append(1)
         if len(attempts) == 1:
             raise RuntimeError("Safe read failure")
-        return await original(state, cfg)
 
-    monkeypatch.setattr(research, "research_review", review)
+    before_report_model(monkeypatch, review)
     run = case.create()
     failed = wait_delivered(case, run, "failed", 0)
     barrier = threading.Barrier(2)
@@ -320,20 +315,18 @@ def test_old_key_cannot_bypass_cancel_or_unknown_effect(
     native_case, monkeypatch, outcome
 ):
     case = native_case
-    original = research.research_review
     attempts = []
     entered = threading.Event()
 
-    async def review(state, cfg):
+    async def review():
         attempts.append(1)
         if len(attempts) == 1:
             raise RuntimeError("Safe read failure")
         if outcome == "cancelled":
             entered.set()
             await asyncio.Event().wait()
-        return await original(state, cfg)
 
-    async def uncertain_external_write(state, cfg, **kwargs):
+    async def uncertain_external_write():
         from dbos import DBOS
 
         from open_deep_research.configuration import Configuration
@@ -374,11 +367,9 @@ def test_old_key_cannot_bypass_cancel_or_unknown_effect(
         )
         raise unconfirmed("Actual committed external effect, acknowledgement unknown")
 
-    monkeypatch.setattr(research, "research_review", review)
     if outcome == "unknown":
-        monkeypatch.setattr(
-            reporting, "generate_final_report", uncertain_external_write
-        )
+        before_report_model(monkeypatch, uncertain_external_write)
+    before_report_model(monkeypatch, review)
     run = case.create()
     failed = wait_delivered(case, run, "failed", 0)
     failed = retry_observed_failure(case, run, "only-grant", failed)
@@ -417,16 +408,14 @@ def test_old_key_cannot_bypass_cancel_or_unknown_effect(
 
 def test_terminal_receipt_advancement_preserves_retry_cas(native_case, monkeypatch):
     case = native_case
-    original = research.research_review
     attempts = []
 
-    async def review(state, cfg):
+    async def review():
         attempts.append(1)
         if len(attempts) == 1:
             raise RuntimeError("Safe read failure")
-        return await original(state, cfg)
 
-    monkeypatch.setattr(research, "research_review", review)
+    before_report_model(monkeypatch, review)
     run = case.create()
     observed = case.wait(
         run,
@@ -458,16 +447,14 @@ def test_recovery_does_not_wait_for_terminal_sse_delivery(native_case, monkeypat
     from dbos import DBOS
 
     case = native_case
-    original_review = research.research_review
     original_write = DBOS.write_stream_async
     entered, release = threading.Event(), threading.Event()
     attempts = []
 
-    async def review(state, cfg):
+    async def review():
         attempts.append(1)
         if len(attempts) <= 2:
             raise RuntimeError("Safe read failure")
-        return await original_review(state, cfg)
 
     async def delayed_event(key, event):
         # Delay real terminal stream delivery, never fake a native status.
@@ -477,7 +464,7 @@ def test_recovery_does_not_wait_for_terminal_sse_delivery(native_case, monkeypat
                 await asyncio.sleep(0.02)
         return await original_write(key, event)
 
-    monkeypatch.setattr(research, "research_review", review)
+    before_report_model(monkeypatch, review)
     monkeypatch.setattr(DBOS, "write_stream_async", staticmethod(delayed_event))
     run = case.create()
     first = wait_delivered(case, run, "failed", 0)

@@ -1,87 +1,78 @@
-"""Regression tests for complete public-opinion role-report propagation."""
+from copy import deepcopy
 
-import asyncio
+import pytest
+from test_state_architecture import artifact
 
-from sdk_model_support import install_sequence
+from open_deep_research.budget import ModelBudgetExceeded, estimate_text_tokens
+from open_deep_research.configuration import Configuration
+from open_deep_research.state import (
+    ApprovedBrief,
+    ReportArtifact,
+    ResearchReview,
+    ReviewedResearch,
+    RunState,
+)
+from open_deep_research.workflow.reporting import report_input
 
-from open_deep_research.state import ResearchReview, agents_reducer
-from open_deep_research.workflow import reporting, research
-
-
-# 构造报告传播测试使用的舆情配置。
-def _public_opinion_config(*roles: str) -> dict:
-    return {
-        "configurable": {
-            "thread_id": "role-report-fixture",
-            "enabled_business_agents": list(roles),
-        }
-    }
-
-
-# 验证精简压缩不会替代正式完整报告。
-# 验证并行角色报告按角色合并。
-def test_parallel_role_reports_merge_by_role() -> None:
-    merged = agents_reducer(
-        {"public_signal": {"report": "PUBLIC"}},
-        {"internal_knowledge": {"report": "INTERNAL"}},
-    )
-    assert merged["public_signal"]["report"] == "PUBLIC"
-    assert merged["internal_knowledge"]["report"] == "INTERNAL"
+BRIEF = "# Approved brief\n\n## Requirements\nPreserve all scoped questions and constraints."
+REPORT = "# Draft\nSummary.\n\n## Sources\nCitations and a risk assessment."
 
 
-# 验证风险角色收到完整上游报告。
-def test_risk_assessment_uses_full_upstream_reports_and_review(monkeypatch) -> None:
-    public_report = "P" * 13_000 + "\nPUBLIC_TAIL"
-    data = research.analysis_context(
+def make_state():
+    return RunState(
+        ApprovedBrief(BRIEF, "approved-2"),
         {
-            "workflow": {"brief": "APPROVED_BRIEF", "review": ResearchReview(
-                research_complete=False, unresolved_claims=["REVIEW_GAP"]
-            )},
-            "agents": {
-                "public_signal": {"report": public_report},
-                "internal_knowledge": {"report": "INTERNAL_FACTS"},
-            },
+            "pub": artifact("public-a", report="Cited notice https://example.test"),
+            "know": artifact("internal-a", role="internal_knowledge", report="Handbook [SOURCE: evidence.md]"),
+            "more": artifact("public-b", report="Follow-up public timeline"),
         },
-        {},
-        upstream_roles=("public_signal", "internal_knowledge"),
     )
-    assert all(text in data for text in (public_report, "INTERNAL_FACTS", "APPROVED_BRIEF", "REVIEW_GAP"))
 
 
-# 验证策略角色收到完整风险报告。
-def test_response_strategy_uses_full_risk_report(monkeypatch) -> None:
-    risk_report = "R" * 13_000 + "\nRISK_TAIL"
-    data = research.analysis_context(
-        {
-            "workflow": {"brief": "APPROVED_BRIEF"},
-            "agents": {
-                "public_signal": {"report": "PUBLIC_EVIDENCE"},
-                "internal_knowledge": {"report": "INTERNAL_PLAYBOOK"},
-                "risk_assessment": {"report": risk_report},
-            },
-        },
-        {},
-        upstream_roles=("public_signal", "internal_knowledge", "risk_assessment"),
+def make_review(state):
+    return ReviewedResearch(
+        research_version=state.research_version,
+        conclusion=ResearchReview(
+            research_complete=True, confirmed_findings=["A fact from the notice"],
+            unresolved_claims=["Unverified customer claim"], conflicts=["Conflicting dates"],
+            research_gaps=["No validated audience count"],
+        ),
     )
-    assert all(text in data for text in (risk_report, "PUBLIC_EVIDENCE", "INTERNAL_PLAYBOOK", "APPROVED_BRIEF"))
 
 
-# 验证综合报告使用上下文容量内的完整角色报告。
-def test_final_report_reads_formal_role_reports(monkeypatch) -> None:
-    full_report = "F" * 6_000 + "\nREPORT_TAIL"
-    report = "# Report\n\n## Evidence\nEvidence.\n\n## Response\nConfirm facts."
-    requests = install_sequence(monkeypatch, report)
-    result = asyncio.run(
-        reporting.generate_final_report(
-            {
-                "messages": [],
-                "workflow": {"brief": "brand risk"},
-                "agents": {"public_signal": {"report": full_report}},
-                "report": {},
-                "runtime": {"budget": {}},
-            },
-            {"configurable": {"final_report_model": "openai:fixture-model"}},
-        )
-    )
-    assert "REPORT_TAIL" in requests[0].prompt
-    assert result["report"]["final"] == report
+def test_report_receives_all_accepted_evidence_and_review_from_state():
+    state = make_state()
+    review = make_review(state)
+    original = deepcopy(state)
+    config = Configuration(organization_context="Manufacturer and service centers")
+    prompt, output_limit = report_input(state, review, None, config, {})
+    assert state == original
+    assert output_limit == config.final_report_model_max_tokens
+    for text in (
+        BRIEF, "Manufacturer and service centers", "https://example.test",
+        "[SOURCE: evidence.md]", "Follow-up public timeline", "Unverified customer claim",
+        "Conflicting dates", "No validated audience count", "risk assessment", "response strategy",
+    ):
+        assert text in prompt
+
+
+def test_revision_includes_previous_candidate_and_complete_feedback():
+    state = make_state()
+    review = make_review(state)
+    state.review = review
+    state.report = ReportArtifact(id="draft-1", markdown=REPORT, review=review)
+    prompt, _ = report_input(state, review, "Add the escalation owner.", Configuration(), {})
+    assert REPORT in prompt and "draft-1" in prompt and "Add the escalation owner." in prompt
+
+
+def test_report_bounds_evidence_without_losing_brief_review_or_revision():
+    state = make_state()
+    state.research_results["pub"] = artifact("big-source", report="source excerpt " * 10000)
+    review = make_review(state)
+    cfg = Configuration(context_capacity_tokens=8000, final_report_model_max_tokens=2000)
+    prompt, cap = report_input(state, review, None, cfg, {})
+    assert BRIEF in prompt and "Unverified customer claim" in prompt
+    assert "Evidence excerpt bounded" in prompt and "[SOURCE: evidence.md]" in prompt
+    assert estimate_text_tokens(prompt) + cap < cfg.context_capacity_tokens
+    with pytest.raises(ModelBudgetExceeded):
+        report_input(state, review, None, Configuration(context_capacity_tokens=512), {})

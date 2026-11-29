@@ -4,9 +4,9 @@
 
 ## 当前架构
 
-FastAPI 和 `por run` / `por smoke` 通过同一 RunClient 和 DBOSClient 提交任务。`por.run` 在 owner 分区内执行图片理解、Plan、澄清及 Brief 审批。获批后，Manager Agent 经 DBOSRunner 并行协调公开舆情、内部知识、Review、风险评估与应对策略。专业 Agent 用 SDK 原生 Runner，根最后生成报告。
+FastAPI 和 `por run` / `por smoke` 通过同一 RunClient 和 DBOSClient 提交任务。`por.run` 在 owner 分区内执行图片理解、Plan、澄清及 Brief 审批。获批后，Manager 经 DBOSRunner 调度公开舆情和内部知识取证，自行复核证据并让 Report Agent 起草或修改报告。三个专业 Agent 使用 SDK 原生 Runner。根验证 Manager 的结构化审核结果，再交付终稿。
 
-`por.events` 交付原生 Stream，`por.finalize` 处理取消、清算和授权恢复。PostgreSQL 保存 journal、请求和账本。应用版本为 `por-manager-v1`。早期 journal 由匹配版本排空，历史报告按 Run ID 保留。 [执行架构](docs/architecture/agent-loop.md) · [部署和恢复](docs/architecture/dbos-deployment.md) · [第 02 轮审计](docs/audits/manager-agent-finalization.md)
+`por.events` 交付原生 Stream，`por.finalize` 处理取消、清算和授权恢复。PostgreSQL 保存 journal、请求和账本。应用版本为 `por-manager-v2`。早期 journal 由匹配版本排空，历史报告按 Run ID 保留。 [执行架构](docs/architecture/agent-loop.md) · [部署和恢复](docs/architecture/dbos-deployment.md) · [迁移审计](docs/audits/manager-agent-finalization.md)
 
 ## 🆕 扩展功能
 
@@ -22,8 +22,8 @@ FastAPI 和 `por run` / `por smoke` 通过同一 RunClient 和 DBOSClient 提交
 面向品牌/产品舆情监控的多智能体系统：
 - `PublicSignalAgent` — 舆情信号采集
 - `InternalKnowledgeAgent` — 内部知识检索
-- `RiskAssessmentAgent` — 风险评估
-- `ResponseStrategyAgent` — 应对策略生成
+- `report_agent` — 证据综合、舆情分析、风险评估、应对策略与完整 Markdown 报告
+- Manager — 调度取证和补研，复核证据并审核报告
 - 内置知识库：合规文档、FAQ、历史案例、PR 预案
 
 ### 📱 社媒采集（social-research 插件）
@@ -203,7 +203,9 @@ rag_multimodal_enabled: true
 rag_query_rewrite_enabled: true
 ```
 
-### 预算守卫
+### 预算和 SDK 轮次
+
+取证预算保留 Manager 派工、报告生成和终稿审核的模型额度。每次报告调用使用一轮 SDK 推理。
 
 ```yaml
 budget_enabled: true
@@ -212,7 +214,8 @@ max_tool_calls: 160
 max_search_calls: 120
 max_input_tokens: 4000000
 max_output_tokens: 400000
-reserve_final_report_call: true
+manager_max_turns: 10
+specialist_max_turns: 10
 ```
 
 ## 🖥️ RAG MCP Server

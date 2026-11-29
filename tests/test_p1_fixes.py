@@ -6,26 +6,18 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
-from sdk_model_support import Reply, install_sequence
+from sdk_model_support import Reply, install_sequence, run_report_model
 from starlette.requests import Request
 
-from open_deep_research.workflow import reporting
+from open_deep_research.budget import budget_capture
 
 
 @pytest.mark.parametrize("input_tokens,output_tokens", [(11, 7), (0, 0)])
 def test_final_report_records_actual_usage(monkeypatch, input_tokens, output_tokens):
     requests = install_sequence(monkeypatch, Reply("# Report\nScope.\n\n## Evidence\nRecorded evidence.", input_tokens, output_tokens))
-    result = asyncio.run(
-        reporting.generate_final_report(
-            {
-                "workflow": {"brief": "Report on brand risk"},
-                "agents": {"risk_assessment": {"report": "risk evidence"}},
-            },
-            {"configurable": {"final_report_model": "openai:writer-fixture"}},
-        )
-    )
-
-    usage = result["runtime"]["budget"]
+    with budget_capture() as usage:
+        result = asyncio.run(run_report_model())
+    assert "Recorded evidence" in result.final_output
     assert usage["model_calls"] == len(requests) == 1
     assert usage["input_tokens"] == input_tokens
     assert usage["output_tokens"] == output_tokens
@@ -119,7 +111,7 @@ def test_web_research_requests_are_semaphore_limited(native_case):
     active_ids = {
         wf.workflow_id.removesuffix(":research")
         for wf in case.client.client.list_workflows(
-            name="por.research", status="PENDING", load_input=False, load_output=False
+            name="por.run", status="PENDING", load_input=False, load_output=False
         )
     }
     assert len(active_ids) == 1

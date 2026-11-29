@@ -968,20 +968,17 @@ def test_enrich_query_images_appends_synthetic_context_once(monkeypatch):
         ]
     }
 
-    result = asyncio.run(intake.enrich_query_images(state, config={}))
+    message, usage = asyncio.run(intake.enrich_query_images(state["messages"], {}, {}))
     second_result = asyncio.run(
-        intake.enrich_query_images(
-            {"messages": [*state["messages"], *result["messages"]]},
-            config={},
-        )
+        intake.enrich_query_images([*state["messages"], message], {}, usage)
     )
 
-    assert len(result["messages"]) == 1
-    assert "Recognized image context from the user's question" in result["messages"][0].content
-    assert "Uploaded UI screenshot" in result["messages"][0].content
-    assert result["messages"][0].additional_kwargs["rag_query_image_context"] is True
-    assert second_result == {}
+    assert "Recognized image context from the user's question" in message.content
+    assert "Uploaded UI screenshot" in message.content
+    assert message.additional_kwargs["rag_query_image_context"] is True
+    assert second_result == (None, {})
     assert len(calls) == 1
+
 
 
 # 验证分块 ID 稳定且来源元数据不丢失。

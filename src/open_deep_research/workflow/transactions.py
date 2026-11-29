@@ -16,12 +16,10 @@ from functools import lru_cache
 
 from dbos import SQLAlchemyDatasource
 
-from open_deep_research.state import ResearchReview
 from open_deep_research.web.run_data import (
     RunJSON,
     digest,
     publish_event,
-    role_deliverables,
     stage_budget,
 )
 from open_deep_research.workflow.dbos_config import (
@@ -84,12 +82,7 @@ def _commit_stage(scope, status, result, error):
         raise ValueError(f"Unknown stage status: {status}")
     db = business_datasource().sql_session()
     if status == "running":
-        stage_event(
-            db,
-            scope,
-            "step_started",
-            research_round=scope.research_round,
-        )
+        stage_event(db, scope, "step_started")
         stage_event(
             db, scope, "status", message=f"Running {scope.name}", granularity="stage"
         )
@@ -103,60 +96,25 @@ def _commit_stage(scope, status, result, error):
     return {"stage": scope.name, "status": status}
 
 
-def _stage_outputs(db, scope, result, *, event_key=None):
-    patch = result.get("patch", {})
-    for role, report in role_deliverables(result).items():
-        stage_event(
-            db, scope, "agent_report", role=role, content=report, event_key=event_key
-        )
-        stage_event(
-            db,
-            scope,
-            "stream",
-            role=role,
-            node=role + "_agent",
-            content=report,
-            granularity="stage",
-            event_key=event_key,
-        )
-    review = patch.get("workflow", {}).get("review")
-    if review is not None:
-        stage_event(
-            db,
-            scope,
-            "research_review",
-            review=ResearchReview.model_validate(review).model_dump(mode="json"),
-            research_round=scope.research_round,
-            event_key=event_key,
-        )
-    if report := patch.get("report", {}).get("final"):
+def _stage_outputs(db, scope, result):
+    if report := result.get("report"):
         stage_event(db, scope, "report", content=report)
 
 
 def publish_manager_result(publications):
     """Publish the committed SDK batch's business results on the existing relay."""
     with domain_engine().begin() as db:
-        for scope, patch in publications:
-            key = digest((scope.stage_id, patch))
-            stage_event(
-                db,
-                scope,
-                "step_completed",
-                event_key=key,
-                research_round=scope.research_round,
-            )
-            _stage_outputs(db, scope, {"patch": patch}, event_key=key)
-            tasks = patch.get("workflow", {}).get("pending_tasks", {}).get("value", [])
-            if scope.name == "research_review" and tasks:
-                publish_event(
-                    db,
-                    scope.run_id,
-                    "research_followup",
-                    idempotency_key=digest((key, "research_followup")),
-                    generation=scope.generation,
-                    round=scope.research_round + 1,
-                    roles=sorted({task.target_role for task in tasks}),
+        for scope, artifact in publications:
+            key = digest((scope.execution_id, artifact))
+            stage_event(db, scope, "step_completed", event_key=key)
+            if "role" in artifact:
+                stage_event(db, scope, "agent_report", event_key=key, **artifact)
+                stage_event(
+                    db, scope, "stream", event_key=key, node=scope.name,
+                    granularity="stage", **artifact,
                 )
+            elif "review" in artifact:
+                stage_event(db, scope, "research_review", event_key=key, **artifact)
 
 
 def commit_stage(scope, status, *, result=None, error=None):

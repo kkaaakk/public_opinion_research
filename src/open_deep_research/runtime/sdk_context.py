@@ -251,7 +251,6 @@ class SDKContextHarness:
         *,
         role: str,
         task_id: str,
-        research_round: int = 1,
         config: Configuration | None = None,
         runtime_config: Mapping[str, Any] | None = None,
         settlement_timeout: float = 30.0,
@@ -262,7 +261,6 @@ class SDKContextHarness:
             raise ValueError("Settlement timeout must be positive.")
         self.role = str(role)
         self.task_id = str(task_id)
-        self.research_round = max(1, int(research_round or 1))
         self.sdk_run_id = (
             f"SDK_{uuid4().hex}"
             if DBOS.workflow_id is None
@@ -274,6 +272,7 @@ class SDKContextHarness:
         self.config = config
         self.runtime_config = runtime_config
         self.results: dict[str, ObservedToolResult] = {}
+        self.protected_tool_call_id: str | None = None
         self.model_turn = 0
         self.last_settlement: BatchSettlement | None = None
         self._response_starts: list[str] = []
@@ -309,7 +308,6 @@ class SDKContextHarness:
                     role=self.role,
                     invocation_id=self.sdk_run_id,
                     task_id=self.task_id,
-                    research_round=self.research_round,
                     model_turn=self.model_turn,
                     **metadata,
                 ),
@@ -324,11 +322,19 @@ class SDKContextHarness:
         try:
             with budget_capture() as usage:
                 async def prepare():
+                    scope = stage_context.get()
+                    if scope is not None and scope.name == "manager_research":
+                        # Summarization is optional work ahead of the actual
+                        # Manager turn. Preserve that turn's model allowance.
+                        scope.reserve_report += 1
                     try:
                         result = await self.filter_model_input(data)
                     except BaseException as exc:
                         exc.budget_usage = usage
                         raise
+                    finally:
+                        if scope is not None and scope.name == "manager_research":
+                            scope.reserve_report -= 1
                     return {
                         "model_input": (
                             None
@@ -578,9 +584,8 @@ class SDKContextHarness:
             if self.rolling_summary and units
             else data
         )
-        capacity = resolve_context_capacity(
-            config.research_model, config.context_capacity_tokens
-        )
+        model_ref = config.final_report_model if self.role == "report_agent" else config.research_model
+        capacity = resolve_context_capacity(model_ref, config.context_capacity_tokens)
         before = self._estimate(current, agent)
         self.estimated_input_tokens = before
         threshold = config.context_compaction_threshold_ratio
@@ -591,6 +596,10 @@ class SDKContextHarness:
             (turn, unit)
             for turn, unit in active[:-recent]
             if self.can_compact_unit(unit)
+            and not (
+                self.protected_tool_call_id
+                and any(item.get("call_id") == self.protected_tool_call_id for item in unit)
+            )
         ]
         # Metrics only: never log prompts, page text, tool output or credentials.
         diagnostics = {
@@ -818,7 +827,6 @@ class SDKContextHarness:
             harness=self,
             role=self.role,
             task_id=self.task_id,
-            research_round=self.research_round,
             invocation_id=self.sdk_run_id,
         )
         identity.__enter__()

@@ -14,8 +14,8 @@ import pytest
 
 from open_deep_research.configuration import Configuration
 from open_deep_research.state import (
-    DeepResearchState,
     ResearchQuestion,
+    RunState,
 )
 
 # ── 1. Unique mode tests ──────────────────────────────────────────────
@@ -51,14 +51,14 @@ class TestUniqueMode:
 
     # 验证业务角色类型不包含旧通用研究角色。
     def test_general_research_not_in_business_agent_role(self):
-        """BusinessAgentRole no longer contains general_research."""
-        from open_deep_research.state import BusinessAgentRole
+        """ResearchRole no longer contains general_research."""
+        from open_deep_research.state import ResearchRole
 
         # Literal type — extract allowed values
-        allowed = set(BusinessAgentRole.__args__)
+        allowed = set(ResearchRole.__args__)
         assert "general_research" not in allowed
         assert "public_signal" in allowed
-        assert "risk_assessment" in allowed
+        assert allowed == {"public_signal", "internal_knowledge"}
 
     # 验证启用角色列表不再包含通用研究角色。
     def test_enabled_agents_no_general_research(self):
@@ -109,12 +109,16 @@ class TestConfigurationNoMode:
         assert not hasattr(config, "max_researcher_iterations")
         assert not hasattr(config, "max_concurrent_research_units")
 
-    # 验证补充研究轮数仍有安全上限配置。
-    def test_dynamic_research_round_safety_setting(self):
-        """Dynamic research defaults to two rounds and rejects non-positive limits."""
-        assert Configuration().max_research_rounds == 2
-        with pytest.raises(ValueError, match="max_research_rounds"):
-            Configuration(max_research_rounds=0)
+    @pytest.mark.parametrize("key", ["manager_max_turns", "specialist_max_turns"])
+    def test_sdk_turn_limits_are_positive(self, key):
+        assert getattr(Configuration(), key) == 10
+        with pytest.raises(ValueError, match=key):
+            Configuration(**{key: 0})
+
+    @pytest.mark.parametrize("key", ["max_research_rounds", "max_react_tool_calls"])
+    def test_fixed_research_round_options_are_retired(self, key):
+        with pytest.raises(ValueError, match=key):
+            Configuration(**{key: 2})
 
 
 # ── 4. State tests ────────────────────────────────────────────────────
@@ -155,13 +159,13 @@ class TestStateCleanup:
     # 验证主状态不再携带旧 relevant_domains 字段。
     def test_agent_state_no_relevant_domains(self):
         """The state schema should not have a relevant_domains field."""
-        annotations = DeepResearchState.__annotations__
+        annotations = RunState.__annotations__
         assert "relevant_domains" not in annotations
 
     # 验证主状态不再保存 supervisor 消息通道。
     def test_agent_state_has_no_supervisor_messages(self):
         """The state schema should not retain a supervisor message channel."""
-        assert "supervisor_messages" not in DeepResearchState.__annotations__
+        assert "supervisor_messages" not in RunState.__annotations__
 
     # 验证结构化研究问题不再返回领域分类。
     def test_research_question_no_relevant_domains(self):
@@ -200,7 +204,7 @@ class TestPromptsCleanup:
 
     # 验证舆情提示词属于各角色规范。
     def test_public_opinion_prompts_are_agent_owned(self):
-        """The live public-opinion prompts are owned by the four agent specs."""
+        """The agents own the live public-opinion prompts."""
         import open_deep_research.prompts as prompts_module
 
         assert not hasattr(prompts_module, "public_opinion_supervisor_prompt")
@@ -209,12 +213,10 @@ class TestPromptsCleanup:
 
     # 验证需求转换提示词不再执行工具领域分类。
     def test_transform_prompt_no_domain_classifier(self):
-        """transform_messages_into_research_topic_prompt should not reference domain_classifier_section."""
+        """The retired topic-transformation model prompt is gone."""
         import open_deep_research.prompts as prompts_module
 
-        prompt = prompts_module.transform_messages_into_research_topic_prompt
-        assert "{domain_classifier_section}" not in prompt
-        assert "relevant_domains" not in prompt
+        assert not hasattr(prompts_module, "transform_messages_into_research_topic_prompt")
 
 
 # ── 6. MCP domain filter tests ────────────────────────────────────────

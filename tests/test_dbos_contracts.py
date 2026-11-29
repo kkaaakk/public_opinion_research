@@ -15,20 +15,19 @@ from dbos_support import (
     stage_observations,
 )
 from fastapi.testclient import TestClient
-from sdk_model_support import install_inference
+from manager_sdk_support import before_report_model
 from sqlalchemy import text
 
-from open_deep_research.prompts import response_strategy_prompt, risk_assessment_prompt
-from open_deep_research.state import ResearchReview
+from open_deep_research.public_opinion_agents import (
+    PUBLIC_OPINION_AGENT_ORDER as RESEARCH_ROLES,
+)
 from open_deep_research.web.run_data import (
     RunConflict,
     RunNotFound,
     dumps,
     read_request,
 )
-from open_deep_research.workflow import research
 from open_deep_research.workflow.dbos_config import domain_engine, native_client
-from open_deep_research.workflow.python_state import ANALYSIS_ROLES, RESEARCH_ROLES
 
 pytestmark = pytest.mark.integration
 
@@ -68,7 +67,7 @@ def test_parallel_producers_share_one_run_tool_allowance(native_case, limit):
     assert result["status"] == "completed", result["error"]
     assert sum(case.calls.values()) == 1
     records = {
-        rt.role: rt.harness.results[f"lookup-{rt.role}"]
+        rt.role: next(iter(rt.harness.results.values()))
         for rt in case.runtimes
         if rt.role in {"public_signal", "internal_knowledge"}
     }
@@ -79,10 +78,7 @@ def test_parallel_producers_share_one_run_tool_allowance(native_case, limit):
     ]
     rejected = next(record for record in records.values() if record.status == "failed")
     assert "Budget guard skipped" in str(rejected.observation)
-    final = case.client.client.list_workflows(
-        workflow_ids=[run["run_id"]], load_input=False, load_output=True
-    )[0].output
-    assert final["runtime"]["budget"]["tool_calls"] == 1
+    assert result["usage"]["tool_calls"] == 1
     with domain_engine().connect() as db:
         assert (
             db.scalar(
@@ -104,18 +100,15 @@ def test_parallel_producers_cannot_exceed_multiple_tool_calls(native_case):
     assert result["status"] == "completed", result["error"]
     assert sum(case.calls.values()) == 3
     records = [
-        rt.harness.results[f"lookup-{rt.role}{suffix}"]
+        record
         for rt in case.runtimes
-        if rt.role in {"public_signal", "internal_knowledge"}
-        for suffix in ("", "-2")
+        if rt.role in RESEARCH_ROLES
+        for record in rt.harness.results.values()
     ]
     assert len(records) == 4
     assert [record.status for record in records].count("succeeded") == 3
     assert [record.status for record in records].count("failed") == 1
-    final = case.client.client.list_workflows(
-        workflow_ids=[run["run_id"]], load_input=False, load_output=True
-    )[0].output
-    assert final["runtime"]["budget"]["tool_calls"] == 3
+    assert result["usage"]["tool_calls"] == 3
 
 
 @pytest.mark.parametrize("native_case", ["cancel"], indirect=True)
@@ -204,7 +197,7 @@ def test_studio_native_sdk_metadata_is_identified_replayable_and_read_only(nativ
     assert len(case.models) == before == 2
 
 
-@pytest.mark.parametrize("disabled_role", ["internal_knowledge", "response_strategy"])
+@pytest.mark.parametrize("disabled_role", ["internal_knowledge", "public_signal"])
 def test_studio_disabled_role_is_not_dispatched(
     native_case, monkeypatch, disabled_role
 ):
@@ -224,9 +217,7 @@ def test_studio_disabled_role_is_not_dispatched(
     assert {runtime.role for runtime in case.runtimes} == set(RESEARCH_ROLES) - {
         disabled_role
     }
-    assert {report["role"] for report in result["role_reports"]} == set(
-        (*RESEARCH_ROLES, *ANALYSIS_ROLES)
-    ) - {disabled_role}
+    assert {report["role"] for report in result["role_reports"]} == set(RESEARCH_ROLES) - {disabled_role}
     assert step not in result["completed_steps"]
 
 
@@ -275,7 +266,7 @@ def test_sse_terminal_receipt_cannot_close_over_an_older_cursor(
     assert len(case.models) == before == 2
 
 
-def test_approved_brief_reaches_two_agents_analysis_report_and_history(native_case):
+def test_approved_brief_reaches_two_specialists_report_audit_and_history(native_case):
     case = native_case
     run = case.create(approval=True)
     pending = case.wait(run, lambda value: value["status"] == "awaiting_approval")
@@ -292,13 +283,15 @@ def test_approved_brief_reaches_two_agents_analysis_report_and_history(native_ca
         "por.run", "por.events", "por.finalize",
     }
     state = client.retrieve_workflow(run_id).get_result()
-    assert set(state["agents"]) == set((*RESEARCH_ROLES, *ANALYSIS_ROLES))
+    assert state["report_approval"]["approved"] and state["review"]["conclusion"]["research_complete"]
     steps = client.list_workflow_steps(run_id)
     tool_steps = [step for step in steps if step["function_name"] == "por.manager_tool"]
-    assert len(tool_steps) == 5 and all(step["output"] for step in tool_steps)
+    assert len(tool_steps) == 3 and all(step["output"] for step in tool_steps)
     assert all(rt.harness.last_settlement.succeeded for rt in case.runtimes)
     assert {entry["role"]: entry["content"] for entry in result["role_reports"]} == {
-        role: data["report"] for role, data in state["agents"].items()
+        record["tool_name"]: record["observation"]["result"]["report"]
+        for step in tool_steps
+        if (record := step["output"]["record"])["tool_name"] in RESEARCH_ROLES
     }
     history = case.client.list_history("alice", 10, 0)["items"]
     assert [(item["run_id"], item["status"]) for item in history] == [(run_id, "completed")]
@@ -446,7 +439,7 @@ def test_sdk_failure_and_cancel_preserve_budget_and_settlement(native_case):
     assert all(rt.harness.last_settlement.succeeded for rt in case.runtimes)
     assert all(
         len(rt.harness.results) == 1
-        and rt.harness.results[f"lookup-{rt.role}"].status == "succeeded"
+        and next(iter(rt.harness.results.values())).status == "succeeded"
         for rt in case.runtimes
     )
     assert len(case.models) == 2
@@ -640,17 +633,15 @@ def test_safe_read_retry_is_idempotent_and_reuses_successful_roles(
 ):
 
     case = native_case
-    original = research.research_review
     attempts = []
 
-    async def flaky(state, cfg):
+    async def flaky():
         if not attempts:
             attempts.append("failure")
             await record_scripted_model_attempt()
             raise RuntimeError("Synthetic safe read failure")
-        return await original(state, cfg)
 
-    monkeypatch.setattr(research, "research_review", flaky)
+    before_report_model(monkeypatch, flaky)
     run = case.create()
     failed = case.wait(run, lambda r: r["events_complete"])
     assert failed["status"] == "failed"
@@ -663,7 +654,7 @@ def test_safe_read_retry_is_idempotent_and_reuses_successful_roles(
     case.client.retry(run["run_id"], "alice", key, failed["state_version"])
     result = case.wait(run, lambda r: r["status"] == "completed" and r["events_complete"])
     assert len(case.models) == 2
-    assert result["usage"]["model_calls"] == 19
+    assert result["usage"]["model_calls"] == 17
     assert result["generation"] == 1
     latest = case.client.list_history("alice", limit=10, offset=0)["items"]
     assert [(item["run_id"], item["status"]) for item in latest] == [(run["run_id"], "completed")]
@@ -754,81 +745,39 @@ def test_every_run_api_control_requires_auth(native_case, monkeypatch, path, met
         assert result.status_code == 401
 
 
-@pytest.mark.parametrize(
-    ("targets", "keep_requesting"),
-    [
-        ((), False),
-        (("public_signal",), False),
-        (("internal_knowledge",), False),
-        (RESEARCH_ROLES, False),
-        (RESEARCH_ROLES, True),
-    ],
-    ids=["sufficient", "public-only", "internal-only", "both", "round-cap"],
-)
-def test_gap_loop_dispatches_only_targeted_roles_and_merges_reports(
-    native_case, monkeypatch, targets, keep_requesting
+@pytest.mark.parametrize("targets", [(), ("public_signal",), ("internal_knowledge",), RESEARCH_ROLES])
+def test_manager_dispatches_only_its_selected_followup_assignments(
+    native_case, monkeypatch, targets
 ):
-    from test_python_workflow import gap
+    import manager_sdk_support as support
 
+    initial_turn = support.manager_turn
+
+    def turn(prompt, items, tools):
+        outputs = support.manager_outputs(items)
+        if targets and {"public_signal-initial", "internal_knowledge-initial"} == outputs.keys():
+            return support.research_calls(targets, suffix="followup")
+        return initial_turn(prompt, items, tools)
+
+    monkeypatch.setattr(support, "manager_turn", turn)
     case = native_case
-    case.cfg["configurable"]["max_research_rounds"] = 2
-    reviews = []
-    analysis_order = []
-
-    def review(request):
-        if request.prompt == risk_assessment_prompt:
-            analysis_order.append("risk")
-            assert (
-                f'"research_complete": {str(reviews[-1].research_complete).lower()}'
-                in request.messages[-1]["content"]
-            )
-        if request.prompt == response_strategy_prompt:
-            analysis_order.append("strategy")
-        if request.schema_name != "ResearchReview":
-            return None
-        tasks = (
-            [gap(f"evidence-{role}-{len(reviews) + 1}", role) for role in targets]
-            if not reviews or keep_requesting
-            else []
-        )
-        result = ResearchReview(
-            research_complete=not tasks,
-            next_tasks=tasks,
-        )
-        reviews.append(result)
-        analysis_order.append("review")
-        return result
-
-    install_inference(monkeypatch, review)
     run = case.create()
     result = case.wait(run, lambda r: r["events_complete"])
     assert result["status"] == "completed", result["error"]
-    expected_round = 2 if targets else 1
-    assert len(reviews) == expected_round
-    assert analysis_order == ["review"] * expected_round + ["risk", "strategy"]
     assert len(case.runtimes) == 2 + len(targets)
     assert case.calls == {role: 1 + (role in targets) for role in RESEARCH_ROLES}
-    final = case.client.client.list_workflows(
-        workflow_ids=[run["run_id"]], load_input=False, load_output=True
-    )[0].output
-    assert final["workflow"]["round"] == expected_round
-    assert final["workflow"]["review"].research_complete is not keep_requesting
-    assert {t.task_id for t in final["workflow"]["completed_tasks"]} == {
-        f"evidence-{role}-1" for role in targets
-    }
-    assert final["workflow"]["pending_tasks"] == []
-    for role in RESEARCH_ROLES:
-        report = final["agents"][role]["report"]
-        assert "Research round: 1" in report
-        assert ("Research round: 2" in report) == (role in targets)
-    assert len(result["role_reports"]) == 4 + len(targets)
-    followups = [
-        (event["round"], event["roles"])
-        for event in case.client.read_events(run["run_id"], "alice", 0, 1000)
-        if event["type"] == "research_followup"
-    ]
-    assert followups == ([(2, list(targets))] if targets else [])
+    artifacts = result["role_reports"]
+    assert len(artifacts) == 2 + len(targets)
+    assert len({entry["stage_id"] for entry in artifacts}) == len(artifacts)
     assert all(rt.harness.last_settlement.succeeded for rt in case.runtimes)
+    steps = case.client.client.list_workflow_steps(run["run_id"])
+    evidence = [
+        step["output"]["record"]["observation"]
+        for step in steps
+        if step["function_name"] == "por.manager_tool"
+        and step["output"]["record"]["tool_name"] in RESEARCH_ROLES
+    ]
+    assert {item["role"] for item in evidence if "(followup)" in item["task"]} == set(targets)
 
 
 @pytest.mark.parametrize(
@@ -1004,8 +953,8 @@ def test_retry_after_failed_result_publication_keeps_committed_model(
         run, lambda r: r["status"] == "completed" and r["events_complete"]
     )
     assert done["generation"] == 1
-    assert done["usage"]["model_calls"] == 18
-    assert done["usage"]["total_tokens"] == 203
+    assert done["usage"]["model_calls"] == 16
+    assert done["usage"]["total_tokens"] == 199
     assert len(case.plan_prompts) == 1
     assert [s for s in steps() if s["function_name"] == "por.llm"] == model
 
@@ -1031,7 +980,7 @@ def test_tool_control_storage_errors_are_fatal_not_model_observations(
     assert not result["report"]
     assert not native_case.calls
     assert len(native_case.models) == 2
-    assert all(rt.budget_usage["model_calls"] == 1 for rt in native_case.runtimes)
+    assert all(rt.harness.model_turn == 1 for rt in native_case.runtimes)
 
 
 def test_cancel_during_safe_retry_preserves_inflight_model_bill(
@@ -1055,13 +1004,13 @@ def test_cancel_during_safe_retry_preserves_inflight_model_bill(
 
     install_inference(monkeypatch, infer)
 
-    async def review(state, config):
+    async def review():
         attempts.append(1)
         if len(attempts) == 1:
             raise RuntimeError("Safe review failure")
         await generate_text("openai:blocked-review", "review")
 
-    monkeypatch.setattr(research, "research_review", review)
+    before_report_model(monkeypatch, review)
     case = native_case
     run = case.create()
     failed = case.wait(
@@ -1085,30 +1034,17 @@ def test_cancel_during_safe_retry_preserves_inflight_model_bill(
     assert len(case.models) == 2
 
 
-def test_message_identity_is_derived_instead_of_random(native_case, monkeypatch):
-    from open_deep_research.workflow import python_state
-
-    # Identity is a function of the business source and the list position, so a
-    # replay rebuilds the same identifiers instead of minting new ones.
-    assert not hasattr(python_state, "uuid4")
-    original = python_state.message_identity
-    derived = []
-
-    def identity(source, position):
-        derived.append((source, position))
-        return original(source, position)
-
-    monkeypatch.setattr(python_state, "message_identity", identity)
+def test_frozen_messages_are_planning_input_and_excluded_from_research_result(native_case):
     case = native_case
     case.state["messages"][0].id = None
     run = case.create()
     result = case.wait(run)
     assert result["status"] == "completed", result["error"]
-    assert derived and all(len(source) > 1 for source, _ in derived)
-    final = case.client.client.list_workflows(
-        workflow_ids=[run["run_id"]], load_input=False, load_output=True
-    )[0].output
-    assert all(message.id for message in final["messages"])
+    admitted = read_request(run["run_id"])["data"]
+    assert admitted["messages"][0].content == case.state["messages"][0].content
+    assert admitted["initial_budget"] == case.state["runtime"]["budget"]
+    final = case.client.client.retrieve_workflow(run["run_id"]).get_result()
+    assert set(final) == {"report", "report_approval", "review"}
 
 
 def test_operator_approval_cannot_be_bypassed_or_replanned(native_case, monkeypatch):
@@ -1148,20 +1084,18 @@ def test_distinct_retry_keys_cannot_reaccept_one_pending_outcome(
 
 
     case = native_case
-    original = research.research_review
     entered, release = threading.Event(), threading.Event()
     attempts = []
 
-    async def review(state, cfg):
+    async def review():
         attempts.append(1)
         if len(attempts) == 1:
             raise RuntimeError("Safe read failed")
         entered.set()
         while not release.is_set():
             await asyncio.sleep(0.02)
-        return await original(state, cfg)
 
-    monkeypatch.setattr(research, "research_review", review)
+    before_report_model(monkeypatch, review)
     run = case.create()
     failed = case.wait(
         run, lambda r: r["status"] == "failed" and r["events_complete"]
@@ -1206,7 +1140,7 @@ def test_native_vision_attempt_and_usage_are_settled_once(native_case, monkeypat
     run = case.create()
     result = case.wait(run, lambda r: r["events_complete"])
     assert result["status"] == "completed", result["error"]
-    assert result["usage"]["model_calls"] == 19
+    assert result["usage"]["model_calls"] == 17
     assert result["usage"]["total_tokens"] == 218
     unit = next(
         u

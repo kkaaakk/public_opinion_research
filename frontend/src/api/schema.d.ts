@@ -1084,10 +1084,10 @@ export interface components {
             require_approval: boolean;
             /** Tracing Enabled */
             tracing_enabled: boolean;
-            /** Max Research Rounds */
-            max_research_rounds: number;
-            /** Max React Tool Calls */
-            max_react_tool_calls: number;
+            /** Manager Max Turns */
+            manager_max_turns: number;
+            /** Specialist Max Turns */
+            specialist_max_turns: number;
             /** Workflow Step Timeout Seconds */
             workflow_step_timeout_seconds: number;
             /** New Run Rag Default */

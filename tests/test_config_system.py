@@ -30,6 +30,7 @@ from open_deep_research.preflight import (
     _check_observability,
     run_preflight,
 )
+from open_deep_research.runtime.sdk_runtime import SDK_RUNTIME_VERSION
 from open_deep_research.web.durable import (
     matches_stored_request,
     request_fingerprint,
@@ -59,12 +60,11 @@ def test_formal_and_smoke_configs_share_one_schema_and_all_fields():
     assert smoke.enabled_plugins == []
     assert smoke.enabled_business_agents == [
         "public_signal",
-        "risk_assessment",
-        "response_strategy",
     ]
     assert smoke.rag_enabled is False
     assert smoke.retrieval_mode.value == "web_only"
-    assert smoke.max_research_rounds == 1
+    assert smoke.manager_max_turns == 8
+    assert smoke.specialist_max_turns == 10
     assert "allow_plan_feedback" not in smoke.model_fields
     assert smoke.allow_clarification is False
     assert smoke.research_model == formal.research_model
@@ -118,7 +118,7 @@ def test_frozen_snapshot_excludes_credentials_and_is_environment_stable(
         "data": {
             "version": VERSION,
             "sdk": "0.24.0",
-            "runtime": "sdk-manager-v1",
+            "runtime": SDK_RUNTIME_VERSION,
             "configuration": digest(effective),
             "config": snapshot,
         }
@@ -205,7 +205,7 @@ def _fingerprint_digest(configuration: Configuration) -> str:
 def test_request_fingerprint_changes_with_effective_configuration():
     base = load_configuration(DEFAULT_CONFIG_FILE)
     changed = base.model_copy(
-        update={"max_research_rounds": base.max_research_rounds + 1}
+        update={"manager_max_turns": base.manager_max_turns + 1}
     )
     request = request_payload("brand risk", base)
     base_digest = _fingerprint_digest(base)
@@ -222,7 +222,7 @@ def test_request_fingerprint_changes_with_effective_configuration():
 def test_stored_request_replay_requires_same_request_and_configuration():
     base = load_configuration(DEFAULT_CONFIG_FILE)
     changed = base.model_copy(
-        update={"max_research_rounds": base.max_research_rounds + 1}
+        update={"manager_max_turns": base.manager_max_turns + 1}
     )
     request = request_payload("brand risk", base)
     fingerprint_configuration = _fingerprint_digest(base)
@@ -254,7 +254,7 @@ def test_stored_request_replay_requires_same_request_and_configuration():
 def test_legacy_admission_replays_only_while_configuration_is_unchanged():
     base = load_configuration(DEFAULT_CONFIG_FILE)
     changed = base.model_copy(
-        update={"max_research_rounds": base.max_research_rounds + 1}
+        update={"manager_max_turns": base.manager_max_turns + 1}
     )
     request = request_payload("brand risk", base)
     configuration = _effective_digest(base)
@@ -328,7 +328,7 @@ def test_run_rag_switch_derives_a_consistent_run_configuration():
     assert (off.rag_enabled, off.retrieval_mode) == (False, RetrievalMode.WEB_ONLY)
     assert off.research_model == base.research_model
     assert off.allow_clarification == base.allow_clarification
-    assert off.max_research_rounds == base.max_research_rounds
+    assert off.manager_max_turns == base.manager_max_turns
     assert (base.rag_enabled, base.retrieval_mode) == (True, RetrievalMode.HYBRID)
     # RAG-only roles cannot run without the knowledge base; other roles stay.
     assert "internal_knowledge" in base.enabled_business_agents

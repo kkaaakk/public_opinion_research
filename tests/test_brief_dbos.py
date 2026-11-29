@@ -7,7 +7,11 @@ from threading import Event
 import pytest
 from dbos_support import holds_business_slot, stage_observations
 from langchain_core.messages import HumanMessage
-from manager_sdk_support import CLARIFICATION_ANSWERS, CLARIFICATION_QUESTIONS
+from manager_sdk_support import (
+    CLARIFICATION_ANSWERS,
+    CLARIFICATION_QUESTIONS,
+    before_report_model,
+)
 from sqlalchemy import text
 from test_research_brief import BRIEF
 
@@ -16,7 +20,6 @@ from open_deep_research.web.run_data import (
     RunNotFound,
     read_request,
 )
-from open_deep_research.workflow import reporting
 from open_deep_research.workflow.dbos_config import domain_engine, native_client
 
 pytestmark = pytest.mark.integration
@@ -60,7 +63,7 @@ def test_accepted_brief_config_is_frozen_across_operator_default_changes(
     )
     events = c.client.read_events(run["run_id"], "alice", 0, 1000)
     assert not any(event.get("status") == "awaiting_clarification" for event in events)
-    assert "generate_final_report" in done["completed_steps"]
+    assert "deliver_report" in done["completed_steps"]
 
 
 @pytest.mark.parametrize("native_case", ["clarify"], indirect=True)
@@ -68,11 +71,6 @@ def test_accepted_brief_config_is_frozen_across_operator_default_changes(
 def test_clarification_same_run_keeps_queue_admission_and_resumes(
     native_case, skip, monkeypatch
 ):
-    from open_deep_research.workflow import python_state
-
-    # Message identity is derived from the business source and list position, so
-    # no code path mints a random identifier while a Workflow replays.
-    assert not hasattr(python_state, "uuid4")
     c = native_case
     run = c.create(approval=True)
     pending = c.wait(run, lambda r: r["status"] == "awaiting_clarification")
@@ -90,7 +88,7 @@ def test_clarification_same_run_keeps_queue_admission_and_resumes(
     assert done["status"] == "completed" and len(c.models) == 2
     assert done["plan"]["locked"]
     assert done["completed_steps"].count("plan_research") == 2
-    assert done["completed_steps"].count("generate_final_report") == 1
+    assert done["completed_steps"].count("deliver_report") == 1
     assert c.calls == {"public_signal": 1, "internal_knowledge": 1}
     assert {
         wf.name for wf in c.client.client.list_workflows(workflow_id_prefix=run["run_id"])
@@ -642,16 +640,14 @@ def test_single_synthesis_failure_retries_without_repeating_roles(
     from dbos_support import retry_observed_failure
 
 
-    original = reporting.generate_final_report
     attempts = []
 
-    async def fail_once(state, cfg):
+    async def fail_once():
         attempts.append(1)
         if len(attempts) == 1:
             raise RuntimeError("Controlled synthesis failure before request")
-        return await original(state, cfg)
 
-    monkeypatch.setattr(reporting, "generate_final_report", fail_once)
+    before_report_model(monkeypatch, fail_once)
     c = native_case
     run = c.create()
     failed = c.wait(

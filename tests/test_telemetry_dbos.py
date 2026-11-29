@@ -7,11 +7,11 @@ from uuid import uuid4
 import pytest
 from dbos import DBOS
 from dbos_support import NativeCase
+from manager_sdk_support import before_report_model
 from opentelemetry.trace import StatusCode
 from sqlalchemy import text
 
 from open_deep_research.observability.telemetry import dbos_scope
-from open_deep_research.workflow import research
 from open_deep_research.workflow.dbos_config import domain_engine, native_client
 
 pytestmark = pytest.mark.integration
@@ -97,10 +97,10 @@ def test_cancel_before_model_admission_with_tracing_has_no_unsettled_bill(
     entered, release = threading.Event(), threading.Event()
     original = budget.start_model_attempt
 
-    def delayed(*args):
+    def delayed(*args, **kwargs):
         entered.set()
         assert release.wait(20)
-        return original(*args)
+        return original(*args, **kwargs)
 
     monkeypatch.setattr(budget, "start_model_attempt", delayed)
     case = traced_case
@@ -142,16 +142,12 @@ def test_native_hierarchy_parallel_roles_usage_and_read_only_replay(
     native = [s for s in spans if s.name in {"por.run", "por.manager_tool"}]
     assert len(native) == 4
     assert all(s.context.trace_id == root.context.trace_id for s in native)
-    roles = [s for s in native if s.name == "por.manager_tool"]
     producers = [
-        s
-        for s in roles
-        if s.attributes["por.workflow_id"].endswith(
-            (":public_signal:1", ":internal_knowledge:1")
-        )
+        span for span in spans
+        if span.attributes.get("openinference.span.kind") == "AGENT"
+        and span.attributes.get("por.role") in {"public_signal", "internal_knowledge"}
     ]
     assert len(producers) == 2
-    assert producers[0].parent.span_id == producers[1].parent.span_id
     assert (
         producers[0].start_time < producers[1].end_time
         and producers[1].start_time < producers[0].end_time
@@ -160,9 +156,9 @@ def test_native_hierarchy_parallel_roles_usage_and_read_only_replay(
     llms = [s for s in spans if s.attributes.get("openinference.span.kind") == "LLM"]
     assert all(s.instrumentation_scope.name == "openinference.instrumentation.openai_agents" for s in llms)
     bounded_llms = [s for s in llms if s.attributes.get("llm.token_count.total") == 10]
-    assert len(tools) == 2 and len(llms) == 11
-    assert len(bounded_llms) == 7
-    assert sum(s.attributes["llm.token_count.total"] for s in bounded_llms) == 70
+    assert len(tools) == 2 and len(llms) == 9
+    assert len(bounded_llms) == 1
+    assert sum(s.attributes["llm.token_count.total"] for s in bounded_llms) == 10
     assert len(llms) == result["usage"]["model_calls"] - 7  # saved starting budget
     assert all(s.parent.span_id in indexed for s in bounded_llms)
     for tool in tools:
@@ -179,10 +175,8 @@ def test_native_hierarchy_parallel_roles_usage_and_read_only_replay(
         assert "por.effect_status" not in tool.attributes
         assert tool.attributes["por.generation"] == 0
         assert tool.attributes["por.status"] == "succeeded"
-    assert {
-        "research_review", "risk_assessment", "response_strategy", "report_generation",
-    } <= {s.name for s in spans}
-    assert result["usage"]["model_calls"] == 18
+    assert any(span.attributes.get("por.role") == "report_agent" for span in spans)
+    assert result["usage"]["model_calls"] == 16
     assert case.calls == {"public_signal": 1, "internal_knowledge": 1}
     # Read/SSE projections do not create spans or repeat work.
     count = len(spans)
@@ -197,28 +191,26 @@ def test_safe_retry_distinguishes_generation_without_repeating_producers(
     traced_case, trace_capture, monkeypatch
 ):
     case = traced_case
-    original = research.research_review
     attempts = []
 
-    async def review(state, cfg):
+    async def review():
         attempts.append(1)
         if len(attempts) == 1:
             raise RuntimeError("secret-review-error")
-        return await original(state, cfg)
 
-    monkeypatch.setattr(research, "research_review", review)
+    before_report_model(monkeypatch, review)
     run = case.create()
     first = wait_delivered(case, run, "failed")
     case.client.retry(run["run_id"], "alice", "safe-otel-retry", first["state_version"])
     final = wait_delivered(case, run, generation=1)
     spans = trace_capture.spans()
-    reviews = [s for s in spans if s.name == "research_review"]
+    reviews = [s for s in spans if s.attributes.get("por.role") == "report_agent" and s.attributes.get("openinference.span.kind") == "AGENT"]
     assert {s.attributes["por.generation"] for s in reviews} == {0, 1}
     assert len({s.attributes["por.execution_id"] for s in reviews}) == 2
     assert len({s.context.trace_id for s in reviews}) == 1
     assert reviews[0].status.status_code == StatusCode.ERROR
     assert all("secret-review-error" not in s.to_json() for s in spans)
-    assert final["usage"]["model_calls"] == 18
+    assert final["usage"]["model_calls"] == 16
     assert len(case.models) == 2 and case.calls == {
         "public_signal": 1,
         "internal_knowledge": 1,
@@ -249,27 +241,23 @@ def test_native_cancellation_keeps_settlement_and_tool_counts(
 def test_followup_rounds_keep_native_call_and_invocation_identity(
     traced_case, trace_capture, monkeypatch
 ):
-    from test_python_workflow import gap
+    import manager_sdk_support as support
 
     case = traced_case
-    original = research.research_review
+    initial_turn = support.manager_turn
 
-    async def review(state, cfg):
-        result = await original(state, cfg)
-        if state["workflow"]["round"] == 1:
-            result["workflow"]["review"] = {
-                "research_complete": False,
-                "next_tasks": [gap("date"), gap("approval", "internal_knowledge")],
-            }
-        return result
+    def turn(prompt, items, tools):
+        if support.manager_outputs(items).keys() == {"public_signal-initial", "internal_knowledge-initial"}:
+            return support.research_calls(support.RESEARCH_ROLES, suffix="followup")
+        return initial_turn(prompt, items, tools)
 
-    monkeypatch.setattr(research, "research_review", review)
+    monkeypatch.setattr(support, "manager_turn", turn)
     run = case.create()
     wait_delivered(case, run)
     spans = trace_capture.spans()
     tools = [s for s in spans if s.attributes.get("openinference.span.kind") == "TOOL"]
     assert len(tools) == 4
-    assert {s.attributes["por.research_round"] for s in tools} == {1, 2}
+    assert len({s.attributes["por.invocation_id"] for s in tools}) == 4
     assert (
         len(
             {

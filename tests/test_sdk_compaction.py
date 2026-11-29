@@ -36,7 +36,6 @@ def _harness(*, capacity=None, recent=1):
     return SDKContextHarness(
         role="public_signal",
         task_id="task-1",
-        research_round=1,
         config=config,
         runtime_config={},
     )
@@ -162,6 +161,29 @@ def test_compaction_preserves_call_and_output_pairing(monkeypatch):
         if item.get("type") == "function_call_output"
     )
     assert calls == outputs == ["call-2"]
+
+
+def test_compaction_keeps_the_current_candidate_available_for_audit(monkeypatch):
+    harness, data = _input()
+    agent = SimpleNamespace(tools=[])
+    harness.config = Configuration(
+        research_model="openai:fixture",
+        context_capacity_tokens=int(harness._estimate(data, agent) / 0.9),
+        recent_raw_steps=1,
+    )
+    harness.protected_tool_call_id = "call-0"
+
+    async def summarize(history, **_kwargs):
+        assert "call-1" in history and "call-0" not in history
+        return "Older evidence summarized.", {}
+
+    monkeypatch.setattr(sdk_context, "summarize_history", summarize)
+    result = asyncio.run(harness._compact_history(data, agent))
+    outputs = [
+        (item["call_id"], item["output"])
+        for item in result.input if item.get("type") == "function_call_output"
+    ]
+    assert outputs == [("call-0", "evidence " * 400), ("call-2", "evidence " * 400)]
 
 
 def test_compaction_failure_keeps_original_history_and_raises(monkeypatch, caplog):

@@ -9,6 +9,7 @@ from itertools import islice
 from uuid import uuid4
 
 from dbos import error as dbos_error
+from langchain_core.messages import convert_to_messages
 from sqlalchemy import bindparam, text
 
 from open_deep_research.budget import (
@@ -38,6 +39,7 @@ from open_deep_research.web.run_data import (
     digest,
     dumps,
     finalizer_id,
+    initial_budget,
     legacy_projection,
     loads,
     public_payload,
@@ -57,6 +59,7 @@ from open_deep_research.workflow.dbos_config import (
     BUSINESS,
     CONTROL,
     FINALIZE,
+    MANAGER_JOURNAL_VERSIONS,
     SDK_VERSION,
     SETTLEMENT_GRACE_SECONDS,
     VERSION,
@@ -70,12 +73,10 @@ from open_deep_research.workflow.domain_schema import (
     require_matching_journals,
     verify_policy,
 )
-from open_deep_research.workflow.python_state import copy_state
 
 NATIVE_TERMINAL = {"SUCCESS", "ERROR", "CANCELLED", "MAX_RECOVERY_ATTEMPTS_EXCEEDED"}
 HUMAN_PHASES = {"awaiting_approval", "awaiting_clarification"}
-NATIVE_RESULT_VERSIONS = {
-    VERSION,
+NATIVE_RESULT_VERSIONS = MANAGER_JOURNAL_VERSIONS | {
     "por-resume-v1",
     "por-role-recovery-v1",
     "por-native-history-v1",
@@ -151,7 +152,7 @@ def check_retry_target(db, req, target):
             try:
                 require_physical_model_budget(
                     config,
-                    data["initial"].get("runtime", {}).get("budget", {}),
+                    initial_budget(data),
                     actual,
                     reserve_report=reserve_report,
                 )
@@ -389,13 +390,12 @@ class RunClient:
                 cfg["configurable"].update(
                     research_run_id=run_id, thread_id=session_id, user_id=owner
                 )
-                # Assign missing message identities before entering a Workflow.
-                state = copy_state(state, source=f"{run_id}:request")
                 data = {
                     "request": request,
                     "fingerprint": fingerprint,
                     "config": cfg,
-                    "initial": state,
+                    "messages": convert_to_messages(state.get("messages", [])),
+                    "initial_budget": state.get("runtime", {}).get("budget", {}),
                     "configuration": configuration,
                     "configuration_source": config_source or "",
                     "version": VERSION,
@@ -736,7 +736,10 @@ class RunClient:
         run_id = req["id"]
         data = req["data"]
         version = data["version"]
-        legacy_settlement = native.app_version not in {VERSION, "por-resume-v1", "por-role-recovery-v1"}
+        manager_journal = version in MANAGER_JOURNAL_VERSIONS
+        legacy_settlement = native.app_version not in MANAGER_JOURNAL_VERSIONS | {
+            "por-resume-v1", "por-role-recovery-v1"
+        }
         terminal = native.status in NATIVE_TERMINAL
         old = {}
         if version not in NATIVE_RESULT_VERSIONS:
@@ -752,7 +755,7 @@ class RunClient:
                 charges, pending_model, complete = model_bill(db, run_id)
                 tool_counts = tool_ledger(db, run_id)
                 open_effect, unknown = external_effects(db, run_id)
-                if legacy_settlement or (version == VERSION and native.status == "CANCELLED"):
+                if legacy_settlement or (manager_journal and native.status == "CANCELLED"):
                     open_effect = bool(open_effect or pending_model)
             expired = (
                 terminal
@@ -774,8 +777,9 @@ class RunClient:
         error = dict(next(iter(errors), {}))
         error.pop("unknown_outcome", None)
         error.pop("invalid_model_output", None)
+        error.pop("model_reserve", None)
         missing_checkpoint = any(err.get("unknown_outcome") for err in errors)
-        if version == VERSION and native.status == "CANCELLED":
+        if manager_journal and native.status == "CANCELLED":
             missing_checkpoint |= bool(self.client.get_event(
                 finalizer_id(run_id, generation), "unconfirmed_exit", 0
             ))
@@ -802,7 +806,7 @@ class RunClient:
                 status = "cancelling"
             elif applied.get("outcome") == "cancelled":
                 status = "cancelled"
-        interrupted = unknown if version == VERSION or legacy_settlement else unconfirmed_effect
+        interrupted = unknown if manager_journal or legacy_settlement else unconfirmed_effect
         if terminal and interrupted and not pending:
             status = "interrupted"
             error.setdefault("kind", "unconfirmed_effect" if unconfirmed_effect else "unconfirmed_exit")
@@ -823,7 +827,7 @@ class RunClient:
             if isinstance(outcome, dict):
                 view["report"] = outcome.get("report", {}).get("final", "")
         notes = view.pop("stage_usage")
-        initial_usage = data["initial"].get("runtime", {}).get("budget", {})
+        initial_usage = initial_budget(data)
         if version not in DOMAIN_LEDGER_VERSIONS:
             # Drained releases keep their historical projection, counters included.
             usage = merge_budget_usage(
@@ -914,7 +918,7 @@ class RunClient:
                 else:
                     retry_safe = True
         if (
-            version == VERSION
+            version in MANAGER_JOURNAL_VERSIONS
             and req["cancel_requested"]
             and result["status"] == "cancelled"
             and not (same_generation and delivery.get("terminal"))
@@ -945,13 +949,16 @@ class RunClient:
             result,
             retry_safe=retry_safe,
             retry_reason=retry_reason,
-            approval_required=version == VERSION or bool(config.get("allow_plan_feedback")),
+            approval_required=version in MANAGER_JOURNAL_VERSIONS or bool(config.get("allow_plan_feedback")),
             can_approve=can_approve,
             can_clarify=native.app_version == VERSION and clarification is not None,
             can_cancel=(native.app_version == VERSION or result["retry_requested"])
             and not req["cancel_requested"]
             and (native.status not in NATIVE_TERMINAL or result["retry_requested"]),
-            enabled_roles=config.get("enabled_business_agents") or [],
+            enabled_roles=[
+                *(config.get("enabled_business_agents") or []),
+                *(["report_agent"] if version == VERSION else []),
+            ],
             budget_limits={
                 name: config[name]
                 for name in (
@@ -966,7 +973,8 @@ class RunClient:
             },
             images=images,
             image_context=self.client.get_event(
-                run_id if version == VERSION else run_id + ":planning:1", "query_image_context", 0
+                run_id if version in MANAGER_JOURNAL_VERSIONS else run_id + ":planning:1",
+                "query_image_context", 0,
             )
             if images
             else None,

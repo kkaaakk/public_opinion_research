@@ -39,7 +39,7 @@ def _executor(tool, name="search", domain="web_search"):
 
 def _harness(**kwargs):
     return SDKContextHarness(
-        role="public_signal", task_id="task-1", research_round=1, **kwargs
+        role="public_signal", task_id="task-1", **kwargs
     )
 
 

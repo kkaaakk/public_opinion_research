@@ -25,6 +25,8 @@ const known = new Set([
   'research_review',
   'risk_assessment_agent',
   'response_strategy_agent',
+  'report_agent',
+  'deliver_report',
   'generate_final_report',
 ]);
 
@@ -32,7 +34,7 @@ function visible(run: Run, step: string) {
   if (!known.has(step)) return false;
   if (step === 'enrich_query_images' && !run.images.length) return false;
   if (step === 'internal_knowledge_agent' && run.request.rag_enabled === false) return false;
-  const role = step.replace(/_agent$/, '');
+  const role = step === 'report_agent' ? step : step.replace(/_agent$/, '');
   return (
     !step.endsWith('_agent') ||
     run.enabled_roles.includes(role) ||

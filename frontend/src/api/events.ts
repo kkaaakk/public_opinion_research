@@ -15,7 +15,7 @@ export type Review = {
   unresolved_claims: string[];
   conflicts: string[];
   research_gaps: string[];
-  next_tasks: FollowupTask[];
+  next_tasks?: FollowupTask[];
 };
 
 export type RunEvent = Schema['EventEnvelope'] & {
