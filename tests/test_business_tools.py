@@ -62,7 +62,7 @@ def _context(
     call_id: str = "call-1",
 ) -> ToolContext:
     return ToolContext(
-        context=harness,
+        context=harness.context,
         tool_name=name,
         tool_call_id=call_id,
         tool_arguments=arguments,
@@ -494,7 +494,7 @@ def test_tool_manager_binds_the_admitted_declaration_unchanged() -> None:
     )
 
     harness, executor = _executor(tool)
-    bound = manager.bind([tool], executor)
+    bound = manager.bind([tool])
 
     assert [item.name for item in bound] == [tool.name]
     assert bound[0].params_json_schema == tool.sdk_tool.params_json_schema
@@ -683,7 +683,7 @@ def test_protected_tool_never_reruns_after_an_uncommitted_step(monkeypatch) -> N
     assert _invoke(publish, first_executor, first_harness, stage="stage-1") == (
         "published:q"
     )
-    receipt = tool_executor.ToolExecutor.operation_id(first_harness.results["call-1"])
+    receipt = first_executor.operation_id(first_harness.results["call-1"])
 
     second_harness, second_executor = _executor(publish)
     with pytest.raises(ExecutionControlError):

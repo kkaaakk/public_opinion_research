@@ -143,7 +143,7 @@ def _mcp_tool_invoker(
     validator = validator_class(schema)
 
     async def invoke(context: ToolContext[Any], _arguments: str) -> Any:
-        record = context.context.results[context.tool_call_id]
+        record = context.context.harness.results[context.tool_call_id]
         args = record.args
         if not isinstance(args, dict):
             raise MCPToolError(

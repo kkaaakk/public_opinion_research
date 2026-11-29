@@ -251,7 +251,6 @@ class SDKAgentRuntime:
             config=self.config,
             runtime_config=self.runtime_config,
         )
-        manager = ToolManager(self.role, self.spec, self.runtime_config)
         # ``ToolManager.discover`` already proved these declarations are unique
         # BusinessTools inside the role's domains. This index is the executor's
         # authority lookup, not a second admission check.
@@ -269,7 +268,7 @@ class SDKAgentRuntime:
             name=self.spec.display_name,
             instructions=self.system_prompt,
             model=MeteredModel(self.model),
-            tools=manager.bind(tools.values(), self.harness.tool_executor),
+            tools=ToolManager.bind(tools.values()),
             output_type=None,
             model_settings=ModelSettings(
                 max_tokens=self.config.research_model_max_tokens,

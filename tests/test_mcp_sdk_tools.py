@@ -666,7 +666,7 @@ def test_committed_step_result_skips_the_mcp_call(monkeypatch):
     )
     harness.tool_executor = executor
     context = ToolContext(
-        context=harness,
+        context=harness.context,
         tool_name="remote_echo",
         tool_call_id="call-1",
         tool_arguments='{"query":"q"}',
@@ -726,7 +726,7 @@ def test_duplicate_mcp_tool_call_id_calls_the_remote_once(tmp_path):
 
     def context():
         return ToolContext(
-            context=harness,
+            context=harness.context,
             tool_name="record",
             tool_call_id="same-call",
             tool_arguments=arguments,
@@ -786,7 +786,7 @@ def test_cancelled_protected_mcp_call_settles_unknown(
     )
     harness.tool_executor = executor
     context = ToolContext(
-        context=harness,
+        context=harness.context,
         tool_name="slow",
         tool_call_id="cancel-call",
         tool_arguments='{"seconds":5}',
@@ -889,7 +889,7 @@ def test_read_and_protected_mcp_effects_settle_operation_receipts(
         )
         harness.tool_executor = executor
         context = ToolContext(
-            context=harness,
+            context=harness.context,
             tool_name="remote_echo",
             tool_call_id=f"call-{effect}",
             tool_arguments='{"query":"q"}',
@@ -1043,7 +1043,7 @@ def test_dedicated_apify_actor_reuses_the_original_run(
         token = stage_context.set(scope)
         try:
             context = ToolContext(
-                context=harness,
+                context=harness.context,
                 tool_name=tool.name,
                 tool_call_id=call_id,
                 tool_arguments=arguments,

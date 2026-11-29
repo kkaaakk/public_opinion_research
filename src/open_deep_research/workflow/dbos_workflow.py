@@ -125,6 +125,7 @@ async def observe_stage(
     stage_id=None,
     reserve_report=True,
     expires_at=None,
+    timeout=None,
 ):
     """Publish stage progress and apply the existing business deadline."""
     round_ = state.get("workflow", {}).get("round", 1)
@@ -152,7 +153,7 @@ async def observe_stage(
         ):
             try:
                 await asyncio.to_thread(commit_stage, scope, "running")
-                async with stage_timeout(scope.config.workflow_step_timeout_seconds):
+                async with stage_timeout(timeout or scope.config.workflow_step_timeout_seconds):
                     yield config
             except dbos_error.DBOSWorkflowConflictIDError:
                 raise
@@ -488,9 +489,8 @@ async def end_approval(run_id, reason):
     return {"approval": reason}
 
 
-@DBOS.workflow(name="por.run")
-@dbos_scope
-async def run_workflow(run_id):
+async def prepare_research(run_id, *, require_approval=False):
+    """Return the locked Brief or a terminal interaction result."""
     from langchain_core.messages import HumanMessage
 
     from open_deep_research.workflow.brief import (
@@ -539,7 +539,7 @@ async def run_workflow(run_id):
         if reply is None:
             await DBOS.set_event_async("approval_end", "expired")
             await send_event(run_id, "clarification_ended", decision="expired")
-            return {"clarification": "expired"}
+            return req, None, {"clarification": "expired"}
         # Structured control was validated by admission. It is task data, never system instructions.
         apply_patch(
             state,
@@ -570,7 +570,9 @@ async def run_workflow(run_id):
         expires_at=await approval_deadline(req),
         **brief_metadata(brief, 1, run_id),
     )
-    needs_approval = req["data"]["config"]["configurable"]["allow_plan_feedback"]
+    needs_approval = (
+        require_approval or req["data"]["config"]["configurable"]["allow_plan_feedback"]
+    )
     if needs_approval:
         plan["ai_revision"] = {"used": 0, "error": None}
     while True:
@@ -586,10 +588,10 @@ async def run_workflow(run_id):
         )
         command = await receive_interaction("approval", req["owner"], plan)
         if command is None:
-            return await end_approval(run_id, "expired")
+            return req, None, await end_approval(run_id, "expired")
         decision = command.get("decision")
         if decision == "reject":
-            return await end_approval(run_id, "reject")
+            return req, None, await end_approval(run_id, "reject")
         if decision == "edit":
             brief = validate_brief(command["brief_md"])
             plan = dict(
@@ -628,7 +630,7 @@ async def run_workflow(run_id):
                 )
             revised = await wait_for_revision(handle, plan["expires_at"])
             if revised is None or await clock() >= plan["expires_at"]:
-                return await end_approval(run_id, "expired")
+                return req, None, await end_approval(run_id, "expired")
             state = revised["state"]
             error = revised["revision_error"]
             plan = dict(plan, ai_revision=dict(revision, error=error))
@@ -656,6 +658,15 @@ async def run_workflow(run_id):
     await DBOS.set_event_async("brief_locked", plan["version"])
     await DBOS.set_event_async("phase", "research")
     await send_event(run_id, "run_status", status="running")
+    return req, state, None
+
+
+@DBOS.workflow(name="por.run")
+@dbos_scope
+async def run_workflow(run_id):
+    req, state, terminal = await prepare_research(run_id)
+    if terminal is not None:
+        return terminal
     with (
         SetWorkflowID(run_id + ":research"),
         SetEnqueueOptions(queue_partition_key=req["owner"]),

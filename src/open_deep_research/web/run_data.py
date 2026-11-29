@@ -85,13 +85,16 @@ def _json_default(value: Any) -> Any:
                 }
             }
         from open_deep_research.budget import ModelBudgetExceeded
-        from open_deep_research.workflow.execution import ExecutionControlError
+        from open_deep_research.workflow.execution import persisted_control_error
 
-        if isinstance(value, (ModelBudgetExceeded, ExecutionControlError)):
+        if (control := persisted_control_error(value)) is not None:
             return {
-                "__por_control_error__": type(value).__name__,
-                "budget_usage": getattr(value, "budget_usage", {}),
-                "unknown_outcome": getattr(value, "unknown_outcome", False),
+                "__por_control_error__": (
+                    "ModelBudgetExceeded" if isinstance(control, ModelBudgetExceeded)
+                    else "ExecutionControlError"
+                ),
+                "budget_usage": getattr(value, "budget_usage", getattr(control, "budget_usage", {})),
+                "unknown_outcome": getattr(control, "unknown_outcome", False),
             }
         return {
             "__dbos_error__": type(value).__name__,
