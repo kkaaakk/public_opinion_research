@@ -161,7 +161,7 @@ def test_report_is_one_call_includes_entire_brief_and_role_evidence(
     requests = install_sequence(
         monkeypatch,
         Reply(
-            "# Report\nQuestion answered with source https://example.org and evidence E1",
+            "# Report\nScope summary.\n\n## Evidence\nQuestion answered with source https://example.org and evidence E1",
             4,
             2,
         ),
@@ -311,7 +311,8 @@ def test_multiple_choice_answers_remain_bounded_to_declared_options():
 @pytest.mark.parametrize(
     "reply,error",
     [
-        (Reply("# Report\nEvidence E1 supports this finding.", 4, 2), None),
+        (Reply("# Report\nScope summary.\n\n## Evidence\nEvidence E1 supports this finding.", 4, 2), None),
+        (Reply("# Title\nSingle section.", 4, 2), "substantive Markdown"),
         (Reply("Partial synthesis", 4, 2, status="length"), "truncated"),
         (Reply("", 4, 2), "empty"),
     ],
@@ -329,6 +330,6 @@ def test_report_requires_complete_nonempty_output(monkeypatch, reply, error):
                 reporting.generate_final_report({"workflow": {"brief": BRIEF}}, CFG)
             )
             assert result["report"]["final"].startswith(
-                "# Report\nEvidence E1 supports this finding."
+                "# Report\nScope summary.\n\n## Evidence\nEvidence E1 supports this finding."
             )
     assert usage["model_calls"] == len(requests) == 1 and usage["total_tokens"] == 6

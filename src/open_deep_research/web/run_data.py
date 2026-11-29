@@ -61,16 +61,8 @@ def _json_default(value: Any) -> Any:
             )
         }
     if isinstance(value, BaseException):
-        from open_deep_research.runtime.sdk_context import (
-            SDKContextLimitExceeded,
-            _ReasoningStopped,
-        )
+        from open_deep_research.runtime.sdk_context import SDKContextLimitExceeded
 
-        if isinstance(value, _ReasoningStopped):
-            return {
-                "__por_reasoning_stop__": str(value),
-                "budget_usage": getattr(value, "budget_usage", {}),
-            }
         if isinstance(value, SDKContextLimitExceeded):
             return {
                 "__por_context_limit__": str(value),
@@ -120,9 +112,9 @@ def loads(value: str) -> Any:
 
     def restore(item):
         if "__por_reasoning_stop__" in item:
-            from open_deep_research.runtime.sdk_context import _ReasoningStopped
+            from open_deep_research.budget import ModelBudgetExceeded
 
-            error = _ReasoningStopped(item["__por_reasoning_stop__"])
+            error = ModelBudgetExceeded(item["__por_reasoning_stop__"])
             error.budget_usage = item.get("budget_usage", {})
             return error
         if "__por_context_limit__" in item:

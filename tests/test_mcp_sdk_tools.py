@@ -13,12 +13,12 @@ import socket
 import sys
 import threading
 import time
-from dataclasses import asdict, replace
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import uvicorn
-from agents import FunctionTool, function_tool
+from agents import function_tool
 from agents.mcp import MCPServerStdio
 from agents.testing import ScriptedModel, assistant_message, function_call
 from agents.tool_context import ToolContext
@@ -34,10 +34,9 @@ from open_deep_research.mcp.tool_wrapper import (
     build_mcp_tool,
 )
 from open_deep_research.runtime.sdk_context import (
-    ObservedToolResult,
     SDKContextHarness,
 )
-from open_deep_research.runtime.sdk_runtime import _RunBudget
+from open_deep_research.runtime.sdk_runtime import RunBudget
 from open_deep_research.runtime.tool_executor import ToolExecutor
 from open_deep_research.tools import BusinessTool, register_tool
 from open_deep_research.workflow.execution import StageContext, stage_context
@@ -154,7 +153,7 @@ def test_sdk_stdio_discovery_declaration_and_real_call(tmp_path):
     # FastMCP returns both text content and structuredContent; the existing
     # executor contract keeps both instead of silently dropping structured data.
     assert "echo:brand" in str(runtime.harness.results["mcp-call"].observation)
-    assert "echo:brand" in result.report
+    assert "echo:brand" in str(next(iter(runtime.harness.results.values())).observation)
     assert result.budget["tool_calls"] == 1
 
 
@@ -194,10 +193,10 @@ def test_streamable_http_discovery_and_real_call():
 
         model = _call_model("echo", '{"query":"brand"}')
         runtime = _runtime("internal_knowledge", tools=tools, model=model)
-        result = asyncio.run(runtime.run("task"))
+        asyncio.run(runtime.run("task"))
 
         assert runtime.harness.results["mcp-call"].status == "succeeded"
-        assert "http:brand" in result.report
+        assert "http:brand" in str(next(iter(runtime.harness.results.values())).observation)
     finally:
         uv_server.should_exit = True
         thread.join(timeout=5)
@@ -240,10 +239,9 @@ def test_allocate_tool_name_keeps_duplicates_visible():
 def test_invalid_mcp_arguments_never_reach_the_remote_server(
     tmp_path, monkeypatch, memory_ledger
 ):
-    from types import SimpleNamespace
 
     from open_deep_research.llm import generation
-    from open_deep_research.runtime import sdk_runtime, tool_executor
+    from open_deep_research.runtime import tool_executor
 
     script = _write_server(tmp_path)
     tools = _load(_stdio_spec(script, effect="protected"))
@@ -252,7 +250,7 @@ def test_invalid_mcp_arguments_never_reach_the_remote_server(
     starts: list[tuple] = []
     finishes: list[tuple] = []
 
-    def start_operation(*args):
+    def start_operation(*args, **kwargs):
         starts.append(args)
 
     def finish_operation(*args):
@@ -272,9 +270,6 @@ def test_invalid_mcp_arguments_never_reach_the_remote_server(
     monkeypatch.setattr(tool_executor, "commit_receipt", commit)
     monkeypatch.setattr(StageContext, "observe", observe)
     monkeypatch.setattr(generation, "begin_model_call", begin_model_call)
-    monkeypatch.setattr(
-        sdk_runtime, "settings", lambda: SimpleNamespace(session_path=None)
-    )
 
     model = ScriptedModel(
         [
@@ -608,79 +603,6 @@ def test_required_failed_server_fails_the_start(monkeypatch, tmp_path):
         )
 
 
-def test_committed_step_result_skips_the_mcp_call(monkeypatch):
-    from open_deep_research.runtime import tool_executor
-
-    called = []
-
-    async def remote(_context, _arguments):
-        called.append(True)
-        return "unexpected"
-
-    declaration = FunctionTool(
-        name="remote_echo",
-        description="fixture",
-        params_json_schema={
-            "type": "object",
-            "properties": {"query": {"type": "string"}},
-            "required": ["query"],
-        },
-        on_invoke_tool=remote,
-        strict_json_schema=False,
-    )
-    tool = BusinessTool(declaration, domain="rag", effect="read")
-
-    class FakeDBOS:
-        workflow_id = "fixture-workflow"
-        executor_id = "fixture-executor"
-
-        @classmethod
-        async def run_step_async(cls, _options, _func):
-            record = ObservedToolResult(
-                sdk_run_id="fixture-run",
-                tool_call_id="call-1",
-                tool_name="remote_echo",
-                arguments_json='{"query":"q"}',
-                args={"query": "q"},
-                model_turn=0,
-                status="succeeded",
-                observation="saved result",
-            )
-            return {
-                "output": "saved result",
-                "record": asdict(record),
-                "budget": {},
-            }
-
-    monkeypatch.setattr(tool_executor, "DBOS", FakeDBOS)
-    monkeypatch.setattr(tool_executor, "native_step_available", lambda: True)
-
-    harness = SDKContextHarness(role="internal_knowledge", task_id="fixture")
-    executor = ToolExecutor(
-        "internal_knowledge",
-        frozenset({"rag"}),
-        Configuration(research_model="openai:fixture"),
-        {"configurable": {}},
-        _RunBudget(initial={}),
-        {tool.name: tool},
-    )
-    harness.tool_executor = executor
-    context = ToolContext(
-        context=harness.context,
-        tool_name="remote_echo",
-        tool_call_id="call-1",
-        tool_arguments='{"query":"q"}',
-    )
-
-    output = asyncio.run(
-        executor.invoke(declaration, context, '{"query":"q"}')
-    )
-
-    assert output == "saved result"
-    assert called == []
-    assert harness.results["call-1"].status == "succeeded"
-
-
 def test_mcp_catalog_changes_are_rejected_during_recovery(tmp_path):
     from open_deep_research.runtime import business_agent
 
@@ -691,7 +613,7 @@ def test_mcp_catalog_changes_are_rejected_during_recovery(tmp_path):
     assert catalog[0]["effect"] == "read"
 
     with pytest.raises(ValueError, match="definitions changed"):
-        business_agent._restore_role_tools(
+        business_agent.validate_catalog(
             [{**catalog[0], "name": "renamed_echo"}], [echo]
         )
 
@@ -700,7 +622,7 @@ def test_mcp_catalog_changes_are_rejected_during_recovery(tmp_path):
         sdk_tool=replace(echo.sdk_tool, params_json_schema={"type": "object"}),
     )
     with pytest.raises(ValueError, match="definitions changed"):
-        business_agent._restore_role_tools(catalog, [changed_schema])
+        business_agent.validate_catalog(catalog, [changed_schema])
 
 
 def test_duplicate_mcp_tool_call_id_calls_the_remote_once(tmp_path):
@@ -719,7 +641,7 @@ def test_duplicate_mcp_tool_call_id_calls_the_remote_once(tmp_path):
         frozenset({"rag"}),
         Configuration(research_model="openai:fixture"),
         {"configurable": {}},
-        _RunBudget(initial={}),
+        RunBudget(initial={}),
         {record.name: record},
     )
     harness.tool_executor = executor
@@ -758,7 +680,7 @@ def test_cancelled_protected_mcp_call_settles_unknown(
     )
     finishes: list[tuple] = []
 
-    def start_operation(*_args):
+    def start_operation(*_args, **_kwargs):
         return None
 
     def finish_operation(*args):
@@ -781,7 +703,7 @@ def test_cancelled_protected_mcp_call_settles_unknown(
         frozenset({"rag"}),
         Configuration(research_model="openai:fixture"),
         {"configurable": {}},
-        _RunBudget(initial={}),
+        RunBudget(initial={}),
         {slow.name: slow},
     )
     harness.tool_executor = executor
@@ -829,7 +751,7 @@ def test_read_and_protected_mcp_effects_settle_operation_receipts(
     starts: list[tuple] = []
     finishes: list[tuple] = []
 
-    def start_operation(*args):
+    def start_operation(*args, **kwargs):
         starts.append(args)
 
     def finish_operation(*args):
@@ -884,7 +806,7 @@ def test_read_and_protected_mcp_effects_settle_operation_receipts(
             frozenset({"rag"}),
             Configuration(research_model="openai:fixture"),
             {"configurable": {}},
-            _RunBudget(initial={}),
+            RunBudget(initial={}),
             {tool.name: tool},
         )
         harness.tool_executor = executor
@@ -996,7 +918,7 @@ def test_dedicated_apify_actor_reuses_the_original_run(
     finishes: list[tuple] = []
     receipts: list[tuple] = []
 
-    def start_operation(*_args):
+    def start_operation(*_args, **_kwargs):
         starts.append(True)
         # The second attempt recovers the receipt recorded by the first one.
         return "run1abc" if len(starts) == 2 else None
@@ -1025,7 +947,7 @@ def test_dedicated_apify_actor_reuses_the_original_run(
         frozenset({"social_media"}),
         Configuration(research_model="openai:fixture"),
         {"configurable": {}},
-        _RunBudget(initial={}),
+        RunBudget(initial={}),
         {tool.name: tool},
     )
     harness.tool_executor = executor

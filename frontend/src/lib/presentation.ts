@@ -39,6 +39,7 @@ const stageNames: Record<string, string> = {
   revise_brief: 'AI 修改 Brief',
   revising_brief: 'AI 修改 Brief',
   research: '研究执行',
+  manager_research: 'Manager · 研究调度',
   research_review: 'Review · 证据复核',
   generate_final_report: '生成报告',
 };

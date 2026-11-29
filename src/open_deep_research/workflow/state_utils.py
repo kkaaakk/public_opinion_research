@@ -25,7 +25,6 @@ __all__ = [
     "is_followup",
     "report_state",
     "research_task_identity",
-    "research_task_payload",
     "role_context",
     "role_reports",
     "runtime_state",
@@ -137,12 +136,6 @@ def coerce_research_review(value: Any) -> ResearchReview | None:
         except Exception:
             return None
     return None
-
-
-# 把任务序列化为可发送给动态 Send 分支的字典。
-def research_task_payload(task: ResearchTask) -> dict[str, Any]:
-    """Serialize a task for a dynamic Send payload."""
-    return task.model_dump()
 
 
 # 按指定角色筛选并格式化上游正式报告。

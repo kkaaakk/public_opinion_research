@@ -61,14 +61,7 @@ def prepare():
     return business_datasource()
 
 
-def run_transaction(name, call, *args):
-    """Execute one named transaction step on the live workflow."""
-    return business_datasource().run_tx_step(
-        {"name": name, "isolation_level": ISOLATION}, call, *args
-    )
-
-
-def stage_event(db, scope, kind, **payload):
+def stage_event(db, scope, kind, *, event_key=None, **payload):
     """Publish one business event inside the caller's transaction."""
     publish_event(
         db,
@@ -78,7 +71,9 @@ def stage_event(db, scope, kind, **payload):
         unit_id=scope.stage_id,
         execution_id=scope.execution_id,
         generation=scope.generation,
-        idempotency_key=digest((scope.execution_id, kind, payload.get("role"))),
+        idempotency_key=digest(
+            (event_key or scope.execution_id, kind, payload.get("role"))
+        ),
         **payload,
     )
 
@@ -103,49 +98,82 @@ def _commit_stage(scope, status, result, error):
             raise ValueError("A failed stage transaction requires an error")
         stage_event(db, scope, "step_failed", error_kind=error["kind"], error=error)
     else:
-        patch = result.get("patch", {})
-        if result.get("observation", {}).get("skipped"):
-            stage_event(db, scope, "step_skipped", reason="role_disabled")
-        else:
-            stage_event(db, scope, "step_completed", **stage_budget(result))
-        for role, report in role_deliverables(result).items():
-            stage_event(db, scope, "agent_report", role=role, content=report)
-            stage_event(
-                db,
-                scope,
-                "stream",
-                role=role,
-                node=role + "_agent",
-                content=report,
-                granularity="stage",
-            )
-        review = patch.get("workflow", {}).get("review")
-        if review is not None:
-            stage_event(
-                db,
-                scope,
-                "research_review",
-                review=ResearchReview.model_validate(review).model_dump(mode="json"),
-            )
-        if report := patch.get("report", {}).get("final"):
-            stage_event(db, scope, "report", content=report)
+        stage_event(db, scope, "step_completed", **stage_budget(result))
+        _stage_outputs(db, scope, result)
     return {"stage": scope.name, "status": status}
 
 
-def commit_stage(scope, status, *, result=None, error=None):
-    """Commit one stage transition: ``running``, ``completed`` or ``failed``.
+def _stage_outputs(db, scope, result, *, event_key=None):
+    patch = result.get("patch", {})
+    for role, report in role_deliverables(result).items():
+        stage_event(
+            db, scope, "agent_report", role=role, content=report, event_key=event_key
+        )
+        stage_event(
+            db,
+            scope,
+            "stream",
+            role=role,
+            node=role + "_agent",
+            content=report,
+            granularity="stage",
+            event_key=event_key,
+        )
+    review = patch.get("workflow", {}).get("review")
+    if review is not None:
+        stage_event(
+            db,
+            scope,
+            "research_review",
+            review=ResearchReview.model_validate(review).model_dump(mode="json"),
+            research_round=scope.research_round,
+            event_key=event_key,
+        )
+    if report := patch.get("report", {}).get("final"):
+        stage_event(db, scope, "report", content=report)
 
-    A skipped stage keeps its explicit ``observation.skipped`` receipt, so the
-    business distinction between "disabled" and "completed with no output"
-    survives the unified entry point.
-    """
-    return run_transaction("por.commit_stage", _commit_stage, scope, status, result, error)
+
+def publish_manager_result(publications):
+    """Publish the committed SDK batch's business results on the existing relay."""
+    with domain_engine().begin() as db:
+        for scope, patch in publications:
+            key = digest((scope.stage_id, patch))
+            stage_event(
+                db,
+                scope,
+                "step_completed",
+                event_key=key,
+                research_round=scope.research_round,
+            )
+            _stage_outputs(db, scope, {"patch": patch}, event_key=key)
+            tasks = patch.get("workflow", {}).get("pending_tasks", {}).get("value", [])
+            if scope.name == "research_review" and tasks:
+                publish_event(
+                    db,
+                    scope.run_id,
+                    "research_followup",
+                    idempotency_key=digest((key, "research_followup")),
+                    generation=scope.generation,
+                    round=scope.research_round + 1,
+                    roles=sorted({task.target_role for task in tasks}),
+                )
+
+
+def commit_stage(scope, status, *, result=None, error=None):
+    """Commit one running, completed or failed stage transition."""
+    return business_datasource().run_tx_step(
+        {"name": "por.commit_stage", "isolation_level": ISOLATION},
+        _commit_stage,
+        scope,
+        status,
+        result,
+        error,
+    )
 
 
 __all__ = [
     "business_datasource",
     "commit_stage",
     "prepare",
-    "run_transaction",
     "stage_event",
 ]

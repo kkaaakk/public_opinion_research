@@ -17,7 +17,7 @@ from open_deep_research.config_values import without_retired_execution_selectors
 # 定义可选搜索供应商，供配置解析和工具注册使用。
 class SearchAPI(Enum):
     """Enumeration of available search API providers."""
-    
+
     ANTHROPIC = "anthropic"
     OPENAI = "openai"
     TAVILY = "tavily"
@@ -99,7 +99,7 @@ class MCPConfig(BaseModel):
     """Configuration for Model Context Protocol (MCP) servers."""
 
     model_config = ConfigDict(extra="forbid")
-    
+
     url: Optional[str] = Field(
         default=None,
         optional=True,
@@ -121,7 +121,7 @@ class Configuration(BaseModel):
     """Main configuration class for the Deep Research agent."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
-    
+
     # 通用配置：研究并发、结构化输出重试与需求澄清开关。
     max_structured_output_retries: int = Field(
         default=3,
@@ -902,26 +902,6 @@ class Configuration(BaseModel):
             }
         }
     )
-    compression_model: str = Field(
-        default="deepseek:deepseek-flash",
-        metadata={
-            "x_oap_ui_config": {
-                "type": "text",
-                "default": "openai:gpt-4.1",
-                "description": "Model for compressing research findings from sub-agents. NOTE: Make sure your Compression Model supports the selected search API."
-            }
-        }
-    )
-    compression_model_max_tokens: int = Field(
-        default=8192,
-        metadata={
-            "x_oap_ui_config": {
-                "type": "number",
-                "default": 8192,
-                "description": "Maximum output tokens for compression model"
-            }
-        }
-    )
     final_report_model: str = Field(
         default="deepseek:deepseek-flash",
         metadata={
@@ -1102,16 +1082,6 @@ class Configuration(BaseModel):
     # Brief 审批与报告结构。
     # ------------------------------------------------------------------
 
-    allow_plan_feedback: bool = Field(
-        default=False,
-        metadata={
-            "x_oap_ui_config": {
-                "type": "boolean",
-                "default": False,
-                "description": "Whether to pause for version-bound Markdown Research Brief editing and approval.",
-            }
-        },
-    )
     report_structure: str = Field(
         default=DEFAULT_REPORT_STRUCTURE,
         metadata={
@@ -1247,7 +1217,6 @@ class Configuration(BaseModel):
             )
         for field_name in (
             "research_model",
-            "compression_model",
             "final_report_model",
             "summarization_model",
             "rolling_compaction_model",

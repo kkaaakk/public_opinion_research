@@ -37,7 +37,6 @@ class BusinessTool:
     domain: str
     effect: ToolEffect = "protected"
     drain_on_cancel: bool = False
-    legacy_protected: bool = False
 
     @property
     def name(self) -> str:
@@ -60,7 +59,7 @@ def register_tool(
     ``drain_on_cancel`` marks tools whose business callable is synchronous: a
     cancelled SDK call must still wait for that thread and its receipt.
     """
-    # Match the catalog stored by existing por.role_tools steps.
+    # Match the catalog stored by existing por.manager_catalog steps.
     tool.params_json_schema.update(title=tool.name, description=tool.description)
     return BusinessTool(tool, domain, effect, drain_on_cancel)
 

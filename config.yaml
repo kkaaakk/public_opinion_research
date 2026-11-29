@@ -117,11 +117,9 @@ rag_query_rewrite_max_tokens: 256
 # ---------------------------------------------------------------------------
 # Models
 # ---------------------------------------------------------------------------
-# DeepSeek drives reasoning, research compression and the final report.
+# DeepSeek drives Manager and specialist reasoning and writes the final report.
 research_model: deepseek:deepseek-flash
 research_model_max_tokens: 16384
-compression_model: deepseek:deepseek-flash
-compression_model_max_tokens: 16384
 final_report_model: deepseek:deepseek-flash
 final_report_model_max_tokens: 16384
 # Doubao handles high-frequency auxiliary calls.
@@ -153,7 +151,6 @@ feishu_oauth_enabled: false
 # ---------------------------------------------------------------------------
 # Brief approval and final report structure
 # ---------------------------------------------------------------------------
-allow_plan_feedback: true
 report_structure: |
   Use this structure to create a report on the user-provided topic:
 

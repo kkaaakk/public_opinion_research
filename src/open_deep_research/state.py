@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from typing import Annotated, Any, Literal
 
 from langchain_core.messages import BaseMessage
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import TypedDict
 
 from open_deep_research.budget import empty_budget_usage, merge_budget_usage
@@ -75,10 +75,8 @@ class ResearchRoleResult(BaseModel):
     role: Literal["public_signal", "internal_knowledge"]
     round: int = Field(ge=1)
     report: str
-    replace_report: bool = False
     # 有效证据由本次调用的成功工具结果与未降级的报告构成，Review 仍判断缺口是否补齐。
     evidence_collected: bool = False
-    budget_delta: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 # 保存当前研究简报、轮次、复核结果及任务进度。

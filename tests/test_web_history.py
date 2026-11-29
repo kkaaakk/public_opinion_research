@@ -218,7 +218,7 @@ def test_history_detail_matches_run_and_checks_owner_before_native_reads(
     assert record["usage"]["model_calls"] == 2 and record["usage"]["search_calls"] == 1
     assert record["request"]["org_context"] == "Operator input"
     assert "owner" not in record
-    stage_result.assert_called_with(native, "run")
+    stage_result.assert_called_with(native, "run", "por-datasource-stage-v1")
 
     effects.return_value = (True, False)
     monkeypatch.setattr(durable, "db_time", lambda _db: 3)

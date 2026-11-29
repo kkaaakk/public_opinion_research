@@ -44,7 +44,7 @@ def test_remaining_model_calls_matches_single_call_guard(
 
 
 def test_reporting_uses_the_reserved_call_and_remaining_output_budget(monkeypatch):
-    requests = install_sequence(monkeypatch, Reply("# Final report", 11, 7))
+    requests = install_sequence(monkeypatch, Reply("# Final report\n\n## Evidence\nEvidence.\n\n## Response\nConfirm facts.", 11, 7))
     state = {
         "workflow": {"brief": "Investigate brand risk"},
         "agents": {"public_signal": {"report": "collected public evidence"}},

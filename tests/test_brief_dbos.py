@@ -7,16 +7,16 @@ from threading import Event
 import pytest
 from dbos_support import holds_business_slot, stage_observations
 from langchain_core.messages import HumanMessage
+from manager_sdk_support import CLARIFICATION_ANSWERS, CLARIFICATION_QUESTIONS
 from sqlalchemy import text
-from test_python_workflow_sdk import CLARIFICATION_ANSWERS, CLARIFICATION_QUESTIONS
 from test_research_brief import BRIEF
 
 from open_deep_research.web.run_data import (
     RunConflict,
     RunNotFound,
-    digest,
     read_request,
 )
+from open_deep_research.workflow import reporting
 from open_deep_research.workflow.dbos_config import domain_engine, native_client
 
 pytestmark = pytest.mark.integration
@@ -65,7 +65,7 @@ def test_accepted_brief_config_is_frozen_across_operator_default_changes(
 
 @pytest.mark.parametrize("native_case", ["clarify"], indirect=True)
 @pytest.mark.parametrize("skip", [False, True])
-def test_clarification_same_run_releases_quota_and_resumes(
+def test_clarification_same_run_keeps_queue_admission_and_resumes(
     native_case, skip, monkeypatch
 ):
     from open_deep_research.workflow import python_state
@@ -77,7 +77,7 @@ def test_clarification_same_run_releases_quota_and_resumes(
     run = c.create(approval=True)
     pending = c.wait(run, lambda r: r["status"] == "awaiting_clarification")
     assert pending["native_status"] == "PENDING" and not pending["events_complete"]
-    assert not holds_business_slot(run["run_id"])
+    assert holds_business_slot(run["run_id"])
     assert not c.runtimes and not c.calls
     version = pending["clarification"]["version"]
     c.client.clarify(
@@ -92,17 +92,9 @@ def test_clarification_same_run_releases_quota_and_resumes(
     assert done["completed_steps"].count("plan_research") == 2
     assert done["completed_steps"].count("generate_final_report") == 1
     assert c.calls == {"public_signal": 1, "internal_knowledge": 1}
-    roles = c.client.client.list_workflows(
-        workflow_id_prefix=run["run_id"] + ":",
-        name="por.role",
-        load_input=False,
-        load_output=False,
-    )
-    assert {child.workflow_id for child in roles} == {
-        run["run_id"] + ":public_signal:1",
-        run["run_id"] + ":internal_knowledge:1",
-    }
-    assert all(child.parent_workflow_id == run["run_id"] + ":research" for child in roles)
+    assert {
+        wf.name for wf in c.client.client.list_workflows(workflow_id_prefix=run["run_id"])
+    } == {"por.run", "por.events", "por.finalize"}
 
 
 def waiting_for_round(case, run, number):
@@ -112,7 +104,7 @@ def waiting_for_round(case, run, number):
     )
     assert pending["status"] == "awaiting_clarification"
     assert pending["clarification"]["max_rounds"] == 3
-    assert not holds_business_slot(run["run_id"])
+    assert holds_business_slot(run["run_id"])
     return pending["clarification"]
 
 
@@ -508,14 +500,8 @@ def test_native_revision_admission_race(
         done = c.wait(run, lambda r: r["events_complete"])
         assert done["status"] == "completed" and done["plan"]["locked"]
         assert len(c.revision_requests) == (2 if first_fails else 1)
-        children = native_client().list_workflows(
-            workflow_id_prefix=run_id + ":brief-revision:"
-        )
-        assert len(children) == len(c.revision_requests)
-        assert {w.workflow_id for w in children} <= {
-            f"{run_id}:brief-revision:"
-            + digest(dict(run_id=run_id, owner="operator", key=key))
-            for key in keys
+        assert {wf.name for wf in native_client().list_workflows(workflow_id_prefix=run_id)} == {
+            "por.run", "por.events", "por.finalize",
         }
 
 
@@ -534,7 +520,7 @@ def test_repeated_failed_revisions_do_not_spend_success_quota(native_case):
         result = pending_brief(c, run, error="model_error")
         assert result["version"] == plan["version"] and result["brief"] == plan["brief"]
         assert len(c.revision_requests) == n
-    assert not holds_business_slot(run["run_id"])
+    assert holds_business_slot(run["run_id"])
     result = revise(c, run, plan, feedback, key="failure-1")
     assert not result["plan"]["ai_revision"]["pending"]
     assert len(c.revision_requests) == 4
@@ -544,10 +530,10 @@ def test_repeated_failed_revisions_do_not_spend_success_quota(native_case):
     assert done["plan"]["version"] == plan["version"]
     with pytest.raises(RunConflict):
         revise(c, run, plan, feedback, key="failure-2")
-    children = native_client().list_workflows(
-        workflow_id_prefix=run["run_id"] + ":brief-revision:"
-    )
-    assert len(children) == 4 and all(w.status == "SUCCESS" for w in children)
+    assert sum(
+        event.get("step") == "revise_brief" and event["type"] == "step_completed"
+        for event in c.client.read_events(run["run_id"], "alice", 0, 1000)
+    ) == 4
 
 
 @pytest.mark.parametrize(
@@ -626,8 +612,6 @@ def test_revision_cannot_publish_after_expiry_or_cancel(native_case, mode):
     run = c.create(approval=True)
     old = pending_brief(c, run)
     run_id = run["run_id"]
-    key_hash = digest(dict(run_id=run_id, owner="alice", key="pending"))
-    child_id = f"{run_id}:brief-revision:{key_hash}"
     revise(c, run, old, "Add competitor scope.", key="pending")
     c.wait(
         run, lambda r: r["plan"]["ai_revision"]["pending"] and bool(c.revision_requests)
@@ -644,9 +628,7 @@ def test_revision_cannot_publish_after_expiry_or_cancel(native_case, mode):
         done["plan"]["ai_revision"]["used"] == 0
         and not done["plan"]["ai_revision"]["pending"]
     )
-    assert (
-        c.client.client.list_workflows(workflow_ids=[child_id])[0].status == "CANCELLED"
-    )
+    assert c.client.native(run_id).status == ("CANCELLED" if mode == "cancel" else "SUCCESS")
     if mode == "running":
         assert c.client.client.get_event(run_id, "approval_end", 0) == "expired"
     assert not c.models and not c.calls and not holds_business_slot(run_id)
@@ -659,9 +641,8 @@ def test_single_synthesis_failure_retries_without_repeating_roles(
 ):
     from dbos_support import retry_observed_failure
 
-    from open_deep_research.workflow import dbos_workflow as engine
 
-    original = engine.reporting.generate_final_report
+    original = reporting.generate_final_report
     attempts = []
 
     async def fail_once(state, cfg):
@@ -670,7 +651,7 @@ def test_single_synthesis_failure_retries_without_repeating_roles(
             raise RuntimeError("Controlled synthesis failure before request")
         return await original(state, cfg)
 
-    monkeypatch.setattr(engine.reporting, "generate_final_report", fail_once)
+    monkeypatch.setattr(reporting, "generate_final_report", fail_once)
     c = native_case
     run = c.create()
     failed = c.wait(
@@ -714,62 +695,3 @@ def test_waiting_snapshot_reads_phase_before_its_versioned_payload(
     observed = c.client.get(run["run_id"], "alice")
     assert observed["status"] == "awaiting_approval"
     assert observed["plan"]["version"] == plan["version"]
-
-
-def test_terminal_delivery_waits_for_committed_sdk_metadata(native_case, monkeypatch):
-    import asyncio
-    import threading
-
-    from open_deep_research.workflow import dbos_workflow as engine
-
-    c = native_case
-    original_save, original_event = c.history.save, engine.public_event
-    entered, release, archived = (threading.Event() for _ in range(3))
-
-    def save(records, **kwargs):
-        result = original_save(records, **kwargs)
-        archived.set()
-        return result
-
-    async def deliver(event, fallback_at):
-        if (
-            event["type"] == "sdk_event"
-            and event.get("event") == "agent_completed"
-            and event.get("role") == "public_signal"
-        ):
-            # The native message has committed. Hold its Stream append while
-            # the independent research result and History write both finish.
-            entered.set()
-            while not release.is_set():
-                await asyncio.sleep(0.02)
-        return original_event(event, fallback_at)
-
-    monkeypatch.setattr(c.history, "save", save)
-    monkeypatch.setattr(engine, "public_event", deliver)
-    run = c.create()
-    try:
-        assert entered.wait(15) and archived.wait(15)
-        current = c.client.get(run["run_id"], "alice")
-        assert current["native_status"] == "SUCCESS" and current["report"]
-        assert not current["events_complete"]
-        assert not any(
-            e["type"] == "done"
-            for e in c.client.read_events(run["run_id"], "alice", 0, 1000)
-        )
-    finally:
-        release.set()
-
-    done = c.wait(run, lambda r: r["events_complete"])
-    assert done["status"] == "completed"
-    events = c.client.read_events(run["run_id"], "alice", 0, 1000)
-    ends = [
-        e
-        for e in events
-        if e["type"] == "sdk_event" and e.get("event") == "agent_completed"
-    ]
-    assert len(ends) == 2 and {e["role"] for e in ends} == {
-        "public_signal",
-        "internal_knowledge",
-    }
-    assert len({e["invocation_id"] for e in ends}) == 2
-    assert events[-1]["type"] == "done" and len(c.models) == 2

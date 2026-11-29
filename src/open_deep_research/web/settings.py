@@ -69,7 +69,7 @@ def settings_view(raw: Request) -> JSONResponse:
         enabled_roles=summary["enabled_business_agents"],
         enabled_plugins=summary["enabled_plugins"],
         allow_clarification=summary["allow_clarification"],
-        require_approval=summary["allow_plan_feedback"],
+        require_approval=summary["require_approval"],
         tracing_enabled=summary["tracing_enabled"],
         max_research_rounds=summary["max_research_rounds"],
         max_react_tool_calls=summary["max_react_tool_calls"],

@@ -10,7 +10,6 @@ import { roleNames, sizeLabel } from '@/lib/presentation';
 
 const models: Record<string, string> = {
   research_model: '研究',
-  compression_model: '角色报告压缩',
   final_report_model: '最终报告',
   summarization_model: '摘要',
   rolling_compaction_model: '上下文压缩',

@@ -7,7 +7,7 @@ from test_sdk_runtime import _runtime, _tool
 
 from open_deep_research.configuration import Configuration
 from open_deep_research.runtime.sdk_context import ObservedToolResult
-from open_deep_research.runtime.sdk_runtime import _RunBudget
+from open_deep_research.runtime.sdk_runtime import RunBudget
 from open_deep_research.runtime.tool_executor import ToolExecutor
 
 
@@ -56,7 +56,7 @@ def test_exhausted_model_budget_does_not_reject_tool_admission():
             max_tool_calls=10,
         ),
         {"configurable": {}},
-        _RunBudget(initial={"model_calls": 1}),
+        RunBudget(initial={"model_calls": 1}),
         {tool.name: tool},
     )
 

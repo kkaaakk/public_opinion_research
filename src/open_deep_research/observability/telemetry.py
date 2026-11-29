@@ -112,9 +112,9 @@ _BUSINESS_SPANS = frozenset(
     {
         "run_submit",
         "por.run",
-        "por.plan",
-        "por.research",
-        "por.role",
+        "por.events",
+        "por.manager_catalog",
+        "por.manager_tool",
         "por.finalize",
         "sdk_invocation",
         "rolling_compaction",

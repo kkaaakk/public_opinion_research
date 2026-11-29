@@ -5,7 +5,6 @@ from dataclasses import replace
 
 from agents import Agent, RunConfig
 from agents.tool_context import ToolContext
-from dbos import DBOS
 from langchain_core.runnables import RunnableConfig
 
 from open_deep_research.budget import budget_capture
@@ -20,7 +19,21 @@ from open_deep_research.runtime.sdk_context import (
 from open_deep_research.runtime.tool_executor import ToolExecutor
 from open_deep_research.state import ResearchRoleResult, ResearchTask
 from open_deep_research.tools import BusinessTool, register_tool
-from open_deep_research.workflow.execution import stage_timeout
+from open_deep_research.workflow.execution import stage_context, stage_timeout
+
+
+def _has_evidence(observation) -> bool:
+    if not isinstance(observation, str):
+        return bool(observation)
+    text = observation.strip()
+    return text not in {"", "[]", "{}"} and not text.startswith(
+        (
+            "No valid search results",
+            "No relevant local knowledge",
+            "No local RAG",
+            "Local RAG retrieval is disabled",
+        )
+    )
 
 
 async def _final_text(result) -> str:
@@ -61,6 +74,7 @@ def specialist_tool(
         parent = context.context
         budget = parent.tool_executor.budget
         round_, instruction, tasks = assignment(role)
+        executor = ToolExecutor(role, domains, config, runtime_config, budget, catalog)
         harness = SDKContextHarness(
             role=role,
             task_id=context.tool_call_id,
@@ -68,20 +82,17 @@ def specialist_tool(
             config=config,
             runtime_config=runtime_config,
             settlement_timeout=parent.harness.settlement_timeout,
-        )
-        executor = ToolExecutor(
-            role,
-            domains,
-            config,
-            runtime_config,
-            budget,
-            catalog,
-            agent_step=DBOS.step_id,
+            attempt_id=executor.attempt_id,
         )
         harness.tool_executor = executor
-        context.context = replace(
-            parent, harness=harness, tool_executor=executor, assignment=instruction
+        context.context = replace(parent, harness=harness, assignment=instruction)
+        scope = stage_context.get()
+        child_scope = (
+            scope.for_tool(role + "_agent", context.tool_call_id, round_)
+            if scope is not None
+            else None
         )
+        token = stage_context.set(child_scope)
         with budget_capture() as usage:
             try:
                 async with (
@@ -92,14 +103,18 @@ def specialist_tool(
                     report = await native.on_invoke_tool(context, arguments)
                 await executor.confirm_operations()
             finally:
+                if child_scope is not None and child_scope.unsettled:
+                    scope.unsettled = True
+                stage_context.reset(token)
                 context.context = parent
                 budget.add(usage)
 
         if not catalog:
-            return {"report": report}
+            return {"report": report, "round": round_}
         evidence = any(
             item.status == "succeeded"
             and get_tool_domain(catalog[item.tool_name]) != "core"
+            and _has_evidence(item.observation)
             for item in harness.results.values()
             if item.tool_name in catalog
         )

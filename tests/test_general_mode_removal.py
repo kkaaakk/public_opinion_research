@@ -9,8 +9,6 @@ Covers:
 5. State: no ConductResearch or general-mode state fields
 """
 
-import ast
-from pathlib import Path
 
 import pytest
 
@@ -19,19 +17,6 @@ from open_deep_research.state import (
     DeepResearchState,
     ResearchQuestion,
 )
-from open_deep_research.workflow import dbos_workflow
-
-
-def business_functions():
-    tree = ast.parse(Path(dbos_workflow.__file__).read_text(encoding="utf-8"))
-    return {
-        node.attr
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Attribute)
-        and isinstance(node.value, ast.Name)
-        and node.value.id in {"intake", "reporting", "research"}
-    }
-
 
 # ── 1. Unique mode tests ──────────────────────────────────────────────
 
@@ -86,61 +71,6 @@ class TestUniqueMode:
 
 
 # 检查单一业务流程的节点和复核拓扑。
-class TestGraphStructure:
-    """Native business topology preserves the single public-opinion workflow."""
-
-    def test_no_standalone_supervisor_node(self):
-        assert "supervisor" not in business_functions()
-        assert "research_review" in business_functions()
-
-    def test_no_standalone_researcher_node(self):
-        assert "researcher" not in business_functions()
-
-    def test_no_mode_router(self):
-        assert not any("route" in name for name in business_functions())
-
-    def test_no_general_mode_conditional_branching(self):
-        source = Path("src/open_deep_research/workflow/dbos_workflow.py").read_text(
-            encoding="utf-8"
-        )
-        assert "business_scenario" not in source
-        assert source.count("await reporting.generate_final_report(") == 1
-
-    def test_public_opinion_nodes_exist(self):
-        assert {
-            "enrich_query_images",
-            "plan_research",
-            "revise_brief",
-            "generate_final_report",
-            "research_review",
-            "risk_assessment",
-            "response_strategy",
-        } <= business_functions()
-        assert {
-            "section_plan_step",
-            "section_writer",
-            "write_final_sections",
-            "compile_final_report",
-            "_fallback_report_generation",
-        }.isdisjoint(business_functions())
-
-    def test_research_phase_is_the_only_public_opinion_wrapper(self):
-        from open_deep_research.workflow.dbos_workflow import research_workflow
-
-        assert callable(research_workflow)
-        assert not any(name.endswith("_supervisor") for name in business_functions())
-
-    def test_public_opinion_agent_topology_has_dynamic_research_review(self):
-        source = Path("src/open_deep_research/workflow/dbos_workflow.py").read_text(
-            encoding="utf-8"
-        )
-        assert "for role in RESEARCH_ROLES:" in source
-        assert "packets = await review_round(run_id, state, config, round_)" in source
-        assert "research.risk_assessment" in source
-        assert "research.response_strategy" in source
-        assert "dispatch_followup_research" not in source
-
-
 # ── 3. Configuration tests ────────────────────────────────────────────
 
 

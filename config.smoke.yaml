@@ -9,18 +9,14 @@
 
 extends: config.yaml
 
-# One bounded research round; no gap follow-up or Brief approval.
+# One bounded research round after Brief approval.
 max_research_rounds: 1
-# This caps SDK turns, not searches. Two turns cannot finish one
-# "search + read the results + answer" cycle, and even six turns leave no
-# synthesis turn after the searches, so the role report degraded to the raw
-# tool-call text. Ten turns keep 6-8 search turns plus a synthesis turn.
+# Ten SDK turns allow the specialist to search, read and write its final report.
 max_react_tool_calls: 10
 max_content_length: 8000
 max_structured_output_retries: 2
 workflow_step_timeout_seconds: 900
 allow_clarification: false
-allow_plan_feedback: false
 
 # Smaller hard ceilings while keeping the final-report reservation. Tool and
 # search allowances cover six productive turns; the model ceiling still bounds

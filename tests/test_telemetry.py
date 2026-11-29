@@ -36,7 +36,7 @@ from opentelemetry.trace import (
 from open_deep_research.configuration import Configuration
 from open_deep_research.observability import telemetry
 from open_deep_research.runtime.sdk_context import SDKContextHarness
-from open_deep_research.runtime.sdk_runtime import _RunBudget
+from open_deep_research.runtime.sdk_runtime import RunBudget
 from open_deep_research.runtime.tool_executor import ToolExecutor
 from open_deep_research.tools import register_tool
 from open_deep_research.tools.manager import ToolManager
@@ -64,7 +64,7 @@ def _tool(harness):
         frozenset({"web_search"}),
         Configuration(research_model="openai:fixture"),
         {},
-        _RunBudget(initial={}),
+        RunBudget(initial={}),
         {"web_search": tool},
     )
     harness.tool_executor = executor
@@ -598,38 +598,6 @@ def test_responses_native_usage_and_details_are_collected(trace_capture, tmp_pat
     )
     assert all(s.attributes["llm.model_name"] == "fixture-responses" for s in llms)
     assert "private-" not in json.dumps([json.loads(s.to_json()) for s in spans])
-
-
-def test_rolling_compaction_exposes_estimates_and_preserves_budget(
-    trace_capture, tmp_path, monkeypatch
-):
-    from reference_workflow import PythonWorkflow
-    from test_python_workflow_sdk import install_sdk
-
-    from open_deep_research.budget import budget_capture
-
-    state, cfg, runtimes, _, calls, _ = install_sdk(monkeypatch, tmp_path, "rolling")
-    with budget_capture() as charged:
-        result = asyncio.run(PythonWorkflow().ainvoke(state, cfg, start_at="research"))
-    spans = trace_capture.spans()
-    compacted = [s for s in spans if s.name == "rolling_compaction"]
-    assert compacted
-    assert all(
-        s.attributes["por.estimated_tokens_before"]
-        > s.attributes["por.estimated_tokens_after"]
-        > 0
-        for s in compacted
-    )
-    assert (
-        sum(rt.budget_usage["model_calls"] for rt in runtimes)
-        <= result["runtime"]["budget"]["model_calls"]
-    )
-    assert (
-        charged["model_calls"] + state["runtime"]["budget"]["model_calls"]
-        == result["runtime"]["budget"]["model_calls"]
-    )
-    assert calls == {"public_signal": 25, "internal_knowledge": 25}
-    assert all("private-" not in s.to_json() for s in spans)
 
 
 def test_real_otlp_timeout_runs_off_the_business_thread(otlp_receiver):

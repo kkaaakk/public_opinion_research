@@ -17,6 +17,7 @@ export type Stage = {
 
 const known = new Set([
   'plan_research',
+  'manager_research',
   'enrich_query_images',
   'revise_brief',
   'public_signal_agent',
@@ -82,7 +83,11 @@ export function stageTimeline(run: Run, events: RunEvent[]) {
       state: 'recorded',
       tools: new Map(),
     };
-    if (event.type === 'step_started' && stage.state === 'recorded') stage.state = 'running';
+    if (
+      stage.state === 'recorded' &&
+      (event.type === 'step_started' || (event.type === 'sdk_event' && event.event === 'agent_started'))
+    )
+      stage.state = 'running';
     if (event.type === 'step_completed') stage.state = 'completed';
     if (event.type === 'step_failed') {
       stage.state = 'failed';

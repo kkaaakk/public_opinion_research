@@ -1,24 +1,12 @@
 # 🔬 Public Opinion Research
 
-> 当前应用版本为 `por-native-history-v1`。Plan、可恢复澄清和 Brief 审批之后，由两个研究 Agent 并行取证。Review 定向补研，ResearchWorkflow 依次生成风险评估、应对策略和一份综合 Markdown 报告。 [Brief 合同](docs/architecture/research-brief.md)
-
 基于 DBOS、OpenAI Agents SDK、RAG 和 MCP 的企业舆情风险研究与处置辅助系统。支持多模型提供商、多种搜索工具和 MCP (Model Context Protocol) 服务器。在原版 [Open Deep Research](https://github.com/langchain-ai/open_deep_research) 基础上，扩展了企业知识 RAG、舆情分析、社交媒体监控和可追溯来源记录等能力。
 
 ## 当前架构
 
-CLI（`por`）经 RunClient 和 DBOSClient 将研究入 PostgreSQL 队列。独立 Executor 运行 DBOS 3.3.0 Workflow。Public Signal 和 Internal Knowledge 经 SDKAgentRuntime、Context Harness 和官方 DBOSRunner 0.3.0 调用 OpenAI Agents SDK 0.24.0 及业务工具。
-可选 FastAPI 页面复用同一 Run API，但不再是运行研究的主入口。
-新研究默认使用持久 Run，浏览器刷新只重新订阅，停止操作会请求取消并等待清算。
-两个 Producer 并行汇合，经 Review/Gap 定向补查，再顺序执行 Risk → Strategy → Report Node。
-原 LangGraph Server、业务 Graph 和手写 Agent Loop 已退役。
+FastAPI 和 `por run` / `por smoke` 通过同一 RunClient 和 DBOSClient 提交任务。`por.run` 在 owner 分区内执行图片理解、Plan、澄清及 Brief 审批。获批后，Manager Agent 经 DBOSRunner 并行协调公开舆情、内部知识、Review、风险评估与应对策略。专业 Agent 用 SDK 原生 Runner，根最后生成报告。
 
-PostgreSQL 保存 DBOS journal 和领域事实，研究历史按 Run ID 从这些记录读取。
-部署需要 `DBOS_DATABASE_URL`、操作员访问令牌及独立 DBOS Executor，详见 [部署说明](docs/architecture/dbos-deployment.md)。
-旧 SQL 任务及旧版本 DBOS 任务须在匹配的发行版受控排空，不能跨引擎重投。
-历史记录继续读取和导入。单操作员令牌不等于多租户身份；跨主机自动接管需要额外协调。
-
-查看 [执行架构与可靠性设计](docs/architecture/agent-loop.md)、[测试与故障验收](docs/audits/dbos-architecture-closeout.md) 或 [面试讲解](docs/interview/index.md)。
-DeerFlow 已退役；独立 RAG 配置及 DSH 分支资产保持原状。
+`por.events` 交付原生 Stream，`por.finalize` 处理取消、清算和授权恢复。PostgreSQL 保存 journal、请求和账本。应用版本为 `por-manager-v1`。早期 journal 由匹配版本排空，历史报告按 Run ID 保留。 [执行架构](docs/architecture/agent-loop.md) · [部署和恢复](docs/architecture/dbos-deployment.md) · [第 02 轮审计](docs/audits/manager-agent-finalization.md)
 
 ## 🆕 扩展功能
 
@@ -41,7 +29,7 @@ DeerFlow 已退役；独立 RAG 配置及 DSH 分支资产保持原状。
 ### 📱 社媒采集（social-research 插件）
 - `social-research` 插件通过 Apify 官方托管 MCP 采集小红书、抖音、微博数据
 - 三个平台 Skill 指导 Actor 发现、Schema 核对、成本控制和证据提取
-- 社媒工具与 Tavily 一样经过 `BusinessTool` → `ToolExecutor` → DBOS Step
+- 社媒工具与 Tavily 通过 `BusinessTool` → `ToolExecutor`，在专业 Agent 的整体 Manager Tool Step 内执行
 
 ### 💰 预算管理
 - 可选的 token/调用次数预算守卫
@@ -143,40 +131,9 @@ por retry <run-id>
 `run`/`smoke` 只接受研究主题、Run ID、审批和澄清内容等业务数据，不接受
 `--model`、`--rag`、`--mode` 等配置覆盖参数。
 
-### 5. 本地基线验证（第六轮验收路径）
+### 5. 人工验收
 
-提交真实研究前先做环境自检；`doctor` 只读配置与凭据，不写数据库：
-
-```powershell
-uv run por doctor --config config.smoke.yaml
-```
-
-如需初始化数据库，先确认 `DBOS_DATABASE_URL` 指向隔离实例，再执行：
-
-```powershell
-uv run python -m open_deep_research.web.executor --initialize-only
-uv run python -m open_deep_research.web.executor --executor-id workstation-1
-```
-
-Smoke 的结论以最终结果为准，`CLI 提交成功 ≠ 研究成功`。拿到 Run ID 后依次核对：
-
-```powershell
-uv run por status <run_id> --json  # status、settlement 和 events_complete
-uv run por inspect <run_id>    # 模型尝试 / 工具调用 / 操作回执是否入账
-uv run por report <run_id>     # Final Report 是否存在且完整
-```
-
-验收要点：Final Report 非空且带来源；Public Signal 实际调用了检索工具；Risk /
-Strategy 真实完成；Usage 完整或明确标记 `usage_complete=false`；终态交付完成
-（`events_complete=true`），且所有外部副作用都已确认。失败时用 `por inspect` 加
-Executor 日志定位环节，不要为跑通而无限制放宽预算。完整链路与故障诊断命令见
-[执行架构](docs/architecture/agent-loop.md) 与 [部署说明](docs/architecture/dbos-deployment.md)。
-
-第六轮已用上述路径完成两次真实端到端验收（隔离 PostgreSQL、`config.smoke.yaml`、
-真实 DeepSeek 与 Tavily）：Run `b3321ea7…` 与 `d3375523…` 均达到 `completed`，
-`settlement=settled`，Plan → 公开信号检索 → Review → Risk →
-Strategy → Final Report 全部真实执行；账本 61 次模型尝试 / 6 次工具调用与
-PostgreSQL 完全一致。已知限制见 [执行架构](docs/architecture/agent-loop.md#已知限制)。
+运行 `uv run por doctor --config config.smoke.yaml`，再提交一项范围明确的 `por smoke`。Smoke 同样需要核对并批准当前 Brief。用 `por status` 查看阶段，`por inspect` 核对模型、工具和事件，`por report` 读取报告。真实验收及失败处理见 [人工验收步骤](docs/architecture/dbos-deployment.md#人工验收)。
 
 ## 🔭 可观测性与预算
 
@@ -218,16 +175,11 @@ src/open_deep_research/
 | 角色 | `config.yaml` 默认模型 | 说明 |
 |------|------------------------|------|
 | Research / Plan / Review / Analysis | `deepseek:deepseek-flash` | 双研究 Agent、Brief、Review、风险评估与回应策略 |
-| Compression | `deepseek:deepseek-flash` | 研究内容压缩 |
 | Final Report | `deepseek:deepseek-flash` | 最终报告生成 |
 | Summarization / RAG rewrite / Rolling compaction | `volcengine:doubao-seed-2-0-mini-260428` | 高频辅助调用 |
 | Vision | `volcengine:doubao-seed-2-0-mini-260428` | 图片理解与 RAG 多模态 |
 
-模型引用采用 `provider:model` 格式，各任务从 `config.yaml` 读取模型。两个研究 Agent
-由 DBOSRunner 完成多轮推理和工具调用。规划、Review、风险评估、回应策略、报告、
-图片识别、RAG 改写和摘要直接调用 SDK Model。DBOS 保留工作流中的调用结果。两条路径通过 `sdk_model()` 创建模型，
-共享预算准入和 Usage 记账。`por doctor` 检查这些模型的供应商、地址及凭据配置。
-[供应商兼容范围](docs/architecture/model-providers.md)
+模型引用采用 `provider:model`。Manager 与专业 Agent 共用研究模型，Plan、Review、终稿和摘要通过相同的 SDK Model 工厂执行有界生成。真实调用统一记账，终稿另有模型和输出上限。 [供应商兼容范围](docs/architecture/model-providers.md)
 
 ### 搜索 API
 
@@ -284,7 +236,7 @@ python -m open_deep_research.rag.mcp_server --transport streamable-http --host 1
 
 ## 🌐 Web 研究工作台
 
-工作台支持图片输入、澄清、Research Brief 审批、报告阅读与导出、会话延续、历史检索、企业知识库和执行账本。新建研究可单独启用 RAG。模型、角色、预算和审批策略由 `config.yaml` 管理。
+工作台支持图片输入、澄清、Research Brief 审批、报告阅读与导出、会话延续、历史检索、企业知识库和执行账本。新建研究可单独启用 RAG。`config.yaml` 管理模型、角色和预算。所有新 Run 必须批准当前 Brief。
 
 首次部署或从现有数据库升级时，在配置好 `DBOS_DATABASE_URL` 后运行一次初始化命令，安装与 Run 一起保留的图片表。然后在不同终端启动 Executor、FastAPI 和开发前端。 [DBOS 部署与保留](docs/architecture/dbos-deployment.md)
 

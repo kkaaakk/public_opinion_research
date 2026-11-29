@@ -22,6 +22,7 @@ from open_deep_research.prompts import public_opinion_final_report_generation_pr
 from open_deep_research.state import DeepResearchState
 from open_deep_research.workflow.state_utils import (
     business_context,
+    coerce_research_review,
     role_reports,
     runtime_state,
     workflow_state,
@@ -33,17 +34,18 @@ def _validate_report(text: str) -> None:
     outside_code = re.sub(r"(?ms)^ *(```|~~~).*?^ *\1[^\n]*", "", text)
     headings = list(re.finditer(r"(?m)^#{1,6}[ \t]+\S[^\n]*$", outside_code))
     sections = sum(
-        bool(outside_code[heading.end():following.start()].strip())
+        bool(outside_code[heading.end() : following.start()].strip())
         for heading, following in zip(headings, headings[1:])
     )
     if headings:
-        sections += bool(outside_code[headings[-1].end():].strip())
+        sections += bool(outside_code[headings[-1].end() :].strip())
     if sections < 2:
         raise ModelOutputError("Final report is missing substantive Markdown sections")
 
 
 async def generate_final_report(
-    state: DeepResearchState, config: RunnableConfig, *, require_complete: bool = False,
+    state: DeepResearchState,
+    config: RunnableConfig,
 ) -> dict:
     """One bounded synthesis from the Brief, role reports and research review."""
     cfg = Configuration.from_runnable_config(config)
@@ -79,16 +81,9 @@ async def generate_final_report(
         for role, body in sorted(role_reports(state).items())
         if body
     ]
-    review = workflow.get("review")
+    review = coerce_research_review(workflow.get("review"))
     if review:
-        chunks.append(
-            "Research Review / unresolved gaps:\n"
-            + (
-                review.model_dump_json()
-                if hasattr(review, "model_dump_json")
-                else str(review)
-            )
-        )
+        chunks.append("Research Review / unresolved gaps:\n" + review.model_dump_json())
     bounded = []
     for chunk in chunks:
         value, shortened = truncate_text_to_token_budget(
@@ -106,8 +101,11 @@ async def generate_final_report(
         "\n\n".join(bounded)
         or "No evidence was collected. Explicitly report that the questions cannot be answered reliably."
     )
-    if require_complete:
-        prompt += "\n\nUse Markdown headings followed by substantive content for the major sections."
+    prompt += (
+        "\n\nUse Markdown headings followed by substantive content. Treat gaps "
+        "and unresolved claims in Research Review as unverified. Do not describe "
+        "those points as researched or confirmed."
+    )
     text, delta = await generate_text(
         cfg.final_report_model,
         prompt,
@@ -115,8 +113,15 @@ async def generate_final_report(
         max_tokens=output,
         component="report_synthesis",
     )
-    if require_complete:
-        _validate_report(text)
+    _validate_report(text)
+    if review and not review.research_complete:
+        gaps = [*review.research_gaps, *review.unresolved_claims]
+        gap_lines = "\n".join(f"- {gap}" for gap in dict.fromkeys(gaps) if gap.strip())
+        text += "\n\n## 未解决的证据缺口 / Unresolved evidence gaps\n"
+        text += (
+            gap_lines
+            or "Research Review found insufficient evidence to confirm complete coverage."
+        )
     content = append_budget_summary(text, cfg, merge_budget_usage(usage, delta))
     return {
         "report": {"final": content},

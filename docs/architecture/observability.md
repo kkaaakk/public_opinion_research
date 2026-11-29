@@ -47,10 +47,11 @@ active.
 ```text
 run_submit                                API; only for a newly accepted Run
 ├─ por.run                                native root Workflow
-│  ├─ por.plan                            native queue and planning Steps
-│  └─ por.research                        native queue
-│     ├─ por.role(public_signal) ── sdk_invocation
-│     ├─ por.role(internal_knowledge) ── sdk_invocation
+│  ├─ Plan, image and approval steps
+│  └─ sdk_invocation (Manager)
+│     ├─ por.manager_tool (public_signal) → SDK Runner
+│     ├─ por.manager_tool (internal_knowledge) → SDK Runner
+│     └─ Review / Risk / Strategy Manager Tools
 │     ├─ research_review ── additional Producer rounds, when scheduled
 │     ├─ risk_assessment ── por.llm
 │     ├─ response_strategy ── por.llm
@@ -184,8 +185,8 @@ auth or baggage is propagated. Retries/recovery emit fresh span identities under
 the persisted caller. A killed process cannot finish/export its in-flight spans.
 Unknown effects remain quarantined; completed tools are never replayed for traces.
 
-Current application and SDK Runtime versions are `por-native-history-v1` and
-`sdk-vertical-v1`. When a matching-version journal lacks the optional OTel carrier,
+Current application and SDK Runtime versions are `por-manager-v1` and
+`sdk-manager-v1`. When a matching-version journal lacks the optional OTel carrier,
 the Run ID still groups its observations. Earlier journals use their matching
 Executor for drain. [Deployment](dbos-deployment.md)
 

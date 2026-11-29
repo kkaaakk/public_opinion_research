@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -169,7 +170,10 @@ async def _generate(
     attempts: int = 1,
     extra_body: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any]]:
-    from open_deep_research.workflow.execution import native_step_available
+    from open_deep_research.workflow.execution import (
+        native_step_available,
+        stage_context,
+    )
 
     if attempts < 1:
         raise ValueError("Model generation requires at least one attempt")
@@ -238,23 +242,30 @@ async def _generate(
             )
 
             async def request(_identity):
+                scope = stage_context.get()
+                seconds = (
+                    max(0, scope.expires_at - time.time())
+                    if scope is not None and scope.expires_at is not None
+                    else None
+                )
                 with observing:
-                    return await model.get_response(
-                        system_instructions=instructions,
-                        input=input,
-                        model_settings=settings,
-                        tools=[],
-                        output_schema=wire_schema,
-                        handoffs=[],
-                        tracing=(
-                            ModelTracing.ENABLED_WITHOUT_DATA
-                            if enabled
-                            else ModelTracing.DISABLED
-                        ),
-                        previous_response_id=None,
-                        conversation_id=None,
-                        prompt=None,
-                    )
+                    async with asyncio.timeout(seconds):
+                        return await model.get_response(
+                            system_instructions=instructions,
+                            input=input,
+                            model_settings=settings,
+                            tools=[],
+                            output_schema=wire_schema,
+                            handoffs=[],
+                            tracing=(
+                                ModelTracing.ENABLED_WITHOUT_DATA
+                                if enabled
+                                else ModelTracing.DISABLED
+                            ),
+                            previous_response_id=None,
+                            conversation_id=None,
+                            prompt=None,
+                        )
 
             try:
                 response, delta, completion = await metered_model_response(

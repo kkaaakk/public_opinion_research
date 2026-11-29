@@ -7,7 +7,7 @@ import time
 from contextlib import asynccontextmanager
 
 import pytest
-from agents import Agent, Model
+from agents import Agent, Model, function_tool
 from agents.exceptions import UserError
 from agents.items import ModelResponse
 from agents.testing import assistant_message, function_call
@@ -16,6 +16,7 @@ from agents.usage import Usage
 from dbos import DBOS, DBOSClient, SetWorkflowID
 from langchain_core.messages import HumanMessage
 from sdk_model_support import install_inference
+from sqlalchemy import create_engine
 from sqlalchemy.engine import URL
 
 from open_deep_research import budget
@@ -23,11 +24,17 @@ from open_deep_research.configuration import Configuration
 from open_deep_research.runtime import sdk_runtime, tool_executor
 from open_deep_research.runtime.agent_tool import specialist_tool
 from open_deep_research.runtime.sdk_context import ObservedToolResult, SDKContextHarness
-from open_deep_research.tools import business_tool
+from open_deep_research.tools import business_tool, register_tool
 from open_deep_research.tools import manager as tools_manager
-from open_deep_research.web import durable
+from open_deep_research.web import durable, observations, run_data
 from open_deep_research.web.run_data import RunJSON
-from open_deep_research.workflow import dbos_workflow, manager
+from open_deep_research.workflow import (
+    dbos_config,
+    dbos_workflow,
+    execution,
+    manager,
+    transactions,
+)
 from open_deep_research.workflow.execution import (
     ExecutionControlError,
     StageContext,
@@ -35,14 +42,9 @@ from open_deep_research.workflow.execution import (
     unconfirmed,
 )
 
-VERSION = "manager-round1-test"
+VERSION = dbos_config.VERSION
 BRIEF = "# Approved Brief\n\n## Scope\nEvaluate verifiable public and company evidence."
 REPORT = "# Incident research\n\n## Evidence\nPublic and internal sources agree.\n\n## Response\nVerify the timeline before release."
-
-
-@DBOS.workflow(name="por.test.manager")
-async def _manager_workflow(run_id):
-    return await manager.run_manager(run_id)
 
 
 @pytest.fixture
@@ -65,24 +67,38 @@ def journal(tmp_path, monkeypatch):
     DBOS.register_queue(
         dbos_workflow.BUSINESS, partition_concurrency=2, polling_interval_sec=0.05
     )
-    client = DBOSClient(system_database_url=url, serializer=RunJSON())
+    engine = create_engine(url)
+    client = DBOSClient(system_database_engine=engine, serializer=RunJSON())
+    monkeypatch.setattr(dbos_config, "native_client", lambda: client)
+    for module in (dbos_workflow, durable, execution, transactions):
+        monkeypatch.setattr(module, "domain_engine", lambda: engine)
+    monkeypatch.setattr(durable, "native_client", lambda: client)
+    monkeypatch.setattr(run_data, "db_time", lambda db: time.time())
+    monkeypatch.setattr(run_data, "retry_generation", lambda db, run: 0)
     monkeypatch.setattr(sdk_runtime, "native_client", lambda: client)
     monkeypatch.setattr(dbos_workflow, "native_client", lambda: client)
     try:
         yield client
     finally:
-        client.destroy()
         DBOS.destroy()
+        client.destroy()
+        engine.dispose()
 
 
 def _request():
     return {
+        "id": "manager-full",
         "owner": "alice",
+        "session": "test-session",
+        "cancel_requested": False,
+        "reconciliation": None,
         "data": {
+            "version": VERSION,
+            "created": time.time(),
+            "research_date": "2026-11-29",
             "config": {
                 "configurable": {
                     "allow_clarification": True,
-                    "allow_plan_feedback": False,
                     "budget_enabled": True,
                     "max_model_calls": 30,
                     "max_tool_calls": 4,
@@ -100,8 +116,8 @@ def _request():
 
 
 @pytest.fixture
-def domain_facts(monkeypatch):
-    """Double only the PostgreSQL facts and relay; SDK and DBOS run as installed."""
+def domain_facts(journal, monkeypatch):
+    """Replace PostgreSQL-only ledgers. The SDK and native relay run as installed."""
     request = _request()
     models, tools, publications = {}, {}, []
     lock = threading.Lock()
@@ -129,13 +145,28 @@ def domain_facts(monkeypatch):
             tools[call] = search
             return "admitted"
 
-    async def ignore(*args, **kwargs):
-        pass
+    def commit(scope, status, *, result=None, error=None):
+        def publish():
+            publications.append((scope.name, status))
+            with transactions.domain_engine().begin() as db:
+                transactions.stage_event(
+                    db,
+                    scope,
+                    "step_" + {"running": "started"}.get(status, status),
+                    **({"error_kind": error["kind"]} if error else {}),
+                )
+                if result:
+                    transactions._stage_outputs(db, scope, result)
+            return {"stage": scope.name, "status": status}
+
+        return DBOS.run_step({"name": "por.commit_stage"}, publish)
+
+    def read_request(run, owner=None, **kwargs):
+        return {**request, "id": run}
 
     def current_usage(_run_id, initial, notes):
-        assert all(models.values())
         actual = {}
-        for receipt in models.values():
+        for receipt in list(models.values()):
             actual = budget.merge_budget_usage(actual, receipt)
         return budget.compose_run_usage(
             initial,
@@ -144,17 +175,30 @@ def domain_facts(monkeypatch):
             notes,
         )
 
-    monkeypatch.setattr(dbos_workflow, "read_request", lambda run: request)
+    monkeypatch.setattr(dbos_workflow, "read_request", read_request)
+    monkeypatch.setattr(durable, "read_request", read_request)
+    monkeypatch.setattr(durable, "retry_generation", lambda db, run: 0)
+    monkeypatch.setattr(durable, "db_time", lambda db: time.time())
+    monkeypatch.setattr(
+        durable,
+        "model_bill",
+        lambda db, run: (
+            current_usage(run, {}, {}),
+            sum(item is None for item in models.values()),
+            True,
+        ),
+    )
+    monkeypatch.setattr(
+        durable,
+        "tool_ledger",
+        lambda db, run: {"tool_calls": len(tools), "search_calls": sum(tools.values())},
+    )
+    monkeypatch.setattr(durable, "external_effects", lambda db, run: (False, False))
+    monkeypatch.setattr(durable, "get_run_client", durable.RunClient)
     monkeypatch.setattr(durable, "validate_request", lambda req: None)
     monkeypatch.setattr(dbos_workflow, "_interaction_now", time.time)
     monkeypatch.setattr(dbos_workflow, "run_generation", lambda run: 0)
-    monkeypatch.setattr(dbos_workflow, "send_event", ignore)
-    monkeypatch.setattr(
-        dbos_workflow,
-        "commit_stage",
-        lambda scope, status, **data: publications.append((scope.name, status)),
-    )
-    monkeypatch.setattr(StageContext, "observe", ignore)
+    monkeypatch.setattr(dbos_workflow, "commit_stage", commit)
     monkeypatch.setattr(budget, "start_model_attempt", begin)
     monkeypatch.setattr(
         budget,
@@ -163,7 +207,9 @@ def domain_facts(monkeypatch):
     )
     monkeypatch.setattr(tool_executor, "admit_tool_call", admit)
     monkeypatch.setattr(tool_executor, "finish_tool_call", lambda *args: True)
-    monkeypatch.setattr(tool_executor, "pending_agent_operations", lambda *args: {})
+    monkeypatch.setattr(
+        tool_executor, "pending_agent_operations", lambda *args, **kwargs: {}
+    )
     monkeypatch.setattr(manager, "_physical_usage", current_usage)
     return request, models, tools, publications
 
@@ -224,8 +270,25 @@ async def _event(client, run, name):
 
 
 async def _start(run):
+    with SetWorkflowID(run + ":events"):
+        await DBOS.start_workflow_async(dbos_workflow.events_workflow, run)
+    with SetWorkflowID(run + ":finalize"):
+        await DBOS.start_workflow_async(dbos_workflow.finalize_workflow, run)
     with SetWorkflowID(run):
-        return await DBOS.start_workflow_async(_manager_workflow, run)
+        return await DBOS.start_workflow_async(dbos_workflow.run_workflow, run)
+
+
+async def _delivered(journal, run, generation=0):
+    async with asyncio.timeout(10):
+        while True:
+            delivery = await journal.get_event_async(run + ":events", "delivery", 0)
+            if (
+                delivery
+                and delivery.get("terminal")
+                and delivery["generation"] == generation
+            ):
+                return delivery
+            await asyncio.sleep(0.05)
 
 
 def test_approved_manager_rebuilds_committed_tool_results(
@@ -464,6 +527,24 @@ def test_approved_manager_rebuilds_committed_tool_results(
         assert names.count("_model_call_step") == 7
         assert "por.agent_tool" not in names
         assert ("generate_final_report", "completed") in publications
+        delivery = await _delivered(journal, run)
+        events = await asyncio.to_thread(
+            durable.RunClient().read_events, run, "alice", 0, 300
+        )
+        assert [item["type"] for item in events[-2:]] == ["run_status", "done"]
+        assert events[-1]["status"] == "completed"
+        reports = observations.stage_results(journal, run, VERSION)["role_reports"]
+        assert len(reports) == 6 and len({item["stage_id"] for item in reports}) == 6
+        left_and_right = [
+            event
+            for event in events
+            if event.get("event") == "tool_result"
+            and event.get("tool_call_id") == "shared-inner-id"
+        ]
+        assert len(left_and_right) == 4
+        assert len({event["invocation_id"] for event in left_and_right}) == 4
+        cursor = events[-4]["seq"]
+        assert durable.RunClient().read_events(run, "alice", cursor) == events[-3:]
         before = (len(models), len(tools))
         rewound = await journal.rewind_workflow_async(
             run,
@@ -472,6 +553,12 @@ def test_approved_manager_rebuilds_committed_tool_results(
         )
         replay = await asyncio.wait_for(rewound.get_result(), timeout=30)
         assert replay == result and (len(models), len(tools)) == before
+        assert await journal.get_event_async(run + ":events", "delivery", 0) == delivery
+        assert not [
+            wf
+            for wf in journal.list_workflows(workflow_id_prefix=run)
+            if wf.name not in {"por.run", "por.events", "por.finalize"}
+        ]
 
     asyncio.run(scenario())
 
@@ -487,7 +574,7 @@ async def _wait_plan(client, run, revision):
 
 def _specialist(search, *, timeout=1):
     config = Configuration(budget_enabled=False)
-    shared_budget = sdk_runtime._RunBudget(initial={})
+    shared_budget = sdk_runtime.RunBudget(initial={})
     parent = SDKContextHarness(
         role="manager", task_id="manager", settlement_timeout=timeout
     )
@@ -517,6 +604,7 @@ def _specialist(search, *, timeout=1):
         {},
         shared_budget,
         {declaration.name: declaration},
+        coordination=DBOS.workflow_id is not None,
     )
     return parent, declaration
 
@@ -581,7 +669,6 @@ def test_protected_scope_and_control_error_survive_sdk_and_sqlite(journal):
             {},
             executor.budget,
             executor.tools,
-            agent_step=DBOS.step_id,
         )
         replayed = ObservedToolResult(
             "new-invocation",
@@ -612,7 +699,7 @@ def test_protected_scope_and_control_error_survive_sdk_and_sqlite(journal):
             Agent(
                 name="manager",
                 model=_ControlledModel(infer),
-                tools=tools_manager.ToolManager.bind([declaration], coordination=True),
+                tools=tools_manager.ToolManager.bind([declaration]),
             ),
             "Approved assignment",
         )
@@ -659,7 +746,6 @@ def test_replayed_actor_receipt_allows_only_readback(monkeypatch):
             {},
             parent.tool_executor.budget,
             {actor.name: actor},
-            agent_step=7,
         )
         child = SDKContextHarness(role="public_signal", task_id="outer")
         child.tool_executor = executor
@@ -700,7 +786,7 @@ def test_replayed_actor_receipt_allows_only_readback(monkeypatch):
 
         monkeypatch.setattr(StageContext, "observe", ignore)
         monkeypatch.setattr(
-            tool_executor, "pending_agent_operations", lambda *_: pending.copy()
+            tool_executor, "pending_agent_operations", lambda *_, **__: pending.copy()
         )
         monkeypatch.setattr(tool_executor, "start_operation", admit)
         monkeypatch.setattr(tool_executor, "finish_operation", settle)
@@ -718,5 +804,288 @@ def test_replayed_actor_receipt_allows_only_readback(monkeypatch):
             assert error.value.unknown_outcome
         finally:
             stage_context.reset(token)
+
+    asyncio.run(scenario())
+
+
+def test_finalizer_drains_active_specialist_before_cancelled_sse(
+    journal, domain_facts, monkeypatch
+):
+    request, _, _, _ = domain_facts
+    request["data"]["config"]["configurable"]["enabled_business_agents"] = [
+        "public_signal"
+    ]
+
+    async def scenario():
+        started, release = asyncio.Event(), asyncio.Event()
+
+        @business_tool(domain="web_search", effect="read", drain_on_cancel=True)
+        async def web_search(context: ToolContext):
+            started.set()
+            await release.wait()
+            return "Evidence received before local settlement"
+
+        async def catalog(_config):
+            return [web_search]
+
+        async def infer(ref, call):
+            prompt = call.get("system_instructions") or ""
+            if "You prepare enterprise public-opinion research" in str(call["input"]):
+                return json.dumps(
+                    {"action": "ready", "questions": [], "brief_md": BRIEF}
+                )
+            if prompt.startswith(manager.MANAGER_PROMPT):
+                return [_call("public_signal", "public", {"input": "investigate"})]
+            return [_call("web_search", "in-flight")]
+
+        monkeypatch.setattr(tools_manager, "get_all_tools", catalog)
+        _install_model(monkeypatch, infer)
+        run = "manager-cancel"
+        handle = await _start(run)
+        plan = await _event(journal, run, "plan")
+        await journal.send_async(
+            run,
+            {
+                "owner": "alice",
+                "version": plan["version"],
+                "decision": "approve",
+            },
+            topic="approval",
+        )
+        try:
+            await asyncio.wait_for(started.wait(), 10)
+            async with asyncio.timeout(6):
+                while not any(
+                    event.get("tool_call_id") == "in-flight"
+                    for event in durable.RunClient().read_events(run, "alice", 0)
+                ):
+                    await asyncio.sleep(0.05)
+            request["cancel_requested"] = True
+            await journal.send_async(run + ":finalize", "cancel", topic="finalize")
+            async with asyncio.timeout(7):
+                while (await handle.get_status()).status != "CANCELLED":
+                    await asyncio.sleep(0.05)
+            live = await journal.get_event_async(run + ":events", "delivery", 0)
+            assert live and not live.get("terminal")
+        finally:
+            release.set()
+        await _delivered(journal, run)
+        frames = durable.RunClient().read_events(run, "alice", 0)
+        assert frames[-1]["type"] == "done" and frames[-1]["status"] == "cancelled"
+        assert sum(event["type"] == "done" for event in frames) == 1
+        assert any(
+            event.get("stage") == "settlement" and event.get("role") == "public_signal"
+            for event in frames[:-1]
+        )
+
+    asyncio.run(scenario())
+
+
+def test_missing_followup_evidence_survives_review_at_round_limit(monkeypatch):
+    from open_deep_research.state import (
+        ResearchReview,
+        ResearchRoleResult,
+        ResearchTask,
+    )
+
+    task = ResearchTask(
+        task_id="timeline",
+        target_role="public_signal",
+        objective="Verify timeline",
+        evidence_needed="Dated notice",
+        reason="Check the recall start date",
+    )
+    config = {
+        "configurable": {
+            "enabled_business_agents": ["public_signal"],
+            "max_research_rounds": 2,
+        }
+    }
+    state = {"workflow": {}}
+    research = manager._ManagerResearch(state, config)
+    state["workflow"].update(
+        round=2,
+        pending_tasks=[task],
+        review=ResearchReview(research_complete=False, next_tasks=[task]),
+    )
+    result = ResearchRoleResult(
+        role="public_signal", round=2, report="Checked", evidence_collected=False
+    )
+    harness = SDKContextHarness(role="manager", task_id="test")
+    monkeypatch.setattr(manager, "publish_manager_result", lambda items: None)
+
+    async def scenario():
+        token = stage_context.set(
+            StageContext("run", "manager", "manager_research", 0, research.options, {})
+        )
+        try:
+            harness.results["producer"] = ObservedToolResult(
+                "manager",
+                "producer",
+                "public_signal",
+                "{}",
+                {},
+                1,
+                status="succeeded",
+                observation={
+                    "research_result": result.model_dump(),
+                    "tasks": [task.model_dump()],
+                },
+            )
+            await research._accept(harness)
+            assert not state["workflow"]["completed_tasks"]
+            assert research._blocked(manager.REVIEW_TOOL) is None
+            harness.results["review"] = ObservedToolResult(
+                "manager",
+                "review",
+                manager.REVIEW_TOOL,
+                "{}",
+                {},
+                2,
+                status="succeeded",
+                observation={"round": 2, "review": {"research_complete": True}},
+            )
+            await research._accept(harness)
+        finally:
+            stage_context.reset(token)
+        review = state["workflow"]["review"]
+        assert not review.research_complete and not review.next_tasks
+        assert "Evidence still missing: Dated notice" in review.research_gaps
+        assert (
+            state["workflow"]["round"] == 2 and not state["workflow"]["completed_tasks"]
+        )
+
+    asyncio.run(scenario())
+
+
+def test_root_retry_reexecutes_failed_specialist_but_reads_existing_actor(
+    journal,
+    domain_facts,
+    monkeypatch,
+):
+    request, model_bills, tool_bills, _ = domain_facts
+    request["data"]["config"]["configurable"]["enabled_business_agents"] = [
+        "public_signal"
+    ]
+    generation = 0
+    launches, lookups, pending = [], [], {}
+    child_entries = 0
+
+    monkeypatch.setattr(dbos_workflow, "run_generation", lambda run: generation)
+    monkeypatch.setattr(run_data, "retry_generation", lambda db, run: generation)
+    monkeypatch.setattr(durable, "retry_generation", lambda db, run: generation)
+
+    async def launch():
+        launches.append("actor-1")
+        return "Cited evidence"
+
+    async def lookup(reference):
+        lookups.append(reference)
+        return "Cited evidence"
+
+    @function_tool(name_override="web_search", failure_error_function=None)
+    async def actor(context: ToolContext):
+        """Get evidence from the controlled Actor."""
+        return await context.context.tool_executor.execute(
+            context, launch, recover_apify=lookup
+        )
+
+    async def catalog(_config):
+        return [register_tool(actor, domain="web_search", effect="protected")]
+
+    def begin_operation(run, workflow, executor, operation, *args, agent_step):
+        assert agent_step is not None
+        return pending.get(operation)
+
+    def finish_operation(run, operation, outcome, reference=None):
+        assert outcome == "returned"
+        pending[operation] = reference or launches[-1]
+
+    monkeypatch.setattr(tools_manager, "get_all_tools", catalog)
+    monkeypatch.setattr(tool_executor, "start_operation", begin_operation)
+    monkeypatch.setattr(tool_executor, "finish_operation", finish_operation)
+    monkeypatch.setattr(
+        tool_executor,
+        "pending_agent_operations",
+        lambda *_, include_returned: (dict(pending) if include_returned else {}),
+    )
+
+    async def infer(ref, call):
+        nonlocal child_entries
+        prompt = call.get("system_instructions") or ""
+        data = call["input"]
+        if ref == "openai:report":
+            return REPORT
+        if "You prepare enterprise public-opinion research" in str(data):
+            return json.dumps({"action": "ready", "questions": [], "brief_md": BRIEF})
+        if "Compare the collected role reports" in str(data):
+            return json.dumps({"research_complete": True})
+        outputs = [
+            item
+            for item in data
+            if isinstance(item, dict) and item.get("type") == "function_call_output"
+        ]
+        if prompt.startswith(manager.MANAGER_PROMPT):
+            if not outputs:
+                return [
+                    _call("public_signal", "outer", {"input": "check original actor"})
+                ]
+            if len(outputs) == 1:
+                return [_call("review_evidence", "review")]
+            return "Research handed back"
+        if not outputs:
+            child_entries += 1
+            return [_call("web_search", f"child-{child_entries}")]
+        if child_entries == 1:
+            raise RuntimeError(
+                "Controlled failure after the original Actor was returned"
+            )
+        return "Verified the original Actor result"
+
+    _install_model(monkeypatch, infer)
+
+    async def scenario():
+        nonlocal generation
+        run = "manager-retry-actor"
+        handle = await _start(run)
+        plan = await _event(journal, run, "plan")
+        await journal.send_async(
+            run,
+            {
+                "owner": "alice",
+                "version": plan["version"],
+                "decision": "approve",
+            },
+            topic="approval",
+        )
+        with pytest.raises(Exception):
+            await asyncio.wait_for(handle.get_result(), 20)
+        failed = await _delivered(journal, run)
+        assert launches == ["actor-1"] and not lookups
+        assert len(tool_bills) == 1 and child_entries == 1
+        facts = journal.list_workflows(workflow_ids=[run], load_input=False)[0]
+        assert facts.status == "ERROR"
+        steps = journal.list_workflow_steps(run)
+        target = dbos_workflow.failure_target(facts, steps)
+        cut = next(
+            step for step in steps if step["function_id"] == target["start_step"]
+        )
+        assert cut["function_name"] == "por.manager_tool" and cut["error"] is not None
+        model_count = len(model_bills)
+
+        generation = 1
+        with SetWorkflowID(run + ":finalize:1"):
+            await DBOS.start_workflow_async(
+                dbos_workflow.finalize_workflow, run, 1, target
+            )
+        delivery = await _delivered(journal, run, generation=1)
+        assert delivery["offset"] > failed["offset"]
+        assert launches == lookups == ["actor-1"] and child_entries == 2
+        assert len(tool_bills) == 2 and len(pending) == 1
+        assert len(model_bills) > model_count
+        rows = durable.RunClient().read_events(run, "alice", failed["offset"], 300)
+        assert rows[-1]["type"] == "done" and rows[-1]["status"] == "completed"
+        assert any(row["type"] == "retry_started" for row in rows)
+        assert sum(row["type"] == "agent_report" for row in rows) == 1
 
     asyncio.run(scenario())

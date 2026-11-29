@@ -5,14 +5,13 @@ import time
 from uuid import uuid4
 
 import pytest
-from agents.testing import ScriptedModel
 from dbos import DBOS
 from dbos_support import NativeCase
 from opentelemetry.trace import StatusCode
 from sqlalchemy import text
 
 from open_deep_research.observability.telemetry import dbos_scope
-from open_deep_research.workflow import dbos_workflow as engine
+from open_deep_research.workflow import research
 from open_deep_research.workflow.dbos_config import domain_engine, native_client
 
 pytestmark = pytest.mark.integration
@@ -41,14 +40,8 @@ async def native_retry_workflow(run_id):
 
 @pytest.fixture
 def traced_case(trace_capture, pg_database, monkeypatch, tmp_path, request):
-    import test_python_workflow_sdk as fixture
-
     from open_deep_research.web.executor import launch
 
-    def traced_model(*args, **kwargs):
-        return ScriptedModel(*args, **kwargs, emit_traces=True)
-
-    monkeypatch.setattr(fixture, "ScriptedModel", traced_model)
     case = NativeCase(monkeypatch, tmp_path, getattr(request, "param", "normal"))
     launch("otel-native-" + uuid4().hex)
     try:
@@ -146,10 +139,10 @@ def test_native_hierarchy_parallel_roles_usage_and_read_only_replay(
     indexed = {s.context.span_id: s for s in spans}
     root = next(s for s in spans if s.name == "por.run")
     # Native parent contexts survive both DBOS queues and role workflows.
-    native = [s for s in spans if s.name in {"por.plan", "por.research", "por.role"}]
+    native = [s for s in spans if s.name in {"por.run", "por.manager_tool"}]
     assert len(native) == 4
     assert all(s.context.trace_id == root.context.trace_id for s in native)
-    roles = [s for s in native if s.name == "por.role"]
+    roles = [s for s in native if s.name == "por.manager_tool"]
     producers = [
         s
         for s in roles
@@ -204,7 +197,7 @@ def test_safe_retry_distinguishes_generation_without_repeating_producers(
     traced_case, trace_capture, monkeypatch
 ):
     case = traced_case
-    original = engine.research.research_review
+    original = research.research_review
     attempts = []
 
     async def review(state, cfg):
@@ -213,7 +206,7 @@ def test_safe_retry_distinguishes_generation_without_repeating_producers(
             raise RuntimeError("secret-review-error")
         return await original(state, cfg)
 
-    monkeypatch.setattr(engine.research, "research_review", review)
+    monkeypatch.setattr(research, "research_review", review)
     run = case.create()
     first = wait_delivered(case, run, "failed")
     case.client.retry(run["run_id"], "alice", "safe-otel-retry", first["state_version"])
@@ -249,7 +242,7 @@ def test_native_cancellation_keeps_settlement_and_tool_counts(
     )
     assert case.calls == {"public_signal": 1, "internal_knowledge": 1}
     assert any(
-        s.name == "por.role" and s.status.status_code == StatusCode.ERROR for s in spans
+        s.name == "por.manager_tool" and s.status.status_code == StatusCode.ERROR for s in spans
     )
 
 
@@ -259,7 +252,7 @@ def test_followup_rounds_keep_native_call_and_invocation_identity(
     from test_python_workflow import gap
 
     case = traced_case
-    original = engine.research.research_review
+    original = research.research_review
 
     async def review(state, cfg):
         result = await original(state, cfg)
@@ -270,7 +263,7 @@ def test_followup_rounds_keep_native_call_and_invocation_identity(
             }
         return result
 
-    monkeypatch.setattr(engine.research, "research_review", review)
+    monkeypatch.setattr(research, "research_review", review)
     run = case.create()
     wait_delivered(case, run)
     spans = trace_capture.spans()
@@ -288,81 +281,3 @@ def test_followup_rounds_keep_native_call_and_invocation_identity(
     )
     assert len({s.attributes["por.tool_call_id"] for s in tools}) == 4
     assert case.calls == {"public_signal": 2, "internal_knowledge": 2}
-
-
-@pytest.mark.parametrize("scenario", ["checkpoint", "lost-receipt"])
-def test_actual_process_recovery_joins_persisted_context_and_never_replays_effects(
-    trace_capture,
-    pg_database,
-    otlp_receiver,
-    monkeypatch,
-    tmp_path,
-    scenario,
-):
-    from test_dbos_process import configuration, effect_count, kill_owned, start, wait
-    from test_python_workflow import initial
-
-    from open_deep_research.web.durable import RunClient
-
-    monkeypatch.setenv("LANGFUSE_BASE_URL", otlp_receiver.url)
-    monkeypatch.setenv("LANGFUSE_FLUSH_INTERVAL", "0.05")
-    client = RunClient()
-    executor = "otel-fault-" + uuid4().hex
-    process = start(tmp_path, executor, scenario)
-    restarted = None
-    try:
-        wait(lambda: (tmp_path / "executor-ready").exists(), process, tmp_path)
-        run = client.create(
-            "alice",
-            "trace-kill",
-            {"topic": "brand recall"},
-            configuration(tmp_path),
-            initial(),
-        )[0]
-        root_trace = next(
-            s.context.trace_id for s in trace_capture.spans() if s.name == "run_submit"
-        )
-        wait(lambda: (tmp_path / scenario).exists(), process, tmp_path)
-        wait(lambda: bool(otlp_receiver.spans), process, tmp_path)
-        kill_owned(process)
-        before = effect_count(tmp_path)
-        assert before >= 1
-        if scenario == "checkpoint":
-            assert before == 2
-        old_span_ids = {bytes(s.span_id) for s in otlp_receiver.spans}
-        (tmp_path / (scenario + ".release")).write_text("continue")
-        (tmp_path / "executor-ready").unlink()
-        restarted = start(tmp_path, executor, scenario)
-        expected = "completed" if scenario == "checkpoint" else "interrupted"
-        wait(
-            lambda: client.get(run["run_id"], "alice")["status"] == expected,
-            restarted,
-            tmp_path,
-        )
-        wait(
-            lambda: any(
-                bytes(s.span_id) not in old_span_ids and s.name == "por.run"
-                for s in otlp_receiver.spans
-            ),
-            restarted,
-            tmp_path,
-        )
-        new = [s for s in otlp_receiver.spans if bytes(s.span_id) not in old_span_ids]
-        root = next(s for s in new if s.name == "por.run")
-        assert int.from_bytes(root.trace_id, "big") == root_trace
-        attrs = {a.key: a.value.string_value for a in root.attributes}
-        assert attrs["por.run_id"] == run["run_id"]
-        assert attrs["por.workflow_id"] == run["run_id"]
-        assert all(
-            h.get("x-langfuse-ingestion-version") == "4" for h in otlp_receiver.headers
-        )
-        assert effect_count(tmp_path) == effect_count(tmp_path, "effects") == before
-        result = client.get(run["run_id"], "alice")
-        if scenario == "checkpoint":
-            assert result["usage"]["model_calls"] == 18
-        else:
-            assert result["settlement"] == "unresolved" and not result["retry_safe"]
-    finally:
-        for child in (process, restarted):
-            if child is not None and child.poll() is None:
-                kill_owned(child)

@@ -10,7 +10,7 @@ from test_sdk_runtime import _tool
 from open_deep_research.configuration import Configuration
 from open_deep_research.runtime import tool_executor
 from open_deep_research.runtime.sdk_context import ObservedToolResult
-from open_deep_research.runtime.sdk_runtime import _RunBudget
+from open_deep_research.runtime.sdk_runtime import RunBudget
 from open_deep_research.runtime.tool_executor import ToolExecutor, _ToolRejected
 from open_deep_research.workflow.execution import ExecutionControlError, stage_context
 
@@ -22,7 +22,7 @@ def _executor(config, *, initial=None):
         frozenset({"core", "web_search"}),
         config,
         {"configurable": {}},
-        _RunBudget(initial=initial or {}),
+        RunBudget(initial=initial or {}),
         {tool.name: tool},
     )
 

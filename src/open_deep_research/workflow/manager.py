@@ -18,6 +18,7 @@ from open_deep_research.budget import (
     tool_ledger,
 )
 from open_deep_research.configuration import Configuration
+from open_deep_research.llm.generation import ModelOutputError
 from open_deep_research.models.sdk import sdk_model
 from open_deep_research.prompts import response_strategy_prompt, risk_assessment_prompt
 from open_deep_research.public_opinion_agents.registry import (
@@ -25,12 +26,12 @@ from open_deep_research.public_opinion_agents.registry import (
 )
 from open_deep_research.runtime.agent_tool import specialist_tool
 from open_deep_research.runtime.business_agent import (
-    _build_business_agent_assignment,
     discover_role_tools,
+    research_assignment,
     role_system_prompt,
 )
 from open_deep_research.runtime.sdk_context import SDKContextHarness
-from open_deep_research.runtime.sdk_runtime import MeteredModel, _RunBudget
+from open_deep_research.runtime.sdk_runtime import MeteredModel, RunBudget
 from open_deep_research.runtime.tool_executor import ToolExecutor, _ToolRejected
 from open_deep_research.state import ResearchReview, ResearchRoleResult, ResearchTask
 from open_deep_research.tools import register_tool
@@ -38,23 +39,27 @@ from open_deep_research.tools.manager import ToolManager
 from open_deep_research.workflow import reporting, research
 from open_deep_research.workflow.dbos_config import domain_engine
 from open_deep_research.workflow.dbos_workflow import (
-    business_config,
     observe_stage,
-    prepare_research,
     publish_stage,
     stage_scope,
 )
 from open_deep_research.workflow.execution import (
     ExecutionControlError,
-    native_step_available,
+    owned_io,
     persisted_control_error,
+    stage_context,
 )
 from open_deep_research.workflow.python_state import (
     ANALYSIS_ROLES,
     RESEARCH_ROLES,
     apply_patch,
 )
-from open_deep_research.workflow.state_utils import coerce_research_tasks, role_reports
+from open_deep_research.workflow.state_utils import (
+    coerce_research_tasks,
+    research_task_identity,
+    role_reports,
+)
+from open_deep_research.workflow.transactions import publish_manager_result
 
 REVIEW_TOOL = "review_evidence"
 MANAGER_PROMPT = """Coordinate an enterprise public-opinion research Run using the approved Brief.
@@ -63,8 +68,8 @@ Choose independent evidence assignments and call their tools together when appro
 Request evidence review after the enabled producers supply reports. If Review lists gaps,
 choose focused assignments for those producer roles and ask for another review when they finish.
 Use risk assessment and then response strategy once Review is finished, subject to enabled roles.
-Dependent steps require results from an earlier model turn. Return a short hand-back when all
-enabled work is complete. The application generates the final report using the accepted evidence.
+Dependent steps require results from an earlier model turn. When no follow-up is eligible,
+carry the unresolved evidence gaps into analysis. Return a short hand-back when all enabled work is complete. The application generates the final report using the accepted evidence.
 """
 
 _ANALYSIS = {
@@ -87,7 +92,8 @@ class _ManagerResearch:
             str(role).strip().lower()
             for role in (self.options.enabled_business_agents or ())
         }
-        self.budget = _RunBudget(initial=state.get("runtime", {}).get("budget", {}))
+        self.missing_evidence = self.enabled.intersection(RESEARCH_ROLES)
+        self.budget = RunBudget(initial=state.get("runtime", {}).get("budget", {}))
         self._accepted_calls: set[str] = set()
         self._reviewed_round = 0
         apply_patch(state, {"workflow": {"round": 1}}, source="manager")
@@ -128,7 +134,7 @@ class _ManagerResearch:
         if role in RESEARCH_ROLES:
             return (
                 workflow["round"],
-                _build_business_agent_assignment(self.state, role),
+                research_assignment(self.state, role),
                 [
                     task
                     for task in coerce_research_tasks(workflow.get("pending_tasks"))
@@ -146,17 +152,24 @@ class _ManagerResearch:
     async def review_evidence(self, context: ToolContext):
         if reason := self._blocked(REVIEW_TOOL):
             raise _ToolRejected(reason)
-        with budget_capture() as usage:
-            try:
-                patch = await research.research_review(self.state, self.config)
-            finally:
-                self.budget.add(usage)
+        current = self.state["workflow"]["round"]
+        token = stage_context.set(
+            stage_scope().for_tool("research_review", context.tool_call_id, current)
+        )
+        try:
+            with budget_capture() as usage:
+                try:
+                    review, _ = await research.research_review(self.state, self.config)
+                finally:
+                    self.budget.add(usage)
+        finally:
+            stage_context.reset(token)
         return {
-            "round": self.state["workflow"]["round"],
-            "review": patch["workflow"]["review"].model_dump(mode="json"),
+            "round": current,
+            "review": review.model_dump(mode="json"),
         }
 
-    def _accept(self, harness):
+    async def _accept(self, harness):
         # SDK waits for the batch before the next turn. Project successful
         # results in a deterministic order on both execution and Step replay.
         results = sorted(
@@ -168,6 +181,7 @@ class _ManagerResearch:
             ),
             key=lambda item: (item.model_turn, item.tool_call_id),
         )
+        publications = []
         for call in results:
             self._accepted_calls.add(call.tool_call_id)
             role = call.tool_name
@@ -179,10 +193,32 @@ class _ManagerResearch:
                     continue
                 self._reviewed_round = current
                 review = ResearchReview.model_validate(artifact["review"])
+                previous = workflow.get("review")
+                completed = {
+                    research_task_identity(item)
+                    for item in coerce_research_tasks(workflow.get("completed_tasks"))
+                }
+                unfinished = [
+                    task
+                    for task in (previous.next_tasks if previous else [])
+                    if research_task_identity(task) not in completed
+                ]
+                for role_missing in sorted(self.missing_evidence):
+                    review.research_gaps.append(
+                        f"{role_missing}: no evidence-producing tool returned successfully."
+                    )
+                for task in unfinished:
+                    review.research_gaps.append(
+                        f"Evidence still missing: {task.evidence_needed}"
+                    )
+                if self.missing_evidence or unfinished:
+                    review.research_complete = False
+                if unfinished:
+                    review.next_tasks.extend(unfinished)
                 tasks = (
                     []
                     if review.research_complete
-                    else research._effective_followup_tasks(
+                    else research.effective_followup_tasks(
                         self.state, review, self.options
                     )
                 )
@@ -190,6 +226,8 @@ class _ManagerResearch:
                     review.research_gaps.append(
                         "No further eligible research can be scheduled within the Run's role and round limits."
                     )
+                # Carry only actually assigned tasks into the next Review.
+                review.next_tasks = tasks
                 patch = {
                     "workflow": {
                         "review": review,
@@ -204,6 +242,8 @@ class _ManagerResearch:
                         "Specialist result does not match its assignment"
                     )
                 tasks = coerce_research_tasks(artifact["tasks"])
+                if result.evidence_collected:
+                    self.missing_evidence.discard(role)
                 patch = {
                     "agents": {role: {"report": result.report}},
                     "workflow": {
@@ -225,9 +265,17 @@ class _ManagerResearch:
                     continue
                 patch = {"agents": {role: {"report": artifact["report"]}}}
             apply_patch(self.state, patch, source=call.tool_call_id)
+            name = "research_review" if role == REVIEW_TOOL else role + "_agent"
+            scope = stage_scope().for_tool(name, call.tool_call_id, current)
+            publications.append((scope, patch))
 
-    def instructions(self, context, _agent):
-        self._accept(context.context.harness)
+        if publications:
+            _, cancelled = await owned_io(publish_manager_result, publications)
+            if cancelled is not None:
+                raise cancelled
+
+    async def instructions(self, context, _agent):
+        await self._accept(context.context.harness)
         workflow = self.state["workflow"]
         available = [
             role
@@ -307,12 +355,13 @@ class _ManagerResearch:
                 self.config,
                 self.budget,
                 {tool.name: tool for tool in declarations},
+                coordination=True,
             )
             agent = Agent(
                 name="manager",
                 instructions=self.instructions,
                 model=model,
-                tools=ToolManager.bind(declarations, coordination=True),
+                tools=ToolManager.bind(declarations),
                 model_settings=settings,
             )
             max_turns = max(
@@ -335,7 +384,7 @@ class _ManagerResearch:
                     if control is not None and control is not exc:
                         raise control from None
                     raise
-                self._accept(harness)
+                await self._accept(harness)
         workflow = self.state["workflow"]
         if (
             self._reviewed_round != workflow["round"]
@@ -343,7 +392,7 @@ class _ManagerResearch:
             or self.enabled.intersection((*RESEARCH_ROLES, *ANALYSIS_ROLES))
             - role_reports(self.state).keys()
         ):
-            raise ExecutionControlError(
+            raise ModelOutputError(
                 "Manager finished before completing required evidence and analysis"
             )
         return self.budget.delta
@@ -359,20 +408,18 @@ def _physical_usage(run_id, initial, notes):
         return compose_run_usage(initial, charges, tool_ledger(db, run_id), notes)
 
 
-async def run_manager(run_id):
-    """Prepare and approve a Brief, run the Manager, then publish a complete report."""
-    if not native_step_available() or DBOS.workflow_id != run_id:
-        raise ExecutionControlError("Manager must run in the owning DBOS Workflow")
-    request, state, terminal = await prepare_research(run_id, require_approval=True)
-    if terminal is not None:
-        return terminal
-    config = business_config(request)
+async def run_manager(run_id, state, config, run_seconds):
+    """Run research and publish the final report after the root locks the Brief."""
+    if not state["workflow"].get("brief_version") or DBOS.workflow_id != run_id:
+        raise ExecutionControlError(
+            "Manager requires the owning Workflow and a locked Brief"
+        )
     async with observe_stage(
         run_id,
         "manager_research",
         state,
         config,
-        timeout=request["data"]["run_seconds"],
+        timeout=run_seconds,
     ):
         notes = await _ManagerResearch(state, config).run()
         run_notes = merge_budget_usage(state.get("runtime", {}).get("budget"), notes)
@@ -389,7 +436,6 @@ async def run_manager(run_id):
         run_id, "generate_final_report", state, config, reserve_report=False
     ) as cfg:
         await DBOS.set_event_async("report_started", True)
-        patch = await reporting.generate_final_report(state, cfg, require_complete=True)
+        patch = await reporting.generate_final_report(state, cfg)
         await publish_stage(stage_scope(), {"patch": patch})
         apply_patch(state, patch, source=f"{run_id}:report")
-    return state

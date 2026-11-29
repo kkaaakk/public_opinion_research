@@ -1,33 +1,11 @@
-"""Own the durable lifecycle of every SDK business tool call.
-
-The SDK still owns tool declarations, argument validation and defaults. This
-executor owns admission, the ``por.agent_tool`` DBOS Step, committed-result
-recovery, in-flight de-duplication and the protected external-effect receipts.
-The Context Harness only records and projects the results it is handed back.
-
-Recovery follows the declared ``effect``, because a committed Step is the only
-proof that a call finished:
-
-* a committed ``por.agent_tool`` record is replayed without running the tool;
-* an uncommitted Step may run the tool again. ``read`` and ``idempotent`` tools
-  accept that: the ledger keeps one logical call, so no allowance is charged
-  twice, while the provider may receive the request twice. The duplicate is
-  reported as a budget warning instead of being hidden;
-* ``protected`` tools consult the existing Operation. An Apify Actor reference
-  can be queried again. An operation without proof of absence or a reference
-  that can be resolved is fenced.
-
-A provider that explicitly rejects the request before starting it settles the
-Operation as ``not_executed`` and returns the rejection to the model as an
-ordinary tool error. Argument validation and confirmed pre-run rejections never
-become an ``ExecutionControlError`` or an unknown external effect.
-"""
+"""Admit SDK tool calls, checkpoint Manager tools and protect external effects."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
+from collections import Counter
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
@@ -47,7 +25,6 @@ from open_deep_research.budget import (
     budget_capture,
     budget_from_tool_calls,
     budget_usage_with_reason,
-    budget_usage_with_warning,
     can_spend_tool_call,
 )
 from open_deep_research.configuration import Configuration
@@ -64,7 +41,6 @@ from open_deep_research.workflow.execution import (
     finish_tool_call,
     is_cancellation,
     is_execution_control_failure,
-    native_step_available,
     owned_io,
     pending_agent_operations,
     persisted_control_error,
@@ -79,7 +55,7 @@ if TYPE_CHECKING:
         ObservedToolResult,
         SDKContextHarness,
     )
-    from open_deep_research.runtime.sdk_runtime import _RunBudget
+    from open_deep_research.runtime.sdk_runtime import RunBudget
     from open_deep_research.tools import BusinessTool
 
 tool_usage: ContextVar[dict | None] = ContextVar("tool_usage", default=None)
@@ -115,7 +91,6 @@ class _Invocation:
     arguments: str
     previous: asyncio.Future[Any] | None
     drain_on_cancel: bool
-    coordination: bool
 
 
 def _result_text(name: str, output: Any) -> str:
@@ -156,10 +131,10 @@ class ToolExecutor:
         allowed_domains: frozenset[str],
         config: Configuration,
         runtime_config: RunnableConfig,
-        budget: _RunBudget,
+        budget: RunBudget,
         tools: dict[str, BusinessTool],
         *,
-        agent_step: int | None = None,
+        coordination: bool = False,
     ):
         self.role = role
         self.allowed_domains = allowed_domains
@@ -167,8 +142,11 @@ class ToolExecutor:
         self.runtime_config = runtime_config
         self.budget = budget
         self.tools = tools
-        self.agent_step = agent_step
-        self.attempt_id = uuid4().hex if agent_step is not None else None
+        self.coordination = coordination
+        self.agent_step = DBOS.step_id
+        self.attempt_id = None if coordination else uuid4().hex
+        self._occurrences: Counter[str] = Counter()
+        self._effect_keys: dict[str, str] = {}
         self._pending_operations: set[str] = set()
         self._tool_calls: dict[str, asyncio.Future[Any]] = {}
 
@@ -179,9 +157,8 @@ class ToolExecutor:
         arguments: str,
         *,
         drain_on_cancel: bool = False,
-        coordination: bool = False,
     ) -> Any:
-        """Run one SDK tool call through the native ``por.agent_tool`` Step."""
+        """Share an SDK call result locally and checkpoint Manager tools."""
         harness = context.context.harness
         record = harness.start_tool(context)
         previous = self._tool_calls.get(record.tool_call_id)
@@ -190,11 +167,16 @@ class ToolExecutor:
             completion = asyncio.get_running_loop().create_future()
             self._tool_calls[record.tool_call_id] = completion
         call = _Invocation(
-            harness, record, tool, context, arguments, previous, drain_on_cancel,
-            coordination,
+            harness,
+            record,
+            tool,
+            context,
+            arguments,
+            previous,
+            drain_on_cancel,
         )
         try:
-            if native_step_available():
+            if self.coordination:
                 output = await self._step(call)
             else:
                 output = await self._perform(call)
@@ -216,7 +198,7 @@ class ToolExecutor:
         return not live
 
     async def _step(self, call: _Invocation) -> Any:
-        """Execute or replay the call under the ``por.agent_tool`` Step.
+        """Execute or replay the call under the ``por.manager_tool`` Step.
 
         A duplicate call ID still consumes its own Step slot while sharing the
         first result, including a result restored from the journal.
@@ -229,7 +211,7 @@ class ToolExecutor:
             local: dict[str, Any] = {}
             token = tool_usage.set(local)
             try:
-                output = await self._perform(call)
+                await self._perform(call)
             except BaseException as exc:
                 if call.previous is None:
                     exc.budget_usage = local
@@ -237,15 +219,13 @@ class ToolExecutor:
             finally:
                 tool_usage.reset(token)
             return {
-                "output": output,
                 "record": asdict(call.harness.results[call.record.tool_call_id]),
                 "budget": local,
             }
 
         try:
-            name = "por.manager_tool" if call.coordination else "por.agent_tool"
             saved = await DBOS.run_step_async(
-                {"name": name, "preemptible": True}, invoke_step
+                {"name": "por.manager_tool", "preemptible": True}, invoke_step
             )
         except BaseException as exc:
             # Live execution already applied the local delta. Only a replay of
@@ -261,7 +241,7 @@ class ToolExecutor:
         if not executed:
             call.harness.restore_tool(saved["record"])
             self.budget.add(saved["budget"])
-        return saved["output"]
+        return saved["record"]["observation"]
 
     async def _perform(self, call: _Invocation) -> Any:
         """Admit, run and settle one call; never replayed by this function."""
@@ -280,9 +260,11 @@ class ToolExecutor:
                 raise asyncio.CancelledError()
             try:
                 self._authorize(record.tool_name)
-                if not call.coordination:
-                    await self._admit(record)
+                if not self.coordination:
+                    cancellation = await self._admit(record)
                     admitted = True
+                    if cancellation is not None:
+                        raise cancellation
                 # The original SDK declaration validates arguments and defaults
                 # before the tool body admits a protected external operation.
                 invoked = call.tool.on_invoke_tool(call.context, call.arguments)
@@ -306,12 +288,15 @@ class ToolExecutor:
                         None,
                         error_type=type(control or exc).__name__,
                     )
-                    if call.coordination and control is not None and control is not exc:
+                    if self.coordination and control is not None and control is not exc:
                         raise control from None
                     raise
                 if not isinstance(exc, Exception) or (
-                    call.coordination and not isinstance(exc, _ToolRejected)
+                    self.coordination and not isinstance(exc, _ToolRejected)
                 ):
+                    harness.record_tool(
+                        call.context, "failed", None, error_type=type(exc).__name__
+                    )
                     raise
                 output = f"Error executing tool: {exc}"
                 harness.record_tool(
@@ -344,11 +329,12 @@ class ToolExecutor:
         self.budget.add(budget_usage_with_reason(reason))
         raise _ToolRejected(reason)
 
-    async def _admit(self, record: ObservedToolResult) -> None:
+    async def _admit(self, record: ObservedToolResult) -> asyncio.CancelledError | None:
         """Charge and record one logical call before its arguments are validated."""
         name = record.tool_name
         increment = budget_from_tool_calls([{"name": name}], self.tools)
         scope = stage_context.get()
+        cancellation = None
         if scope is None:
             if not can_spend_tool_call(self.config, self.budget.projected(), increment):
                 self._skip(name)
@@ -371,62 +357,65 @@ class ToolExecutor:
                 raise ExecutionControlError(
                     "Tool admission storage unavailable"
                 ) from exc
-            if cancellation is not None:
-                raise cancellation
             if outcome == "rejected":
+                if cancellation is not None:
+                    raise cancellation
                 self._skip(name)
-            if outcome == "duplicate" and tool_effect(self.tools[name]) != "protected":
-                # An earlier attempt already paid for this logical call, so the
-                # allowance is not charged twice. Its uncommitted Step is exactly
-                # the window in which the provider may have been called twice.
-                self.budget.add(
-                    budget_usage_with_warning(
-                        f"{name} re-ran after an uncommitted tool step; one logical "
-                        "tool call is recorded but the provider may have received it twice."
-                    )
-                )
+            if outcome == "duplicate":
+                return cancellation
         self.budget.add(increment)
+        return cancellation
 
     def ledger_id(self, call_id: str) -> str:
-        """Derive the Run-scoped ledger identity of one SDK tool call.
-
-        Stored in ``por_domain.tool_calls`` and ``por_domain.operations``, so a
-        pending Run keeps resolving the same receipts.
-        """
-        if self.attempt_id is not None:
-            return digest((DBOS.workflow_id, self.attempt_id, call_id))
-        return digest((DBOS.workflow_id, call_id))
+        # Count each actual specialist attempt. SDK call IDs only deduplicate
+        # callbacks within that attempt.
+        return digest((DBOS.workflow_id, self.attempt_id, call_id))
 
     def operation_id(self, record: ObservedToolResult) -> str:
-        """Derive the external-operation identity of one SDK tool call.
-
-        Persisted in ``por_domain.operations``; changing the derivation would
-        orphan the receipts of an in-flight Run, so it stays fixed.
-        """
-        if self.agent_step is not None:
-            # The committed Manager model turn recreates the same outer Step.
-            # The re-executed specialist can produce different inner SDK IDs.
-            return digest((DBOS.workflow_id, self.agent_step, record.tool_name, record.args))
-        return digest((DBOS.workflow_id, record.tool_name, record.tool_call_id))
+        # The outer Step survives replay, but inner SDK IDs may change. The
+        # occurrence keeps distinct calls with the same validated arguments.
+        key = self._effect_keys.get(record.tool_call_id)
+        if key is None:
+            fingerprint = digest((record.tool_name, record.args))
+            self._occurrences[fingerprint] += 1
+            key = digest(
+                (
+                    DBOS.workflow_id,
+                    self.agent_step,
+                    fingerprint,
+                    self._occurrences[fingerprint],
+                )
+            )
+            self._effect_keys[record.tool_call_id] = key
+        return key
 
     def observation_call_id(self, call_id: str) -> str:
-        return f"{self.attempt_id}:{call_id}" if self.attempt_id is not None else call_id
+        return (
+            f"{self.attempt_id}:{call_id}" if self.attempt_id is not None else call_id
+        )
 
     async def confirm_operations(self, *, allow_lookup: bool = False) -> None:
         """Fence a replay or successful exit with unresolved child operations."""
         scope = stage_context.get()
-        if scope is None or self.agent_step is None or not any(
+        if scope is None or not any(
             tool_effect(tool) == "protected" for tool in self.tools.values()
         ):
             return
         try:
             pending, cancellation = await owned_io(
-                pending_agent_operations, scope.run_id, DBOS.workflow_id,
+                pending_agent_operations,
+                scope.run_id,
+                DBOS.workflow_id,
                 self.agent_step,
+                include_returned=allow_lookup,
             )
         except SQLAlchemyError as exc:
-            raise ExecutionControlError("External tool receipt storage unavailable") from exc
-        if pending and (not allow_lookup or not all(pending.values())):
+            raise ExecutionControlError(
+                "External tool receipt storage unavailable"
+            ) from exc
+        if (not allow_lookup and (pending or self._pending_operations)) or (
+            allow_lookup and not all(pending.values())
+        ):
             raise unconfirmed("An Agent Tool has an unconfirmed external operation")
         if cancellation is not None:
             raise cancellation
@@ -435,8 +424,7 @@ class ToolExecutor:
     async def _settle_call(self, record: ObservedToolResult) -> None:
         """Persist the ledger outcome; a bookkeeping error never masks the tool.
 
-        The committed ``por.agent_tool`` result stays authoritative, so this
-        record cannot change the tool's own success, failure or cancellation.
+        The committed Manager Tool result stays authoritative.
         """
         scope = stage_context.get()
         status = LEDGER_STATUS.get(record.status)
@@ -515,8 +503,13 @@ class ToolExecutor:
         actor_run_id = None
         if scope is not None and protected:
             operation_id = self.operation_id(record)
-            if self._pending_operations and operation_id not in self._pending_operations:
-                raise unconfirmed("Reconcile the earlier Actor run before starting a new effect")
+            if (
+                self._pending_operations
+                and operation_id not in self._pending_operations
+            ):
+                raise unconfirmed(
+                    "Reconcile the earlier Actor run before starting a new effect"
+                )
             try:
                 actor_run_id, cancelled = await owned_io(
                     start_operation,
@@ -527,7 +520,7 @@ class ToolExecutor:
                     self.ledger_id(call_id),
                     name,
                     digest(record.args),
-                    **({"agent_step": self.agent_step} if self.agent_step is not None else {}),
+                    agent_step=self.agent_step,
                 )
             except SQLAlchemyError as exc:
                 raise ExecutionControlError(
@@ -623,7 +616,8 @@ class ToolExecutor:
         record.effect_status = "returned"
         if scope is not None:
             await scope.observe(
-                "tool", dict(metadata, status="returned"),
+                "tool",
+                dict(metadata, status="returned"),
                 call_id=self.observation_call_id(call_id) + ":returned",
             )
         return result

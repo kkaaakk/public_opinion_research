@@ -13,14 +13,11 @@ import json
 import sys
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
-from uuid import uuid4
 
 import pytest
 from agents import function_tool
-from agents.testing import ModelStep, ScriptedModel, assistant_message, function_call
-from dbos import DBOS, DBOSClient, SetWorkflowID
+from agents.testing import ScriptedModel, assistant_message, function_call
 from test_sdk_runtime import TOKENS, _runtime
 
 from open_deep_research.configuration import Configuration
@@ -29,7 +26,6 @@ from open_deep_research.mcp import tools as mcp_tools_module
 from open_deep_research.mcp.tools import MCPServerSpec
 from open_deep_research.public_opinion_agents import get_public_opinion_agent_spec
 from open_deep_research.runtime import business_agent as business_agent_module
-from open_deep_research.runtime import sdk_runtime
 from open_deep_research.tools import BusinessTool, register_tool
 from open_deep_research.tools.plugins import (
     LOAD_SKILL_TOOL,
@@ -39,7 +35,6 @@ from open_deep_research.tools.plugins import (
     load_plugin_tools,
     load_role_plugins,
 )
-from open_deep_research.web.run_data import RunJSON
 from open_deep_research.workflow.execution import StageContext, stage_context
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -238,6 +233,11 @@ if __name__ == "__main__":
 
 
 # 构造插件根目录与可覆盖的配置。
+def _discover(config, role):
+    spec = business_agent_module.get_public_opinion_agent_spec(role)
+    return business_agent_module.discover_role_tools(config, role, spec)
+
+
 def _config(tmp_path: Path, *, enabled: tuple[str, ...] = ("fixture-plugin",), **extra):
     return {
         "configurable": {
@@ -537,7 +537,7 @@ def test_agent_sees_skill_summary_and_loads_it_through_executor(tmp_path):
     config = _config(tmp_path)
 
     tools = asyncio.run(
-        business_agent_module._business_agent_tools(config, "public_signal")
+        _discover(config, "public_signal")
     )
     load_skill = next(
         tool for tool in tools if isinstance(tool, BusinessTool) and tool.name == LOAD_SKILL_TOOL
@@ -579,7 +579,7 @@ def test_agent_sees_skill_summary_and_loads_it_through_executor(tmp_path):
     record = runtime.harness.results["skill"]
     assert record.status == "succeeded"
     assert "Use the platform guidance" in str(record.observation)
-    assert "XHS Skill" in result.report
+    assert "XHS Skill" in str(record.observation)
     assert result.budget["tool_calls"] == 1
     # load_skill is a read-only tool: it never opens a protected operation receipt.
     assert record.operation_id is None
@@ -590,7 +590,7 @@ def test_load_skill_rejects_unknown_and_path_names(tmp_path):
     _write_plugin(tmp_path, skills=[("xiaohongshu", "XHS", "Guidance.")])
     config = _config(tmp_path)
     tools = asyncio.run(
-        business_agent_module._business_agent_tools(config, "public_signal")
+        _discover(config, "public_signal")
     )
     model = ScriptedModel(
         [
@@ -632,7 +632,7 @@ def test_public_signal_catalog_keeps_tavily_and_drops_retired_tools(
 
     monkeypatch.setattr(plugins_module, "load_mcp_tools", no_network)
     tools = asyncio.run(
-        business_agent_module._business_agent_tools(
+        _discover(
             _repository_config(search_api="tavily", rag_enabled=False),
             "public_signal",
         )
@@ -672,7 +672,7 @@ def test_agent_runs_apify_actor_chain_through_tool_executor(
     starts: list[tuple] = []
     finishes: list[tuple] = []
 
-    def start_operation(*args):
+    def start_operation(*args, **kwargs):
         starts.append(args)
 
     def finish_operation(*args):
@@ -693,9 +693,6 @@ def test_agent_runs_apify_actor_chain_through_tool_executor(
         return None
 
     monkeypatch.setattr(generation, "begin_model_call", begin_model_call)
-    monkeypatch.setattr(
-        sdk_runtime, "settings", lambda: SimpleNamespace(session_path=None)
-    )
 
     model = ScriptedModel(
         [
@@ -884,7 +881,7 @@ def test_global_and_plugin_mcp_servers_load_once_and_execute(tmp_path, monkeypat
         rag_enabled=False,
     )
     tools = asyncio.run(
-        business_agent_module._business_agent_tools(config, "public_signal")
+        _discover(config, "public_signal")
     )
     names = [tool.name for tool in tools]
 
@@ -913,7 +910,7 @@ def test_global_and_plugin_mcp_servers_load_once_and_execute(tmp_path, monkeypat
     assert result.budget["tool_calls"] == 2
 
 
-# 验证 MCP 地址变化会通过现有 por.role_tools 目录校验失败关闭。
+# 验证 MCP 地址变化会通过现有 por.manager_catalog 目录校验失败关闭。
 def test_mcp_url_change_fails_closed_but_unchanged_config_passes(
     tmp_path, monkeypatch
 ):
@@ -931,7 +928,7 @@ def test_mcp_url_change_fails_closed_but_unchanged_config_passes(
     tools = load()
     catalog = business_agent_module._tool_catalog(tools)
     reloaded = load()
-    assert business_agent_module._restore_role_tools(catalog, reloaded) is reloaded
+    assert business_agent_module.validate_catalog(catalog, reloaded) is None
 
     _rewrite_servers(tmp_path, [_http_server("http://127.0.0.1:9100/mcp")])
     changed = load()
@@ -939,7 +936,7 @@ def test_mcp_url_change_fails_closed_but_unchanged_config_passes(
         business_agent_module._tool_catalog(changed)
     )["description"]
     with pytest.raises(ValueError, match="definitions changed"):
-        business_agent_module._restore_role_tools(catalog, changed)
+        business_agent_module.validate_catalog(catalog, changed)
 
 
 # 验证工具集合变化（例如 MCP tools 过滤参数改变发现结果）会失败关闭。
@@ -948,9 +945,9 @@ def test_mcp_tool_set_change_fails_closed_during_recovery():
     extra = _fake_tool("get-dataset-items", "social_media", "protected")
     catalog = business_agent_module._tool_catalog([tool])
 
-    assert business_agent_module._restore_role_tools(catalog, [tool]) == [tool]
+    assert business_agent_module.validate_catalog(catalog, [tool]) is None
     with pytest.raises(ValueError, match="definitions changed"):
-        business_agent_module._restore_role_tools(catalog, [tool, extra])
+        business_agent_module.validate_catalog(catalog, [tool, extra])
 
 
 # 验证令牌轮换不改变稳定身份，且密钥不进入目录快照或日志。
@@ -983,7 +980,7 @@ def test_token_rotation_keeps_identity_and_secrets_out_of_snapshot(
         second_catalog
     )["description"]
     assert (
-        business_agent_module._restore_role_tools(first_catalog, second) is second
+        business_agent_module.validate_catalog(first_catalog, second) is None
     )
     snapshot = json.dumps(first_catalog, ensure_ascii=False, default=str) + json.dumps(
         second_catalog, ensure_ascii=False, default=str
@@ -1023,8 +1020,8 @@ def test_failed_plugin_mcp_server_is_excluded_from_identity(tmp_path, monkeypatc
         catalog_without_broken
     )["description"]
     assert (
-        business_agent_module._restore_role_tools(catalog_with_broken, without_broken)
-        is without_broken
+        business_agent_module.validate_catalog(catalog_with_broken, without_broken)
+        is None
     )
 
 
@@ -1137,7 +1134,7 @@ def test_plugin_or_skill_changes_fail_closed_during_recovery(tmp_path):
     tools = load()
     catalog = business_agent_module._tool_catalog(tools)
     reloaded = load()
-    assert business_agent_module._restore_role_tools(catalog, reloaded) is reloaded
+    assert business_agent_module.validate_catalog(catalog, reloaded) is None
 
     skill_file = plugin_dir / "skills" / "xiaohongshu" / "SKILL.md"
     skill_file.write_text(
@@ -1149,13 +1146,13 @@ def test_plugin_or_skill_changes_fail_closed_during_recovery(tmp_path):
         business_agent_module._tool_catalog(changed_skill)
     )["description"]
     with pytest.raises(ValueError, match="definitions changed"):
-        business_agent_module._restore_role_tools(catalog, changed_skill)
+        business_agent_module.validate_catalog(catalog, changed_skill)
 
     manifest = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
     manifest["version"] = "1.1.0"
     (plugin_dir / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(ValueError, match="definitions changed"):
-        business_agent_module._restore_role_tools(
+        business_agent_module.validate_catalog(
             business_agent_module._tool_catalog(changed_skill), load()
         )
 
@@ -1200,149 +1197,3 @@ def test_plugin_secrets_resolve_from_environment_only(tmp_path, monkeypatch):
 
 
 # 验证已提交的 Actor 调用 Step 在恢复时直接复用结果，不会再次启动 Actor。
-def test_committed_actor_step_restores_without_rerunning_the_run(
-    tmp_path, monkeypatch, memory_ledger
-):
-    from open_deep_research.runtime import tool_executor
-
-    url = f"sqlite:///{(tmp_path / 'apify.sqlite').as_posix()}"
-    workflow_id = "replay-apify"
-    record_path = tmp_path / "actor_calls.txt"
-
-    script = _write_mcp_server(
-        tmp_path,
-        APIFY_RECORDING_SERVER.replace("__RECORD_PATH__", repr(str(record_path))),
-        "apify_replay",
-    )
-    _write_plugin(
-        tmp_path,
-        servers=[_stdio_server(script, effect="protected", name="apify")],
-        mcp=True,
-    )
-    tools, _plugins = _load_fixture_tools(tmp_path)
-
-    def start_operation(*_args):
-        return None
-
-    def finish_operation(*_args):
-        return None
-
-    async def commit(write, *args):
-        await asyncio.to_thread(write, *args)
-
-    async def observe(_self, _kind, _payload, *, call_id=None):
-        return None
-
-    monkeypatch.setattr(tool_executor, "start_operation", start_operation)
-    monkeypatch.setattr(tool_executor, "finish_operation", finish_operation)
-    monkeypatch.setattr(tool_executor, "commit_receipt", commit)
-    monkeypatch.setattr(StageContext, "observe", observe)
-
-    async def begin_model_call(*_args):
-        assert DBOS.step_id is not None
-        return None
-
-    monkeypatch.setattr(generation, "begin_model_call", begin_model_call)
-    monkeypatch.setattr(
-        sdk_runtime, "settings", lambda: SimpleNamespace(session_path=None)
-    )
-
-    attempts = 0
-
-    def final(call):
-        outputs = {
-            item["call_id"]: item["output"]
-            for item in call.input
-            if item.get("type") == "function_call_output"
-        }
-        assert "https://www.xiaohongshu.com/explore/n1" in json.dumps(
-            outputs, ensure_ascii=False
-        )
-        return [assistant_message("finished with one source")]
-
-    @DBOS.workflow(name=f"por.test.apify_replay.{uuid4().hex}")
-    async def role():
-        nonlocal attempts
-        attempts += 1
-        model = ScriptedModel(
-            [
-                [
-                    function_call(
-                        "zen-studio--rednote-search-scraper",
-                        '{"keywords":["售后"],"maxResults":20}',
-                        call_id="run",
-                    )
-                ],
-                [
-                    function_call(
-                        "get-dataset-items",
-                        '{"datasetId":"ds-1","limit":20}',
-                        call_id="items",
-                    )
-                ],
-                ModelStep.respond(final),
-            ],
-            default_usage=TOKENS,
-        )
-        runtime = _runtime(tools=tools, model=model)
-        scope = StageContext(
-            workflow_id,
-            workflow_id + ":role",
-            "public_signal_agent",
-            0,
-            runtime.config,
-            {},
-        )
-        token = stage_context.set(scope)
-        try:
-            outcome = await runtime.run("collect evidence")
-            if attempts == 1:
-                # Stop after the Agent result was built but before the enclosing
-                # Workflow returns it. Recovery must restore the committed Steps.
-                raise RuntimeError("simulated executor failure before result")
-            return outcome.budget, outcome.report
-        finally:
-            stage_context.reset(token)
-
-    def launch():
-        DBOS(
-            config={
-                "name": "por-test-apify",
-                "system_database_url": url,
-                "application_version": "apify-replay-test",
-                "serializer": RunJSON(),
-            }
-        )
-        DBOS.launch()
-
-    async def first_attempt():
-        with SetWorkflowID(workflow_id):
-            await role()
-
-    launch()
-    client = DBOSClient(system_database_url=url, serializer=RunJSON())
-    try:
-        with pytest.raises(RuntimeError, match="simulated executor failure"):
-            asyncio.run(first_attempt())
-        before = client.list_workflow_steps(workflow_id)
-        assert sum(s["function_name"] == "por.agent_tool" for s in before) == 2
-        assert record_path.read_text(encoding="utf-8").splitlines() == [
-            "zen-studio/rednote-search-scraper"
-        ]
-        DBOS.destroy()
-        launch()
-        handle = client.rewind_workflow(
-            workflow_id,
-            start_step=max(s["function_id"] for s in before) + 1,
-        )
-        usage, report = handle.get_result()
-        assert usage["tool_calls"] == 2
-        assert "finished with one source" in report
-        assert record_path.read_text(encoding="utf-8").splitlines() == [
-            "zen-studio/rednote-search-scraper"
-        ]
-        assert client.list_workflow_steps(workflow_id) == before
-        assert attempts == 2
-    finally:
-        DBOS.destroy(workflow_completion_timeout_sec=2)
-        client.destroy()

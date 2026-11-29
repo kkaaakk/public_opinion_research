@@ -65,7 +65,7 @@ def test_formal_and_smoke_configs_share_one_schema_and_all_fields():
     assert smoke.rag_enabled is False
     assert smoke.retrieval_mode.value == "web_only"
     assert smoke.max_research_rounds == 1
-    assert smoke.allow_plan_feedback is False
+    assert "allow_plan_feedback" not in smoke.model_fields
     assert smoke.allow_clarification is False
     assert smoke.research_model == formal.research_model
     assert smoke.final_report_model == formal.final_report_model
@@ -118,7 +118,7 @@ def test_frozen_snapshot_excludes_credentials_and_is_environment_stable(
         "data": {
             "version": VERSION,
             "sdk": "0.24.0",
-            "runtime": "sdk-vertical-v1",
+            "runtime": "sdk-manager-v1",
             "configuration": digest(effective),
             "config": snapshot,
         }
@@ -130,7 +130,8 @@ def test_model_routing_has_distinct_tasks():
     configuration = load_configuration()
     summary = config_summary(configuration)
     assert summary["research_model"] == "deepseek:deepseek-flash"
-    assert summary["compression_model"] == "deepseek:deepseek-flash"
+    assert "compression_model" not in summary
+    assert summary["require_approval"] is True
     assert summary["final_report_model"] == "deepseek:deepseek-flash"
     assert summary["summarization_model"].startswith("volcengine:")
     assert summary["rag_query_rewrite_model"].startswith("volcengine:")
@@ -326,7 +327,6 @@ def test_run_rag_switch_derives_a_consistent_run_configuration():
     off = run_configuration(base, rag_enabled=False)
     assert (off.rag_enabled, off.retrieval_mode) == (False, RetrievalMode.WEB_ONLY)
     assert off.research_model == base.research_model
-    assert off.allow_plan_feedback == base.allow_plan_feedback
     assert off.allow_clarification == base.allow_clarification
     assert off.max_research_rounds == base.max_research_rounds
     assert (base.rag_enabled, base.retrieval_mode) == (True, RetrievalMode.HYBRID)

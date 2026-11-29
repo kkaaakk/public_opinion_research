@@ -6,10 +6,9 @@ import asyncio
 import builtins
 import logging
 import time
-from collections.abc import Coroutine, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import count
 from typing import Any, Literal
 
@@ -151,14 +150,14 @@ def failure_kind(error):
 
     if any(isinstance(cause, ExecutionControlError) for cause in error_chain(error)):
         return "execution_control_error"
-    if any(is_cancellation(cause) for cause in error_chain(error)):
-        return "cancelled"
     if any(isinstance(cause, ModelBudgetExceeded) for cause in error_chain(error)):
         return "budget_exhausted"
     if isinstance(
         error, (TimeoutError, asyncio.TimeoutError, dbos_error.DBOSStepTimeoutError)
     ):
         return "timeout"
+    if any(is_cancellation(cause) for cause in error_chain(error)):
+        return "cancelled"
     if isinstance(error, ModelInvocationError):
         return "model_error"
     if type(error).__name__ == "ToolCallError":
@@ -196,71 +195,6 @@ async def stage_timeout(seconds):
         deadline.cancel()
 
 
-async def gather_owned(calls: Mapping[str, Coroutine[Any, Any, Any]]) -> dict[str, Any]:
-    """Cancel siblings on failure and shield their drain against repeated cancellation.
-
-    There is no retry here. SDK/tool timeouts and bounded settlement remain owned
-    by those layers. Preserve all outcomes on the original exception for exact
-    accounting, including simultaneous failures and successful siblings.
-    """
-    results: dict[str, Any] = {}
-    errors: dict[str, BaseException] = {}
-
-    async def collect(name: str, call: Coroutine[Any, Any, Any]) -> None:
-        try:
-            results[name] = await call
-        except BaseException as exc:
-            errors[name] = exc
-
-    tasks = [
-        asyncio.create_task(collect(name, call), name=name)
-        for name, call in calls.items()
-    ]
-    cancellation = None
-    pending = set(tasks)
-    try:
-        while pending and not errors:
-            _, pending = await asyncio.wait(
-                pending, return_when=asyncio.FIRST_COMPLETED
-            )
-    except asyncio.CancelledError as exc:
-        cancellation = exc
-    finally:
-        # Issue cancellation once. Repeated parent cancellation must not interrupt
-        # the child's already-running SDK exit settlement.
-        for task in pending:
-            if not task.done():
-                task.cancel()
-        drain = asyncio.gather(*tasks, return_exceptions=True)
-        while not drain.done():
-            try:
-                await asyncio.shield(drain)
-            except asyncio.CancelledError as exc:
-                cancellation = cancellation or exc
-        drain.result()
-
-    ordered_results = {name: results[name] for name in calls if name in results}
-    ordered_errors = {name: errors[name] for name in calls if name in errors}
-    if cancellation is not None or ordered_errors:
-        # A sibling cancelled because another step failed must not hide the
-        # initiating failure merely because that sibling comes first by name.
-        if cancellation is not None:
-            failure: BaseException = cancellation
-        else:
-            failure = next(
-                (
-                    error
-                    for error in ordered_errors.values()
-                    if not isinstance(error, asyncio.CancelledError)
-                ),
-                next(iter(ordered_errors.values())),
-            )
-        setattr(failure, "parallel_results", ordered_results)
-        setattr(failure, "parallel_errors", ordered_errors)
-        raise failure
-    return ordered_results
-
-
 async def finish_owned(task):
     """Wait for an already started receipt write or synchronous I/O to finish."""
     cancellation = None
@@ -293,6 +227,16 @@ class StageContext:
     expires_at: float | None = None
     research_round: int = 1
     ordinals: dict = field(default_factory=dict)
+    unsettled: bool = False
+
+    def for_tool(self, name, call_id, round_):
+        return replace(
+            self,
+            stage_id=f"{self.run_id}:{name}:{digest(call_id)[:16]}:{round_}",
+            name=name,
+            research_round=round_,
+            ordinals={},
+        )
 
     @property
     def execution_id(self):
@@ -311,7 +255,9 @@ class StageContext:
         report inside one stage execution is the same fact, and the native
         message idempotency key makes the second write a no-op.
         """
-        return digest((self.execution_id, kind, sdk_observation(payload)))
+        detail = sdk_observation(payload)
+        detail.pop("duration_ms", None)
+        return digest((self.execution_id, kind, detail))
 
     async def observe(self, kind, payload, *, call_id=None):
         detail = sdk_observation(payload)
@@ -386,7 +332,7 @@ def start_operation(
             fingerprint=fingerprint,
             executor=executor_id,
             workflow=workflow_id,
-            step=DBOS.step_id if agent_step is None else agent_step,
+            step=agent_step,
         )
         if db.scalar(
             text("""
@@ -427,7 +373,7 @@ def start_operation(
                 keys,
             )
             return None
-        if agent_step is not None and operation and operation.outcome == "returned":
+        if operation and operation.outcome == "returned":
             raise ExecutionControlError(
                 "External operation returned earlier and has no recoverable result"
             )
@@ -437,16 +383,16 @@ def start_operation(
         )
 
 
-def pending_agent_operations(run_id, workflow_id, step_id):
+def pending_agent_operations(run_id, workflow_id, step_id, *, include_returned=False):
     """Check durable child effects even if its next model picks different tools."""
     with domain_engine().connect() as db:
         rows = db.execute(
             text("""
             SELECT id, apify_run_id FROM por_domain.operations
             WHERE run_id=:r AND workflow_id=:workflow AND step_id=:step
-            AND (outcome IS NULL OR outcome='unknown')
+            AND (outcome IS NULL OR outcome='unknown' OR (:returned AND outcome='returned'))
             """),
-            dict(r=run_id, workflow=workflow_id, step=step_id),
+            dict(r=run_id, workflow=workflow_id, step=step_id, returned=include_returned),
         )
         return {operation_id: actor_run_id for operation_id, actor_run_id in rows}
 
@@ -475,16 +421,9 @@ def admit_tool_call(
     The record is the authority for how often a tool ran, so it is written for
     every admitted call whether or not budget enforcement is enabled; the
     configured ceiling only decides whether the call is allowed. The request row
-    lock serializes concurrent Producers. A repeated call identity returns
-    ``duplicate`` without charging again, so DBOS recovery of an uncommitted
-    ``por.agent_tool`` Step cannot consume a second allowance, and a committed
-    row means the call stays charged whatever its later outcome. A rejected call
-    leaves no row.
-
-    ``duplicate`` is also the only reliable evidence that an earlier attempt
-    reached this call: the Step that would have committed its result is gone, so
-    the provider may see the request again. The caller decides what that risk
-    means for the tool's declared effect.
+    lock serializes concurrent Producers. A repeated identity within one
+    attempt keeps its original charge. A new specialist attempt uses a new
+    ledger namespace, so actual calls after Step re-entry are billed again.
     """
     from open_deep_research.budget import can_spend_tool_call
 

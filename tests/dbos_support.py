@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import time
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -48,15 +47,10 @@ def pg_database(monkeypatch, request, tmp_path):
     for name_ in (
         "BUSINESS_AGENT_RUNTIME",
         "WORKFLOW_BACKEND",
-        "ALLOW_PLAN_FEEDBACK",
     ):
         monkeypatch.delenv(name_, raising=False)
     options = getattr(request, "param", {})
     for policy_name, value in options.items():
-        if policy_name == "RUN_SDK_SESSION_PATH":
-            # Inspectable test sessions must never append to an operator file.
-            value = tmp_path / "sdk-sessions" / Path(value).name
-            value.parent.mkdir(parents=True, exist_ok=True)
         monkeypatch.setenv(policy_name, str(value))
     settings.cache_clear()
     DBOS.migrate(isolated, schema="por_dbos")
@@ -135,7 +129,7 @@ def stage_observations(run_id):
 def holds_business_slot(run_id):
     return bool(
         native_client().list_workflows(
-            workflow_id_prefix=run_id + ":",
+            workflow_ids=[run_id],
             status="PENDING",
             queue_name="por-business",
             load_input=False,
@@ -191,7 +185,7 @@ def retry_observed_failure(case, run, key, observed):
 class NativeCase:
     def __init__(self, patch, directory, mode):
         self.mode = mode
-        from test_python_workflow_sdk import install_sdk
+        from manager_sdk_support import install_sdk
 
         self.plan_prompts = []
         self.revision_requests = []
@@ -214,13 +208,13 @@ class NativeCase:
         )
         self.client = RunClient()
         self.owner = "alice"
+        self.auto_approve = set()
 
     def create(self, *, owner="alice", key=None, approval=False, session=None):
         from copy import deepcopy
 
         cfg = deepcopy(self.cfg)
-        cfg["configurable"]["allow_plan_feedback"] = approval
-        return self.client.create(
+        run = self.client.create(
             owner,
             key or uuid4().hex,
             {"topic": "brand recall"},
@@ -228,6 +222,9 @@ class NativeCase:
             self.state,
             session_id=session,
         )[0]
+        if not approval:
+            self.auto_approve.add(run["run_id"])
+        return run
 
     def wait(self, run, predicate=None, timeout=50):
         predicate = predicate or (
@@ -239,6 +236,9 @@ class NativeCase:
             value = self.client.get(run["run_id"], run["owner"])
             if predicate(value):
                 return value
+            if run["run_id"] in self.auto_approve and value.get("can_approve"):
+                self.client.approve(run["run_id"], run["owner"], value["plan"]["version"], "approve")
+                self.auto_approve.discard(run["run_id"])
             time.sleep(0.05)
         raise AssertionError(
             "Native workflow timed out: "

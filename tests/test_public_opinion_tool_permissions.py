@@ -15,6 +15,11 @@ from open_deep_research.tools.registry import get_all_tools
 
 
 # 构造带可控领域声明的真实 BusinessTool 替身。
+def _discover(config, role):
+    spec = business_agent_module.get_public_opinion_agent_spec(role)
+    return business_agent_module.discover_role_tools(config, role, spec)
+
+
 def _declared(name: str, domain: str = "") -> BusinessTool:
     """A genuine declaration; an empty domain models an unlabelled tool."""
 
@@ -72,7 +77,7 @@ def test_public_signal_gets_only_core_web_and_social_tools(monkeypatch) -> None:
     )
 
     filtered = asyncio.run(
-        business_agent_module._business_agent_tools(_config(), "public_signal")
+        _discover(_config(), "public_signal")
     )
 
     assert _names(filtered) == {
@@ -100,7 +105,7 @@ def test_internal_knowledge_gets_only_core_and_rag(monkeypatch) -> None:
     _patch_tool_source(monkeypatch, tools)
 
     filtered = asyncio.run(
-        business_agent_module._business_agent_tools(_config(), "internal_knowledge")
+        _discover(_config(), "internal_knowledge")
     )
 
     assert _names(filtered) == {"load_skill", "rag_search"}
@@ -113,11 +118,7 @@ def test_analysis_roles_have_no_agent_or_tool_assembly(monkeypatch, role) -> Non
 
     monkeypatch.setattr(tool_manager_module.ToolManager, "discover", unexpected)
     with pytest.raises(KeyError, match="Unsupported public-opinion agent role"):
-        asyncio.run(business_agent_module._business_agent_tools(_config(), role))
-    with pytest.raises(KeyError, match="Unsupported public-opinion agent role"):
-        asyncio.run(
-            business_agent_module.run_business_agent(role=role, state={}, config=_config())
-        )
+        asyncio.run(_discover(_config(), role))
 
 # 验证所有角色都拒绝未知领域。
 @pytest.mark.parametrize("role", PUBLIC_OPINION_AGENT_SPECS)
@@ -131,7 +132,7 @@ def test_unknown_domain_is_denied_for_every_business_agent(
     ]
     _patch_tool_source(monkeypatch, tools)
 
-    filtered = asyncio.run(business_agent_module._business_agent_tools(_config(), role))
+    filtered = asyncio.run(_discover(_config(), role))
 
     assert _names(filtered) == {"load_skill"}
 
@@ -150,7 +151,7 @@ def test_unlabeled_tool_is_denied_by_default(monkeypatch) -> None:
     )
 
     filtered = asyncio.run(
-        business_agent_module._business_agent_tools(_config(), "internal_knowledge")
+        _discover(_config(), "internal_knowledge")
     )
 
     assert _names(filtered) == {"load_skill"}
@@ -170,7 +171,7 @@ def test_mcp_source_does_not_grant_public_signal_authorization(monkeypatch) -> N
     _patch_tool_source(monkeypatch, tools)
 
     filtered = asyncio.run(
-        business_agent_module._business_agent_tools(_config(), "public_signal")
+        _discover(_config(), "public_signal")
     )
 
     assert _names(filtered) == {
@@ -254,9 +255,9 @@ def test_native_catalog_fences_definition_changes():
     ]
     catalog = business_agent_module._tool_catalog(available)
     assert catalog[0]["effect"] == "protected"
-    assert business_agent_module._restore_role_tools(catalog, available) == available
+    assert business_agent_module.validate_catalog(catalog, available) is None
     with pytest.raises(ValueError, match="definitions changed"):
-        business_agent_module._restore_role_tools(
+        business_agent_module.validate_catalog(
             catalog, [replace(available[0], effect="read")]
         )
 
@@ -267,4 +268,4 @@ def test_native_catalog_fences_definition_changes():
         [{**catalog[0], "schema": {}}],
     ):
         with pytest.raises(ValueError, match="definitions changed"):
-            business_agent_module._restore_role_tools(old_catalog, available)
+            business_agent_module.validate_catalog(old_catalog, available)

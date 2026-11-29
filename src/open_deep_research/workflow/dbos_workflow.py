@@ -1,47 +1,40 @@
-"""Native durable business orchestration. SDK Runner owns every Agent loop.
-
-A Workflow moves business control flow, a Step owns one external or
-non-deterministic result, a Datasource transaction owns one business database
-commit, DBOSRunner owns the two Agent loops, and every other function is plain
-Python that recomputes deterministically on replay.
-"""
+"""The Run, event relay and Finalizer registered with DBOS."""
 
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
+import logging
+from contextlib import asynccontextmanager, suppress
 from copy import deepcopy
 
-from dbos import DBOS, SetEnqueueOptions, SetWorkflowID, SetWorkflowTimeout
+from dbos import DBOS
 from dbos import error as dbos_error
 
 from open_deep_research.configuration import Configuration
 from open_deep_research.llm.generation import ModelOutputError
 from open_deep_research.observability.telemetry import (
     annotate,
-    business_span,
     correlation,
     dbos_scope,
 )
-from open_deep_research.state import ResearchRoleResult
-from open_deep_research.time_utils import get_today_str
 from open_deep_research.web.run_data import (
     RunConflict,
     db_time,
     digest,
     dumps,
+    finalizer_id,
     public_payload,
     read_request,
     retry_generation,
     stage_budget,
     timestamp,
 )
-from open_deep_research.workflow import intake, reporting, research
+from open_deep_research.workflow import intake
 from open_deep_research.workflow.dbos_config import (
     ACTIVE,
     BUSINESS,
     CONTROL,
-    RESUMABLE_VERSIONS,
+    SETTLEMENT_GRACE_SECONDS,
     VERSION,
     domain_engine,
     native_client,
@@ -55,15 +48,10 @@ from open_deep_research.workflow.execution import (
     stage_context,
     stage_timeout,
 )
-from open_deep_research.workflow.python_state import (
-    RESEARCH_ROLES,
-    apply_patch,
-    assemble_research_results,
-    copy_state,
-    read_research_result,
-    role_snapshot,
-)
-from open_deep_research.workflow.transactions import commit_stage
+from open_deep_research.workflow.python_state import apply_patch, copy_state
+from open_deep_research.workflow.transactions import commit_stage, stage_event
+
+LOGGER = logging.getLogger(__name__)
 
 
 def _interaction_now():
@@ -106,13 +94,11 @@ async def publish_stage(scope, result):
     if report := result.get("patch", {}).get("report", {}).get("final"):
         await DBOS.set_event_async("report", report)
     await asyncio.to_thread(commit_stage, scope, "completed", result=result)
-    if scope.name.endswith("_agent"):
-        # Role and analysis reports have their own native result.
-        return
-    steps = await DBOS.get_event_async(DBOS.workflow_id, "completed_stages", 0) or {}
+    steps = await DBOS.get_event_async(DBOS.workflow_id, "completed_stages", 0) or []
     await DBOS.set_event_async(
-        "completed_stages", steps | {scope.name: stage_budget(result)}
+        "completed_stages", [*steps, (scope.name, stage_budget(result))]
     )
+    await DBOS.set_event_async("current_stage", "")
 
 
 @asynccontextmanager
@@ -152,8 +138,13 @@ async def observe_stage(
             generation=scope.generation,
         ):
             try:
-                await asyncio.to_thread(commit_stage, scope, "running")
-                async with stage_timeout(timeout or scope.config.workflow_step_timeout_seconds):
+                await DBOS.set_event_async("current_stage", name)
+                _, cancelled = await owned_io(commit_stage, scope, "running")
+                if cancelled is not None:
+                    raise cancelled
+                async with stage_timeout(
+                    timeout or scope.config.workflow_step_timeout_seconds
+                ):
                     yield config
             except dbos_error.DBOSWorkflowConflictIDError:
                 raise
@@ -163,7 +154,7 @@ async def observe_stage(
                     failure_kind=kind,
                     status="cancelled" if kind == "cancelled" else "failed",
                 )
-                unknown = any(
+                unknown = scope.unsettled or any(
                     getattr(cause, "unknown_outcome", False)
                     for cause in error_chain(exc)
                 )
@@ -173,107 +164,49 @@ async def observe_stage(
                     step=name,
                     unknown_outcome=unknown,
                 )
-                if isinstance(exc, ModelOutputError):
+                if any(
+                    isinstance(cause, ModelOutputError) for cause in error_chain(exc)
+                ):
                     error["invalid_model_output"] = True
-                # A cancelled Workflow cannot allocate another Step, but the
-                # transaction must still finish before the cancellation lands.
-                await owned_io(commit_stage, scope, "failed", error=error)
-                if not is_cancellation(exc):
+                if scope.unsettled:
+                    exc.unsettled = True
+                if is_cancellation(exc):
+                    # DBOS cancellation revokes journal ownership before local
+                    # cleanup finishes. The relay can still accept this observation.
+                    with suppress(Exception):
+                        await owned_io(record_cancelled_stage, scope, error)
+                else:
+                    await owned_io(commit_stage, scope, "failed", error=error)
                     await DBOS.set_event_async("failure", error)
                 raise
     finally:
         stage_context.reset(token)
 
 
+def record_cancelled_stage(scope, error):
+    with domain_engine().begin() as db:
+        stage_event(db, scope, "step_failed", error_kind=error["kind"], error=error)
+
+
 def business_config(request):
     config = deepcopy(request["data"]["config"])
-    config["configurable"]["allow_plan_feedback"] = False
     config["initial_budget"] = (
         request["data"]["initial"].get("runtime", {}).get("budget", {})
     )
-    # The Run freezes one research date when it is admitted; no stage re-reads
-    # the clock for it. A Run admitted before the freeze falls back rather than
-    # failing to drain.
-    config["research_date"] = request["data"].get("research_date") or get_today_str()
+    config["research_date"] = request["data"]["research_date"]
     return config
 
 
-@DBOS.workflow(name="por.role")
-@dbos_scope
-async def role_workflow(run_id, unit_id, role, initial):
-    name = role + "_agent"
-    state = role_snapshot(initial, role)
-    config = business_config(await load_request(run_id))
-    async with observe_stage(run_id, name, state, config, stage_id=unit_id) as cfg:
-        result = await getattr(research, name)(state, cfg)
-        if isinstance(result, ResearchRoleResult):
-            artifact = {"research_result": result.model_dump(mode="json")}
-        else:
-            artifact = {"patch": result}
-            if not result and role not in {
-                str(enabled).strip().lower()
-                for enabled in Configuration.from_runnable_config(
-                    cfg
-                ).enabled_business_agents
-                or ()
-            }:
-                artifact["observation"] = {"skipped": True, "reason": "role_disabled"}
-        await publish_stage(stage_scope(), artifact)
-        return artifact
-
-
-@DBOS.workflow(name="por.plan")
-@dbos_scope
-async def planning_workflow(run_id, initial, round_=1, *, revision_request=None):
-    source = f"{run_id}:plan:{round_}"
-    state = copy_state(initial, source=source)
-    request = await load_request(run_id)
-    config = business_config(request)
-    if revision_request is not None:
-        async with observe_stage(
-            run_id,
-            "revise_brief",
-            state,
-            config,
-            expires_at=revision_request["expires_at"],
-        ) as cfg:
-            revised = await intake.revise_brief(
-                state, cfg, feedback=revision_request["feedback"]
+async def enrich_images(run_id, state, config):
+    async with observe_stage(run_id, "enrich_query_images", state, config):
+        image_state = {**state, "messages": [await uploaded_query_message(run_id)]}
+        patch = await intake.enrich_query_images(image_state, config)
+        await publish_stage(stage_scope(), {"patch": patch})
+        if patch.get("messages"):
+            await DBOS.set_event_async(
+                "query_image_context", patch["messages"][0].content
             )
-            await publish_stage(stage_scope(), revised)
-            apply_patch(state, revised["patch"], source=source)
-            return {"state": state, "revision_error": revised["revision_error"]}
-    if round_ == 1:
-        has_uploads = bool(request["data"]["request"].get("images"))
-        async with observe_stage(
-            run_id,
-            "enrich_query_images",
-            state,
-            config,
-            stage_id=run_id + ":enrich_query_images",
-        ) as cfg:
-            image_state = (
-                {**state, "messages": [await uploaded_query_message(run_id)]}
-                if has_uploads else state
-            )
-            patch = await intake.enrich_query_images(image_state, cfg)
-            await publish_stage(stage_scope(), {"patch": patch})
-            if has_uploads and patch.get("messages"):
-                await DBOS.set_event_async(
-                    "query_image_context", patch["messages"][0].content
-                )
-            apply_patch(state, patch, source=f"{run_id}:enrich_query_images")
-    async with observe_stage(
-        run_id,
-        "plan_research",
-        state,
-        config,
-        stage_id=f"{run_id}:plan:{round_}",
-    ) as cfg:
-        planned = await intake.plan_research(state, cfg)
-        await publish_stage(stage_scope(), planned)
-        apply_patch(state, planned["patch"], source=source)
-        return {"state": state, "decision": planned["decision"]}
+        apply_patch(state, patch, source=run_id + ":enrich_query_images")
 
 
 async def uploaded_query_message(run_id):
@@ -291,136 +224,13 @@ async def uploaded_query_message(run_id):
         content=[
             {
                 "type": "image_url",
-                "image_url": {"url": f"data:{mime};base64,{b64encode(content).decode('ascii')}"},
+                "image_url": {
+                    "url": f"data:{mime};base64,{b64encode(content).decode('ascii')}"
+                },
             }
             for mime, content in images
         ],
     )
-
-
-async def review_round(run_id, state, config, round_):
-    """Review one evidence round inside ``por.research``.
-
-    Review is one bounded model call and plain follow-up logic, not a Workflow:
-    it reads the role reports the parallel stages already committed, and its
-    result becomes the next round's packets.
-    """
-    source = f"{run_id}:review:{round_}"
-    async with observe_stage(
-        run_id, "research_review", state, config, stage_id=source
-    ) as cfg:
-        with business_span("research_review"):
-            patch = await research.research_review(state, cfg)
-        await publish_stage(stage_scope(), {"patch": patch})
-    apply_patch(state, patch, source=source)
-    return research.followup_assignments(
-        state, Configuration.from_runnable_config(cfg)
-    )
-
-
-@DBOS.workflow(name="por.research")
-@dbos_scope
-async def research_workflow(run_id, initial):
-    source = f"{run_id}:research"
-    state = copy_state(initial, source=source)
-    apply_patch(
-        state,
-        {
-            "workflow": {
-                "type": "override",
-                "value": {
-                    **state.get("workflow", {}),
-                    "round": 1,
-                    "review": None,
-                    "pending_tasks": [],
-                    "completed_tasks": [],
-                },
-            },
-            "agents": {"type": "override", "value": {}},
-        },
-        source=source,
-    )
-    config = business_config(await load_request(run_id))
-    packets = {role: state for role in RESEARCH_ROLES}
-    while packets:
-        handles = {}
-        for role in RESEARCH_ROLES:
-            if role not in packets:
-                continue
-            packet = packets[role]
-            unit = f"{run_id}:{role}:{packet['workflow']['round']}"
-            with SetWorkflowID(unit):
-                handles[role] = await DBOS.start_workflow_async(
-                    role_workflow, run_id, unit, role, packet
-                )
-        remaining = dict(handles)
-        results = {}
-        failures = {}
-        try:
-            while remaining:
-                completed = await DBOS.wait_first_async(list(remaining.values()))
-                role = next(
-                    k
-                    for k, h in remaining.items()
-                    if h.workflow_id == completed.workflow_id
-                )
-                del remaining[role]
-                try:
-                    results[role] = read_research_result(
-                        await completed.get_result(), role, packets[role]
-                    )
-                except Exception as exc:
-                    # Leave the other producer running. It can finish useful
-                    # work, and its native result can survive a parent rewind.
-                    failures[role] = exc
-        except BaseException:
-            for handle in remaining.values():
-                await DBOS.cancel_workflow_async(
-                    handle.workflow_id, cancel_children=True
-                )
-            raise
-        if failures:
-            raise next(failures[role] for role in RESEARCH_ROLES if role in failures)
-        # Only committed role results are joined, so a failed review never
-        # repeats research an Agent already finished.
-        assemble_research_results(state, results, packets)
-        round_ = state["workflow"]["round"]
-        packets = await review_round(run_id, state, config, round_)
-        if packets:
-            await send_event(
-                run_id,
-                "research_followup",
-                round=round_ + 1,
-                roles=list(packets),
-            )
-    for role, analyze in (
-        ("risk_assessment", research.risk_assessment),
-        ("response_strategy", research.response_strategy),
-    ):
-        # Keep the public stage ID and the progress/report contract used by Studio
-        # and History. The model call itself is checkpointed by por.llm.
-        event = f"analysis:{role}"
-        await DBOS.set_event_async(event, {"running": True})
-        async with observe_stage(
-            run_id, role + "_agent", state, config, stage_id=f"{run_id}:{role}"
-        ) as cfg:
-            with business_span(role):
-                patch = await analyze(state, cfg)
-            artifact = {"patch": patch}
-            if not patch:
-                artifact["observation"] = {"skipped": True, "reason": "role_disabled"}
-            await publish_stage(stage_scope(), artifact)
-            await DBOS.set_event_async(event, artifact)
-            apply_patch(state, patch, source=f"{run_id}:{role}")
-    async with observe_stage(
-        run_id, "generate_final_report", state, config, reserve_report=False
-    ) as cfg:
-        await DBOS.set_event_async("report_started", True)
-        with business_span("report_generation", step="generate_final_report"):
-            patch = await reporting.generate_final_report(state, cfg)
-        await publish_stage(stage_scope(), {"patch": patch})
-        apply_patch(state, patch, source=f"{run_id}:report")
-    return state
 
 
 @DBOS.step(name="por.load_request")
@@ -460,37 +270,14 @@ async def receive_interaction(topic, owner, interaction):
             return command
 
 
-async def wait_for_revision(handle, expires_at):
-    async def finished_in_time():
-        # A queued workflow's own timeout starts on dequeue. This bounded read
-        # also covers queue time, using the approval's original deadline.
-        remaining = expires_at - await asyncio.to_thread(_interaction_now)
-        if remaining <= 0:
-            return False
-        try:
-            await asyncio.wait_for(
-                native_client().wait_first_async([handle]), remaining
-            )
-        except asyncio.TimeoutError:
-            return False
-        return True
-
-    if not await DBOS.run_step_async(
-        {"name": "por.wait_for_revision", "preemptible": True}, finished_in_time
-    ):
-        await DBOS.cancel_workflow_async(handle.workflow_id, cancel_children=True)
-        return None
-    return await handle.get_result()
-
-
 async def end_approval(run_id, reason):
     await DBOS.set_event_async("approval_end", reason)
     await send_event(run_id, "approval_ended", decision=reason)
     return {"approval": reason}
 
 
-async def prepare_research(run_id, *, require_approval=False):
-    """Return the locked Brief or a terminal interaction result."""
+async def prepare_research(run_id, req, state, config):
+    """Prepare, approve and lock the Brief within the owning Workflow."""
     from langchain_core.messages import HumanMessage
 
     from open_deep_research.workflow.brief import (
@@ -500,21 +287,18 @@ async def prepare_research(run_id, *, require_approval=False):
         validate_brief,
     )
 
-    req = await load_request(run_id)
-    state = req["data"]["initial"]
     for round_ in range(1, MAX_CLARIFICATION_ROUNDS + 2):
         await DBOS.set_event_async("phase", "planning")
         await send_event(run_id, "run_status", status="running")
-        with (
-            SetWorkflowID(run_id + f":planning:{round_}"),
-            SetEnqueueOptions(queue_partition_key=req["owner"]),
-            SetWorkflowTimeout(req["data"]["run_seconds"]),
+        if round_ == 1 and req["data"]["request"].get("images"):
+            await enrich_images(run_id, state, config)
+        source = f"{run_id}:plan:{round_}"
+        async with observe_stage(
+            run_id, "plan_research", state, config, stage_id=source
         ):
-            handle = await DBOS.enqueue_workflow_async(
-                BUSINESS, planning_workflow, run_id, state, round_
-            )
-        planned = await handle.get_result()
-        state = planned["state"]
+            planned = await intake.plan_research(state, config)
+            await publish_stage(stage_scope(), planned)
+            apply_patch(state, planned["patch"], source=source)
         decision = planned["decision"]
         if decision["action"] == "ready":
             break
@@ -539,7 +323,7 @@ async def prepare_research(run_id, *, require_approval=False):
         if reply is None:
             await DBOS.set_event_async("approval_end", "expired")
             await send_event(run_id, "clarification_ended", decision="expired")
-            return req, None, {"clarification": "expired"}
+            return {"clarification": "expired"}
         # Structured control was validated by admission. It is task data, never system instructions.
         apply_patch(
             state,
@@ -570,15 +354,9 @@ async def prepare_research(run_id, *, require_approval=False):
         expires_at=await approval_deadline(req),
         **brief_metadata(brief, 1, run_id),
     )
-    needs_approval = (
-        require_approval or req["data"]["config"]["configurable"]["allow_plan_feedback"]
-    )
-    if needs_approval:
-        plan["ai_revision"] = {"used": 0, "error": None}
+    plan["ai_revision"] = {"used": 0, "error": None}
     while True:
         await DBOS.set_event_async("plan", plan)
-        if not needs_approval:
-            break
         await DBOS.set_event_async("phase", "awaiting_approval")
         await send_event(
             run_id,
@@ -588,10 +366,10 @@ async def prepare_research(run_id, *, require_approval=False):
         )
         command = await receive_interaction("approval", req["owner"], plan)
         if command is None:
-            return req, None, await end_approval(run_id, "expired")
+            return await end_approval(run_id, "expired")
         decision = command.get("decision")
         if decision == "reject":
-            return req, None, await end_approval(run_id, "reject")
+            return await end_approval(run_id, "reject")
         if decision == "edit":
             brief = validate_brief(command["brief_md"])
             plan = dict(
@@ -613,25 +391,22 @@ async def prepare_research(run_id, *, require_approval=False):
                 {"workflow": {"brief": plan["brief"]}},
                 source=f"{run_id}:approval:{plan['version']}",
             )
-            with (
-                SetWorkflowID(f"{run_id}:brief-revision:{key_hash}"),
-                SetEnqueueOptions(queue_partition_key=req["owner"]),
-                SetWorkflowTimeout(req["data"]["run_seconds"]),
+            source = f"{run_id}:brief-revision:{key_hash}"
+            async with observe_stage(
+                run_id,
+                "revise_brief",
+                state,
+                config,
+                stage_id=source,
+                expires_at=plan["expires_at"],
             ):
-                handle = await DBOS.enqueue_workflow_async(
-                    BUSINESS,
-                    planning_workflow,
-                    run_id,
-                    state,
-                    revision_request={
-                        "feedback": command["feedback"],
-                        "expires_at": plan["expires_at"],
-                    },
+                revised = await intake.revise_brief(
+                    state, config, feedback=command["feedback"]
                 )
-            revised = await wait_for_revision(handle, plan["expires_at"])
-            if revised is None or await clock() >= plan["expires_at"]:
-                return req, None, await end_approval(run_id, "expired")
-            state = revised["state"]
+                await publish_stage(stage_scope(), revised)
+                apply_patch(state, revised["patch"], source=source)
+            if await clock() >= plan["expires_at"]:
+                return await end_approval(run_id, "expired")
             error = revised["revision_error"]
             plan = dict(plan, ai_revision=dict(revision, error=error))
             if error is None:
@@ -658,29 +433,54 @@ async def prepare_research(run_id, *, require_approval=False):
     await DBOS.set_event_async("brief_locked", plan["version"])
     await DBOS.set_event_async("phase", "research")
     await send_event(run_id, "run_status", status="running")
-    return req, state, None
 
 
 @DBOS.workflow(name="por.run")
 @dbos_scope
 async def run_workflow(run_id):
-    req, state, terminal = await prepare_research(run_id)
-    if terminal is not None:
-        return terminal
-    with (
-        SetWorkflowID(run_id + ":research"),
-        SetEnqueueOptions(queue_partition_key=req["owner"]),
-        SetWorkflowTimeout(req["data"]["run_seconds"]),
-    ):
-        handle = await DBOS.enqueue_workflow_async(
-            BUSINESS, research_workflow, run_id, state
-        )
-    return await handle.get_result()
+    from open_deep_research.workflow.manager import run_manager
+
+    generation = await asyncio.to_thread(run_generation, run_id)
+    notify = True
+    try:
+        request = await load_request(run_id)
+        config = business_config(request)
+        state = copy_state(request["data"]["initial"], source=f"{run_id}:request")
+        terminal = await prepare_research(run_id, request, state, config)
+        if terminal is not None:
+            return terminal
+        await run_manager(run_id, state, config, request["data"]["run_seconds"])
+        return state
+    except dbos_error.DBOSWorkflowConflictIDError:
+        # A replacement owns the Run and will signal its own settlement.
+        notify = False
+        raise
+    except BaseException as exc:
+        notify = not getattr(exc, "unsettled", False)
+        raise
+    finally:
+        # No Workflow command is available after native cancellation. Notify
+        # the existing Finalizer after local settlement, even on that path.
+        if notify:
+            try:
+                await owned_io(
+                    native_client().send,
+                    finalizer_id(run_id, generation),
+                    {"settled_by": DBOS.executor_id},
+                    topic="finalize",
+                    idempotency_key=f"{run_id}:settled:{generation}:{DBOS.executor_id}",
+                )
+            except Exception:
+                LOGGER.warning(
+                    "Could not notify the Finalizer of Run exit.", exc_info=True
+                )
 
 
 def public_event(event, fallback_at):
     """Shape one relayed message for egress without reading the clock again."""
-    return public_payload(dict(event, timestamp=event.get("observed_at") or fallback_at))
+    return public_payload(
+        dict(event, timestamp=event.get("observed_at") or fallback_at)
+    )
 
 
 @DBOS.workflow(name="por.events")
@@ -699,6 +499,12 @@ async def events_workflow(run_id):
         # checkpointed appends so GET can expose a delivered-prefix watermark.
         await DBOS.write_stream_async("events", public_event(event, fallback_at))
         delivery["offset"] += 1
+        if event["type"] == "agent_report":
+            delivery.setdefault("role_reports", {})[event["unit_id"]] = delivery[
+                "offset"
+            ]
+        elif event["type"] == "research_review":
+            delivery["review"] = delivery["offset"]
 
     while True:
         event = await DBOS.recv_async(
@@ -736,12 +542,21 @@ async def events_workflow(run_id):
         if generation < delivery["generation"]:
             continue
         if generation > delivery["generation"]:
-            delivery = {"offset": delivery["offset"], "generation": generation}
+            delivery = {
+                "offset": delivery["offset"],
+                "generation": generation,
+                **{
+                    key: delivery[key]
+                    for key in ("role_reports", "review")
+                    if key in delivery
+                },
+            }
             terminal = None
         kind = event["type"]
+        if delivery.get("terminal"):
+            continue
         if kind == "_terminal":
-            if not delivery.get("terminal"):
-                terminal = event
+            terminal = event
             continue
         if kind == "run_status" and (
             version := event.get("plan_version") or event.get("clarification_version")
@@ -751,53 +566,38 @@ async def events_workflow(run_id):
         await DBOS.set_event_async("delivery", delivery)
 
 
-@DBOS.workflow(name="por.cancel")
-async def cancel_workflow(run_id):
-    # Accepted transactionally with the request intent. DBOS recovers this
-    # command if the API or Executor exits before cancellation reaches the Run.
-    await DBOS.cancel_workflow_async(run_id, cancel_children=True)
-
-
-@DBOS.step(
-    name="por.completion_facts",
-    retries_allowed=True,
-    max_attempts=5,
-    interval_seconds=1,
-)
+@DBOS.step(name="por.completion_facts", retries_allowed=True, max_attempts=5)
 async def completion_facts(run_id):
-    from open_deep_research.web.durable import get_run_client
+    from open_deep_research.web.durable import NATIVE_TERMINAL, get_run_client
 
     def read():
-        # The root can be cancelled before the cascade reaches its children.
-        # A cancelled child can lose ownership without publishing a stage end.
-        if native_client().list_workflows(
-            workflow_id_prefix=run_id + ":",
-            name=["por.plan", "por.research", "por.role"],
-            status=list(ACTIVE),
-            load_input=False,
-            load_output=False,
-            limit=1,
-        ):
-            return None
-        result = get_run_client().outcome(run_id)
+        store = get_run_client()
+        native = store.native(run_id)
+        request = read_request(run_id)
+        outcome = None
+        if native.status in NATIVE_TERMINAL:
+            view = store._outcome(request, native)
+            outcome = {
+                key: view[key]
+                for key in (
+                    "status",
+                    "native_status",
+                    "settlement",
+                    "usage",
+                    "error",
+                    "current_step",
+                )
+            }
         return {
-            key: result[key]
-            for key in (
-                "status",
-                "native_status",
-                "settlement",
-                "usage",
-                "error",
-                "current_step",
-            )
+            "status": native.status,
+            "completed_at": native.completed_at,
+            "executor": native.executor_id,
+            "started": store.client.get_event(run_id, "phase", 0) is not None,
+            "cancel_requested": request["cancel_requested"],
+            "outcome": outcome,
         }
 
     return await asyncio.to_thread(read)
-
-
-async def wait_for_terminal(run_id):
-    handle = await DBOS.retrieve_workflow_async(run_id, existing_workflow=False)
-    await DBOS.wait_first_async([handle])
 
 
 def commit_status(step):
@@ -815,7 +615,6 @@ def commit_status(step):
 
 
 MODEL_STEPS = {"por.llm", "_model_call_step"}
-REWINDABLE_FAILURES = {"ERROR", "CANCELLED"}
 
 
 def failure_target(workflow, steps=None):
@@ -855,13 +654,19 @@ def failure_target(workflow, steps=None):
             or commit_status(step) == "failed"
         ):
             break
-        if step["function_name"] == "por.llm" and not errored:
+        if step["function_name"] in MODEL_STEPS and not errored:
             last_model = step
         start += 1
 
     failure = client.get_event(workflow.workflow_id, "failure", 0) or {}
     output = last_model.get("output") if last_model else None
-    rejected = isinstance(output, (list, tuple)) and len(output) == 3 and output[2]
+    rejected = (
+        last_model
+        and last_model["function_name"] == "por.llm"
+        and isinstance(output, (list, tuple))
+        and len(output) == 3
+        and output[2]
+    )
     if (
         last_model
         and by_id.get(start, {}).get("error") is None
@@ -872,49 +677,12 @@ def failure_target(workflow, steps=None):
     stage_name = (anchor or {}).get("output", {}).get("stage")
     return dict(
         workflow_id=workflow.workflow_id,
-        queue=CONTROL if workflow.name == "por.run" else BUSINESS,
         start_step=start,
         model_reserve=stage_name != "generate_final_report"
-        if step_name in MODEL_STEPS
+        if step_name in MODEL_STEPS or step_name == "por.manager_tool"
         else None,
         completed_at=workflow.completed_at,
     )
-
-
-def retry_targets(run_id, root):
-    client = native_client()
-    workflows = client.list_workflows(
-        workflow_id_prefix=run_id + ":",
-        name=["por.plan", "por.research", "por.role"],
-        load_input=False,
-        load_output=False,
-    )
-    if any(wf.status in ACTIVE for wf in workflows):
-        raise RunConflict("A research workflow is still running")
-    by_id = {wf.workflow_id: wf for wf in workflows}
-    targets = []
-
-    def visit(workflow):
-        if workflow.app_version not in RESUMABLE_VERSIONS:
-            raise RunConflict(
-                "This release cannot replay the failed Workflow's journal"
-            )
-        if workflow.status not in REWINDABLE_FAILURES:
-            raise RunConflict("A required child Workflow has no recoverable result")
-        steps = client.list_workflow_steps(workflow.workflow_id)
-        target = failure_target(workflow, steps)
-        for child_id in dict.fromkeys(
-            step["child_workflow_id"] for step in steps if step.get("child_workflow_id")
-        ):
-            child = by_id.get(child_id)
-            if child is None or child.parent_workflow_id != workflow.workflow_id:
-                raise RunConflict("A recorded child Workflow is missing")
-            if child.status != "SUCCESS":
-                visit(child)
-        targets.append(target)
-
-    visit(root)
-    return targets
 
 
 @DBOS.step(name="por.reopen_events", retries_allowed=True, max_attempts=5)
@@ -925,6 +693,8 @@ async def reopen_events(run_id):
         client = native_client()
         relay_id = run_id + ":events"
         relay = client.retrieve_workflow(relay_id).get_status()
+        if relay.app_version != VERSION:
+            raise RunConflict("The event relay requires its original release")
         if relay.status in ACTIVE:
             return
         steps = client.list_workflow_steps(relay_id, load_output=False)
@@ -948,47 +718,33 @@ async def retry_execution(run_id, target):
             if req["cancel_requested"]:
                 return False
             client = native_client()
-            wf = client.retrieve_workflow(target["workflow_id"]).get_status()
+            wf = client.retrieve_workflow(run_id).get_status()
+            if target["workflow_id"] != run_id or wf.app_version != VERSION:
+                raise RunConflict("The Run journal requires its original release")
             # If rewind committed before this Step's ACK, the old completion
             # is already gone and the original grant must not rewind it again.
-            if (
-                wf.status in REWINDABLE_FAILURES
-                and wf.completed_at == target["completed_at"]
-            ):
+            if wf.status == "ERROR" and wf.completed_at == target["completed_at"]:
                 client.rewind_workflow(
                     wf.workflow_id,
                     start_step=target["start_step"],
                     application_version=VERSION,
-                    queue_name=target["queue"],
-                    queue_partition_key=req["owner"]
-                    if target["queue"] == BUSINESS
-                    else None,
+                    queue_name=BUSINESS,
+                    queue_partition_key=req["owner"],
                 )
             return True
 
     return await asyncio.to_thread(rewind)
 
 
-async def apply_retry(run_id, generation, targets):
+async def apply_retry(run_id, generation, target):
     await reopen_events(run_id)
-    # Rewind removes unconsumed mailbox entries. Send progress only after the
-    # relay is ready to receive the new generation.
     await send_event(run_id, "retry_started", generation=generation)
-    outcome = "applied"
-    for target in targets:
-        try:
-            if not await retry_execution(run_id, target):
-                outcome = "cancelled"
-                break
-        except Exception:
-            outcome = "blocked"
-            break
-        # Let each child release its queue slot before rewinding its parent.
-        if target["workflow_id"] != run_id:
-            await wait_for_terminal(target["workflow_id"])
+    try:
+        outcome = "applied" if await retry_execution(run_id, target) else "cancelled"
+    except Exception:
+        outcome = "blocked"
     await DBOS.set_event_async(
-        "retry_applied",
-        dict(generation=generation, outcome=outcome),
+        "retry_applied", dict(generation=generation, outcome=outcome)
     )
 
 
@@ -1020,19 +776,47 @@ def terminal_frames(result):
 
 @DBOS.workflow(name="por.finalize")
 @dbos_scope
-async def finalize_workflow(run_id, generation=0, targets=()):
-    if targets:
-        await apply_retry(run_id, generation, targets)
-    await wait_for_terminal(run_id)
+async def finalize_workflow(run_id, generation=0, target=None):
+    if target is not None:
+        await apply_retry(run_id, generation, target)
+    settled_by = set()
+    cancelled = False
+    cancelled_while_queued = False
     while True:
         try:
-            result = await completion_facts(run_id)
+            facts = await completion_facts(run_id)
         except Exception:
             await DBOS.sleep_async(5)
             continue
+        if facts["cancel_requested"] and facts["status"] in ACTIVE and not cancelled:
+            cancelled_while_queued = facts["status"] != "PENDING"
+            await DBOS.cancel_workflow_async(run_id)
+            cancelled = True
+            continue
+
+        result = facts["outcome"]
         if result is not None and result["settlement"] != "pending":
-            break
-        await DBOS.sleep_async(1)
+            await_cleanup = (
+                facts["status"] == "CANCELLED"
+                and facts["started"]
+                and not cancelled_while_queued
+                and facts["executor"] not in settled_by
+            )
+            if not await_cleanup:
+                break
+            if await clock() >= facts["completed_at"] / 1000 + SETTLEMENT_GRACE_SECONDS:
+                await DBOS.set_event_async("unconfirmed_exit", True)
+                result = (await completion_facts(run_id))["outcome"]
+                break
+
+        # A committed cancel request and a drained Run both wake this mailbox.
+        # The idle timeout also covers a crash before the exit signal.
+        signal = await DBOS.recv_async(
+            "finalize", timeout_seconds=1 if result is not None or settled_by else 30
+        )
+        if isinstance(signal, dict) and "settled_by" in signal:
+            settled_by.add(signal["settled_by"])
+
     if generation == await asyncio.to_thread(run_generation, run_id):
         await send_event(
             run_id,

@@ -1,9 +1,8 @@
 """Discover, filter and bind the tools for one business role.
 
 ``ToolManager`` is the single assembly point between tool declarations and the
-SDK Agent. Discovery runs inside ``por.role_tools`` before the durable Executor
-exists; binding happens afterwards, so a resumed Run reuses the catalog it
-already admitted instead of reinterpreting tool definitions.
+SDK Agent. Discovery admits each role's catalog and binding looks up the
+invocation's Executor from the native SDK context.
 """
 
 from __future__ import annotations
@@ -47,7 +46,7 @@ def _declared(tools: Iterable[Any]) -> list[BusinessTool]:
 
 
 async def _invoke_managed(
-    tool: BusinessTool, context: ToolContext[Any], arguments: str, *, coordination: bool
+    tool: BusinessTool, context: ToolContext[Any], arguments: str
 ) -> Any:
     executor = context.context.tool_executor
     return await executor.invoke(
@@ -55,7 +54,6 @@ async def _invoke_managed(
         context,
         arguments,
         drain_on_cancel=tool.drain_on_cancel,
-        coordination=coordination,
     )
 
 
@@ -74,7 +72,7 @@ class ToolManager:
 
         This is the one admission boundary: every tool is proven to be an SDK
         ``BusinessTool`` declaration with a unique name and an allowed domain
-        before the Agent, its prompt and ``por.role_tools`` can see it.
+        before the Agent and its prompt can see it.
 
         The global MCP pass happens exactly once; plugins only add their own
         declared servers and the role-authorized ``load_skill`` declaration.
@@ -116,19 +114,15 @@ class ToolManager:
         return selected
 
     @staticmethod
-    def bind(
-        tools: Iterable[BusinessTool], *, coordination: bool = False
-    ) -> list[FunctionTool]:
+    def bind(tools: Iterable[BusinessTool]) -> list[FunctionTool]:
         """Bind admitted declarations to the executor in the SDK call context.
 
-        Discovery happens before the executor exists (``por.role_tools``), so
-        binding stays a separate step: it only replaces the invocation callback
-        while the SDK keeps the model-visible name, description and Schema.
+        The SDK keeps the model-visible name, description and Schema.
         """
         return [
             replace(
                 tool.sdk_tool,
-                on_invoke_tool=partial(_invoke_managed, tool, coordination=coordination),
+                on_invoke_tool=partial(_invoke_managed, tool),
             )
             for tool in tools
         ]

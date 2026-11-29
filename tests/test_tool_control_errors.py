@@ -171,6 +171,6 @@ def test_control_failure_propagates_and_stops_the_agent_loop(
     assert len(runtime.model.calls) == 1
     assert runtime.harness.results["call-1"].status == status
     assert runtime.harness.results["call-1"].error_type
-    assert caught.value.budget_usage["tool_calls"] == 1
+    assert runtime.budget.delta["tool_calls"] == 1
     # The SDK may wrap the boundary exception; the real cause stays traceable.
     assert any(isinstance(cause, inner) for cause in error_chain(caught.value))

@@ -144,7 +144,6 @@ def _check_models(report: PreflightReport, configuration: Configuration) -> None
     """Validate model references, credentials and the execution interface."""
     routes = {
         "research_model": configuration.research_model,
-        "compression_model": configuration.compression_model,
         "final_report_model": configuration.final_report_model,
         "summarization_model": configuration.summarization_model,
         "rolling_compaction_model": configuration.rolling_compaction_model,

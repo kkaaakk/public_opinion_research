@@ -150,10 +150,10 @@ def test_research_review_node_reports_structured_usage(monkeypatch):
         }
     }
 
-    result = asyncio.run(module.research_review(state, config))
+    review, usage = asyncio.run(module.research_review(state, config))
 
-    assert result["workflow"]["review"].research_complete is True
-    budget = result["runtime"]["budget"]
+    assert review.research_complete is True
+    budget = usage
     assert budget["model_calls"] == 1
     assert budget["input_tokens"] == 55
     assert budget["output_tokens"] == 15
@@ -235,7 +235,7 @@ def test_low_context_pressure_skips_compaction(monkeypatch):
 
 
 def test_system_prompt_is_part_of_context_pressure(monkeypatch):
-    from open_deep_research.runtime.sdk_runtime import SDKContextLimitExceeded
+    from open_deep_research.runtime.sdk_context import SDKContextLimitExceeded
 
     install_sequence(monkeypatch, {"rolling_summary": "short"})
     harness, data, agent = _sdk_compaction(
@@ -251,7 +251,7 @@ def test_system_prompt_is_part_of_context_pressure(monkeypatch):
 def test_tools_are_part_of_context_pressure(monkeypatch):
     from agents import FunctionTool
 
-    from open_deep_research.runtime.sdk_runtime import SDKContextLimitExceeded
+    from open_deep_research.runtime.sdk_context import SDKContextLimitExceeded
 
     async def invoke(*args):
         raise AssertionError("capacity rejection must precede tool execution")
@@ -361,7 +361,7 @@ def test_final_report_bounds_evidence_but_preserves_the_brief(monkeypatch):
     from open_deep_research.budget import estimate_text_tokens
     from open_deep_research.workflow import reporting
 
-    requests = install_sequence(monkeypatch, "final report body")
+    requests = install_sequence(monkeypatch, "# Report\nScope.\n\n## Evidence\nfinal report body")
     huge_findings = "evidence line with facts, sources and citations. " * 400
     brief = "brand risk scope and every research constraint"
     state = {
