@@ -1,5 +1,7 @@
 """Reporting stage of the public-opinion workflow."""
 
+import re
+
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig
 
@@ -15,7 +17,7 @@ from open_deep_research.budget import (
 )
 from open_deep_research.configuration import Configuration
 from open_deep_research.llm.context import resolve_context_capacity
-from open_deep_research.llm.generation import generate_text
+from open_deep_research.llm.generation import ModelOutputError, generate_text
 from open_deep_research.prompts import public_opinion_final_report_generation_prompt
 from open_deep_research.state import DeepResearchState
 from open_deep_research.workflow.state_utils import (
@@ -26,7 +28,23 @@ from open_deep_research.workflow.state_utils import (
 )
 
 
-async def generate_final_report(state: DeepResearchState, config: RunnableConfig) -> dict:
+def _validate_report(text: str) -> None:
+    """Require substantive Markdown sections before a Manager report is published."""
+    outside_code = re.sub(r"(?ms)^ *(```|~~~).*?^ *\1[^\n]*", "", text)
+    headings = list(re.finditer(r"(?m)^#{1,6}[ \t]+\S[^\n]*$", outside_code))
+    sections = sum(
+        bool(outside_code[heading.end():following.start()].strip())
+        for heading, following in zip(headings, headings[1:])
+    )
+    if headings:
+        sections += bool(outside_code[headings[-1].end():].strip())
+    if sections < 2:
+        raise ModelOutputError("Final report is missing substantive Markdown sections")
+
+
+async def generate_final_report(
+    state: DeepResearchState, config: RunnableConfig, *, require_complete: bool = False,
+) -> dict:
     """One bounded synthesis from the Brief, role reports and research review."""
     cfg = Configuration.from_runnable_config(config)
     usage = runtime_state(state).get("budget", {})
@@ -88,6 +106,8 @@ async def generate_final_report(state: DeepResearchState, config: RunnableConfig
         "\n\n".join(bounded)
         or "No evidence was collected. Explicitly report that the questions cannot be answered reliably."
     )
+    if require_complete:
+        prompt += "\n\nUse Markdown headings followed by substantive content for the major sections."
     text, delta = await generate_text(
         cfg.final_report_model,
         prompt,
@@ -95,6 +115,8 @@ async def generate_final_report(state: DeepResearchState, config: RunnableConfig
         max_tokens=output,
         component="report_synthesis",
     )
+    if require_complete:
+        _validate_report(text)
     content = append_budget_summary(text, cfg, merge_budget_usage(usage, delta))
     return {
         "report": {"final": content},

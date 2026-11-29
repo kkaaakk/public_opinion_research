@@ -128,6 +128,22 @@ def is_execution_control_failure(error):
     return False
 
 
+def persisted_control_error(error):
+    """Recover the POR control error that the SDK may have wrapped."""
+    from open_deep_research.budget import ModelBudgetExceeded
+
+    causes = list(error_chain(error))
+    for cause in causes:
+        if isinstance(cause, ExecutionControlError) and cause.unknown_outcome:
+            return cause
+    for cause in causes:
+        if isinstance(cause, (ExecutionControlError, ModelBudgetExceeded)):
+            return cause
+    if any(isinstance(cause, SQLAlchemyError) for cause in causes):
+        return ExecutionControlError("Execution storage unavailable")
+    return None
+
+
 def failure_kind(error):
     """Classify business failures without publishing exception contents."""
     from open_deep_research.budget import ModelBudgetExceeded
@@ -356,7 +372,8 @@ def require_live_effect(db, run_id, workflow_id, executor_id):
 
 
 def start_operation(
-    run_id, workflow_id, executor_id, operation_id, tool_call_id, name, fingerprint
+    run_id, workflow_id, executor_id, operation_id, tool_call_id, name, fingerprint,
+    *, agent_step=None,
 ):
     """Admit a fresh effect or return the original Apify run to look up."""
     with domain_engine().begin() as db:
@@ -369,7 +386,7 @@ def start_operation(
             fingerprint=fingerprint,
             executor=executor_id,
             workflow=workflow_id,
-            step=DBOS.step_id,
+            step=DBOS.step_id if agent_step is None else agent_step,
         )
         if db.scalar(
             text("""
@@ -410,10 +427,28 @@ def start_operation(
                 keys,
             )
             return None
+        if agent_step is not None and operation and operation.outcome == "returned":
+            raise ExecutionControlError(
+                "External operation returned earlier and has no recoverable result"
+            )
         raise unconfirmed(
             "External tool already ran for this call; its receipt is authoritative "
             "and the response was not journaled"
         )
+
+
+def pending_agent_operations(run_id, workflow_id, step_id):
+    """Check durable child effects even if its next model picks different tools."""
+    with domain_engine().connect() as db:
+        rows = db.execute(
+            text("""
+            SELECT id, apify_run_id FROM por_domain.operations
+            WHERE run_id=:r AND workflow_id=:workflow AND step_id=:step
+            AND (outcome IS NULL OR outcome='unknown')
+            """),
+            dict(r=run_id, workflow=workflow_id, step=step_id),
+        )
+        return {operation_id: actor_run_id for operation_id, actor_run_id in rows}
 
 
 def record_apify_run(run_id, operation_id, actor_run_id):

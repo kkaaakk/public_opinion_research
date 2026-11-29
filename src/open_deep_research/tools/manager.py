@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any
+from dataclasses import replace
+from functools import partial
+from typing import Any
 
 from agents import FunctionTool
+from agents.tool_context import ToolContext
 from langchain_core.runnables import RunnableConfig
 
 from open_deep_research.configuration import Configuration
@@ -21,9 +24,6 @@ from open_deep_research.public_opinion_agents.base import PublicOpinionAgentSpec
 from open_deep_research.tools import BusinessTool
 from open_deep_research.tools.plugins import load_plugin_tools
 from open_deep_research.tools.registry import get_all_tools, rag_requested
-
-if TYPE_CHECKING:
-    from open_deep_research.runtime.tool_executor import ToolExecutor
 
 LOGGER = logging.getLogger(__name__)
 
@@ -44,6 +44,19 @@ def _declared(tools: Iterable[Any]) -> list[BusinessTool]:
             raise TypeError(_DECLARATION_ERROR)
         declared.append(tool)
     return declared
+
+
+async def _invoke_managed(
+    tool: BusinessTool, context: ToolContext[Any], arguments: str, *, coordination: bool
+) -> Any:
+    executor = context.context.tool_executor
+    return await executor.invoke(
+        tool.sdk_tool,
+        context,
+        arguments,
+        drain_on_cancel=tool.drain_on_cancel,
+        coordination=coordination,
+    )
 
 
 class ToolManager:
@@ -102,17 +115,21 @@ class ToolManager:
         self._require_enabled(configurable, selected)
         return selected
 
+    @staticmethod
     def bind(
-        self, tools: Iterable[BusinessTool], executor: ToolExecutor
+        tools: Iterable[BusinessTool], *, coordination: bool = False
     ) -> list[FunctionTool]:
-        """Bind admitted declarations to this Run's ToolExecutor.
+        """Bind admitted declarations to the executor in the SDK call context.
 
         Discovery happens before the executor exists (``por.role_tools``), so
         binding stays a separate step: it only replaces the invocation callback
         while the SDK keeps the model-visible name, description and Schema.
         """
         return [
-            executor.bind(tool.sdk_tool, drain_on_cancel=tool.drain_on_cancel)
+            replace(
+                tool.sdk_tool,
+                on_invoke_tool=partial(_invoke_managed, tool, coordination=coordination),
+            )
             for tool in tools
         ]
 

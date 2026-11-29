@@ -214,6 +214,26 @@ async def internal_knowledge_agent(
     )
 
 
+def analysis_context(
+    state: DeepResearchState,
+    config: RunnableConfig,
+    *,
+    upstream_roles: tuple[str, ...],
+) -> str:
+    configurable = Configuration.from_runnable_config(config)
+    workflow = workflow_state(state)
+    reports = role_context(role_reports(state), upstream_roles)
+    review = coerce_research_review(workflow.get("review"))
+    review_text = review.model_dump_json(indent=2) if review else "No research review."
+    return (
+        f"Research date: {get_today_str(config)}\n"
+        f"Organization context: {business_context(configurable)}\n\n"
+        f"# Research Brief\n{workflow.get('brief', '')}\n\n"
+        f"# Upstream research and analysis\n{reports}\n\n"
+        f"# Latest Research Review\n{review_text}"
+    )
+
+
 async def _generate_analysis(
     state: DeepResearchState,
     config: RunnableConfig,
@@ -225,22 +245,11 @@ async def _generate_analysis(
     configurable = Configuration.from_runnable_config(config)
     if role not in (configurable.enabled_business_agents or []):
         return {}
-
-    workflow = workflow_state(state)
-    reports = role_context(role_reports(state), upstream_roles)
-    review = coerce_research_review(workflow.get("review"))
-    review_text = review.model_dump_json(indent=2) if review else "No research review."
     inputs = [
         {"role": "system", "content": prompt},
         {
             "role": "user",
-            "content": (
-                f"Research date: {get_today_str(config)}\n"
-                f"Organization context: {business_context(configurable)}\n\n"
-                f"# Research Brief\n{workflow.get('brief', '')}\n\n"
-                f"# Upstream research and analysis\n{reports}\n\n"
-                f"# Latest Research Review\n{review_text}"
-            ),
+            "content": analysis_context(state, config, upstream_roles=upstream_roles),
         },
     ]
     try:

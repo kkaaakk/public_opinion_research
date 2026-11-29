@@ -30,10 +30,10 @@ import json
 import logging
 from collections.abc import Callable
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass, replace
-from functools import partial
+from dataclasses import asdict, dataclass
 from inspect import iscoroutinefunction
 from typing import TYPE_CHECKING, Any, NoReturn
+from uuid import uuid4
 
 from agents import FunctionTool
 from agents.exceptions import MCPToolCancellationError
@@ -66,6 +66,8 @@ from open_deep_research.workflow.execution import (
     is_execution_control_failure,
     native_step_available,
     owned_io,
+    pending_agent_operations,
+    persisted_control_error,
     record_apify_run,
     stage_context,
     start_operation,
@@ -113,6 +115,7 @@ class _Invocation:
     arguments: str
     previous: asyncio.Future[Any] | None
     drain_on_cancel: bool
+    coordination: bool
 
 
 def _result_text(name: str, output: Any) -> str:
@@ -155,6 +158,8 @@ class ToolExecutor:
         runtime_config: RunnableConfig,
         budget: _RunBudget,
         tools: dict[str, BusinessTool],
+        *,
+        agent_step: int | None = None,
     ):
         self.role = role
         self.allowed_domains = allowed_domains
@@ -162,20 +167,10 @@ class ToolExecutor:
         self.runtime_config = runtime_config
         self.budget = budget
         self.tools = tools
+        self.agent_step = agent_step
+        self.attempt_id = uuid4().hex if agent_step is not None else None
+        self._pending_operations: set[str] = set()
         self._tool_calls: dict[str, asyncio.Future[Any]] = {}
-
-    def bind(self, tool: FunctionTool, *, drain_on_cancel: bool = False) -> FunctionTool:
-        """Bind an SDK declaration to this executor's durable invocation.
-
-        The SDK keeps the model-visible name, description, Schema, validation
-        and defaults; only the invocation callback is replaced.
-        """
-        return replace(
-            tool,
-            on_invoke_tool=partial(
-                self.invoke, tool, drain_on_cancel=drain_on_cancel
-            ),
-        )
 
     async def invoke(
         self,
@@ -184,9 +179,10 @@ class ToolExecutor:
         arguments: str,
         *,
         drain_on_cancel: bool = False,
+        coordination: bool = False,
     ) -> Any:
         """Run one SDK tool call through the native ``por.agent_tool`` Step."""
-        harness = context.context
+        harness = context.context.harness
         record = harness.start_tool(context)
         previous = self._tool_calls.get(record.tool_call_id)
         completion = None
@@ -194,7 +190,8 @@ class ToolExecutor:
             completion = asyncio.get_running_loop().create_future()
             self._tool_calls[record.tool_call_id] = completion
         call = _Invocation(
-            harness, record, tool, context, arguments, previous, drain_on_cancel
+            harness, record, tool, context, arguments, previous, drain_on_cancel,
+            coordination,
         )
         try:
             if native_step_available():
@@ -246,8 +243,9 @@ class ToolExecutor:
             }
 
         try:
+            name = "por.manager_tool" if call.coordination else "por.agent_tool"
             saved = await DBOS.run_step_async(
-                {"name": "por.agent_tool", "preemptible": True}, invoke_step
+                {"name": name, "preemptible": True}, invoke_step
             )
         except BaseException as exc:
             # Live execution already applied the local delta. Only a replay of
@@ -282,8 +280,9 @@ class ToolExecutor:
                 raise asyncio.CancelledError()
             try:
                 self._authorize(record.tool_name)
-                await self._admit(record)
-                admitted = True
+                if not call.coordination:
+                    await self._admit(record)
+                    admitted = True
                 # The original SDK declaration validates arguments and defaults
                 # before the tool body admits a protected external operation.
                 invoked = call.tool.on_invoke_tool(call.context, call.arguments)
@@ -300,14 +299,19 @@ class ToolExecutor:
                 # Wrapped budget, storage, DBOS and cancellation failures must
                 # stop the Agent loop instead of becoming tool failure text.
                 if is_execution_control_failure(exc):
+                    control = persisted_control_error(exc)
                     harness.record_tool(
                         call.context,
                         "cancelled" if is_cancellation(exc) else "failed",
                         None,
-                        error_type=type(exc).__name__,
+                        error_type=type(control or exc).__name__,
                     )
+                    if call.coordination and control is not None and control is not exc:
+                        raise control from None
                     raise
-                if not isinstance(exc, Exception):
+                if not isinstance(exc, Exception) or (
+                    call.coordination and not isinstance(exc, _ToolRejected)
+                ):
                     raise
                 output = f"Error executing tool: {exc}"
                 harness.record_tool(
@@ -383,23 +387,50 @@ class ToolExecutor:
                 )
         self.budget.add(increment)
 
-    @staticmethod
-    def ledger_id(call_id: str) -> str:
+    def ledger_id(self, call_id: str) -> str:
         """Derive the Run-scoped ledger identity of one SDK tool call.
 
         Stored in ``por_domain.tool_calls`` and ``por_domain.operations``, so a
         pending Run keeps resolving the same receipts.
         """
+        if self.attempt_id is not None:
+            return digest((DBOS.workflow_id, self.attempt_id, call_id))
         return digest((DBOS.workflow_id, call_id))
 
-    @staticmethod
-    def operation_id(record: ObservedToolResult) -> str:
+    def operation_id(self, record: ObservedToolResult) -> str:
         """Derive the external-operation identity of one SDK tool call.
 
         Persisted in ``por_domain.operations``; changing the derivation would
         orphan the receipts of an in-flight Run, so it stays fixed.
         """
+        if self.agent_step is not None:
+            # The committed Manager model turn recreates the same outer Step.
+            # The re-executed specialist can produce different inner SDK IDs.
+            return digest((DBOS.workflow_id, self.agent_step, record.tool_name, record.args))
         return digest((DBOS.workflow_id, record.tool_name, record.tool_call_id))
+
+    def observation_call_id(self, call_id: str) -> str:
+        return f"{self.attempt_id}:{call_id}" if self.attempt_id is not None else call_id
+
+    async def confirm_operations(self, *, allow_lookup: bool = False) -> None:
+        """Fence a replay or successful exit with unresolved child operations."""
+        scope = stage_context.get()
+        if scope is None or self.agent_step is None or not any(
+            tool_effect(tool) == "protected" for tool in self.tools.values()
+        ):
+            return
+        try:
+            pending, cancellation = await owned_io(
+                pending_agent_operations, scope.run_id, DBOS.workflow_id,
+                self.agent_step,
+            )
+        except SQLAlchemyError as exc:
+            raise ExecutionControlError("External tool receipt storage unavailable") from exc
+        if pending and (not allow_lookup or not all(pending.values())):
+            raise unconfirmed("An Agent Tool has an unconfirmed external operation")
+        if cancellation is not None:
+            raise cancellation
+        self._pending_operations = set(pending)
 
     async def _settle_call(self, record: ObservedToolResult) -> None:
         """Persist the ledger outcome; a bookkeeping error never masks the tool.
@@ -436,7 +467,7 @@ class ToolExecutor:
         its idempotency key, so a retry can reuse it instead of inventing a
         second one.
         """
-        record = context.context.results[context.tool_call_id]
+        record = context.context.harness.results[context.tool_call_id]
         tool = self.tools.get(record.tool_name)
         if record.operation_id is not None:
             keys = {
@@ -457,7 +488,7 @@ class ToolExecutor:
 
     async def remember_apify_run(self, context: ToolContext[Any], actor_run_id: str):
         scope = stage_context.get()
-        record = context.context.results[context.tool_call_id]
+        record = context.context.harness.results[context.tool_call_id]
         if scope is not None and record.operation_id is not None:
             await commit_receipt(
                 record_apify_run, scope.run_id, record.operation_id, actor_run_id
@@ -474,7 +505,7 @@ class ToolExecutor:
     ) -> str:
         """Execute validated input and settle any external operation receipt."""
         name, call_id = context.tool_name, context.tool_call_id
-        record = context.context.results[call_id]
+        record = context.context.harness.results[call_id]
         scope = stage_context.get()
         tool = self.tools.get(name)
         # An unlisted tool cannot prove it is safe, so it keeps the strongest
@@ -484,6 +515,8 @@ class ToolExecutor:
         actor_run_id = None
         if scope is not None and protected:
             operation_id = self.operation_id(record)
+            if self._pending_operations and operation_id not in self._pending_operations:
+                raise unconfirmed("Reconcile the earlier Actor run before starting a new effect")
             try:
                 actor_run_id, cancelled = await owned_io(
                     start_operation,
@@ -494,6 +527,7 @@ class ToolExecutor:
                     self.ledger_id(call_id),
                     name,
                     digest(record.args),
+                    **({"agent_step": self.agent_step} if self.agent_step is not None else {}),
                 )
             except SQLAlchemyError as exc:
                 raise ExecutionControlError(
@@ -527,7 +561,7 @@ class ToolExecutor:
                         status="started",
                         **budget_from_tool_calls([{"name": name}], self.tools),
                     ),
-                    call_id=call_id + ":started",
+                    call_id=self.observation_call_id(call_id) + ":started",
                 )
             except BaseException as exc:
                 if operation_id is not None and actor_run_id is None:
@@ -585,9 +619,11 @@ class ToolExecutor:
                 "returned",
                 *((actor_run_id,) if actor_run_id else ()),
             )
+            self._pending_operations.discard(operation_id)
         record.effect_status = "returned"
         if scope is not None:
             await scope.observe(
-                "tool", dict(metadata, status="returned"), call_id=call_id + ":returned"
+                "tool", dict(metadata, status="returned"),
+                call_id=self.observation_call_id(call_id) + ":returned",
             )
         return result

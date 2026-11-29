@@ -108,7 +108,7 @@ def test_compaction_is_skipped_below_the_threshold():
     harness, data = _input(unit_count=1, payload_size=1)
     agent = SimpleNamespace(tools=[])
     result = asyncio.run(harness.filter_model_input(
-        CallModelData(model_data=data, agent=agent, context=harness)
+        CallModelData(model_data=data, agent=agent, context=harness.context)
     ))
     assert result is data
     assert harness.rolling_summary == ""
@@ -311,7 +311,7 @@ def test_context_step_replays_the_window_and_summary_usage(monkeypatch, summary)
     agent = SimpleNamespace(tools=[])
     for _ in range(2):
         harness, original = _input(capacity=4000)
-        data = CallModelData(model_data=original, agent=agent, context=harness)
+        data = CallModelData(model_data=original, agent=agent, context=harness.context)
         with budget_capture() as usage:
             if summary:
                 result = asyncio.run(harness.durable_filter_model_input(data))

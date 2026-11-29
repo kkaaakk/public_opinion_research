@@ -39,6 +39,7 @@ from open_deep_research.runtime.sdk_context import SDKContextHarness
 from open_deep_research.runtime.sdk_runtime import _RunBudget
 from open_deep_research.runtime.tool_executor import ToolExecutor
 from open_deep_research.tools import register_tool
+from open_deep_research.tools.manager import ToolManager
 
 
 def _harness(role="public_signal", task_id="telemetry-task", research_round=2):
@@ -67,7 +68,7 @@ def _tool(harness):
         {"web_search": tool},
     )
     harness.tool_executor = executor
-    return executor.bind(tool.sdk_tool)
+    return ToolManager.bind([tool])[0]
 
 
 def kinds(spans, kind):

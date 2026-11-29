@@ -322,6 +322,51 @@ def _restore_role_tools(admitted, tools):
     return tools
 
 
+async def discover_role_tools(config, role, spec):
+    """Admit and freeze the declared catalog in its owning Workflow."""
+    if native_step_available():
+        tools = None
+
+        async def discover():
+            nonlocal tools
+            tools = await _business_agent_tools(config, role, spec)
+            return _tool_catalog(tools)
+
+        admitted = await DBOS.run_step_async(
+            {"name": "por.role_tools", "preemptible": True}, discover
+        )
+        if tools is None:
+            tools = _restore_role_tools(
+                admitted, await _business_agent_tools(config, role, spec)
+            )
+    else:
+        tools = await _business_agent_tools(config, role, spec)
+    return tools
+
+
+def role_system_prompt(config, configurable, role, spec, tools):
+    """Use the same producer prompt and retrieval prerequisites in both runners."""
+    if not has_external_research_tool(tools):
+        required = sorted(spec.allowed_domains - {"core"})
+        raise ValueError(
+            f"Public Opinion agent '{role}' ({spec.display_name}) requires "
+            f"tool domains: {', '.join(required)}. Missing tools — ensure RAG is "
+            "enabled (rag_enabled=true) and/or web search is configured "
+            "(search_api=tavily)."
+        )
+
+    return spec.format_system_prompt(
+        retrieval_tool_prompt=_role_tool_prompt(configurable, spec, tools),
+        mcp_prompt=configurable.mcp_prompt or "",
+        date=get_today_str(config),
+        organization_context=business_context(configurable),
+        skill_prompt=(
+            build_skill_prompt(configurable, role, spec.allowed_domains)
+            if any(tool_name(tool) == LOAD_SKILL_TOOL for tool in tools)
+            else ""
+        ),
+    )
+
 async def run_business_agent(
     *,
     role: str,
@@ -341,43 +386,8 @@ async def run_business_agent(
     research_round = max(1, int(workflow_state(state).get("round", 1) or 1))
     task_id = _task_id(state, role)
     assignment = _build_business_agent_assignment(state, role, spec)
-    if native_step_available():
-        tools = None
-
-        async def discover():
-            nonlocal tools
-            tools = await _business_agent_tools(config, role, spec)
-            return _tool_catalog(tools)
-
-        admitted = await DBOS.run_step_async(
-            {"name": "por.role_tools", "preemptible": True}, discover
-        )
-        if tools is None:
-            tools = _restore_role_tools(
-                admitted, await _business_agent_tools(config, role, spec)
-            )
-    else:
-        tools = await _business_agent_tools(config, role, spec)
-    if not has_external_research_tool(tools):
-        required = sorted(spec.allowed_domains - {"core"})
-        raise ValueError(
-            f"Public Opinion agent '{role}' ({spec.display_name}) requires "
-            f"tool domains: {', '.join(required)}. Missing tools — ensure RAG is "
-            "enabled (rag_enabled=true) and/or web search is configured "
-            "(search_api=tavily)."
-        )
-
-    system_prompt = spec.format_system_prompt(
-        retrieval_tool_prompt=_role_tool_prompt(configurable, spec, tools),
-        mcp_prompt=configurable.mcp_prompt or "",
-        date=get_today_str(config),
-        organization_context=business_context(configurable),
-        skill_prompt=(
-            build_skill_prompt(configurable, role, spec.allowed_domains)
-            if any(tool_name(tool) == LOAD_SKILL_TOOL for tool in tools)
-            else ""
-        ),
-    )
+    tools = await discover_role_tools(config, role, spec)
+    system_prompt = role_system_prompt(config, configurable, role, spec, tools)
 
     # One SDK start is one provider attempt. Errors never select another engine.
     async with sdk_model(configurable.research_model, config=config) as model:

@@ -16,8 +16,9 @@ import json
 import logging
 import time
 from collections.abc import Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from agents import Agent, FunctionTool, RunConfig, RunContextWrapper, RunHooks, Runner
@@ -59,6 +60,9 @@ from open_deep_research.workflow.execution import (
     owned_cleanup,
     stage_context,
 )
+
+if TYPE_CHECKING:
+    from open_deep_research.runtime.tool_executor import ToolExecutor
 
 LOGGER = logging.getLogger(__name__)
 
@@ -109,7 +113,136 @@ class BatchSettlement:
         return not (self.in_flight_call_ids or self.error_type)
 
 
-class SDKContextHarness(RunHooks):
+@dataclass(frozen=True)
+class AgentContext:
+    """Business dependencies carried by the SDK's invocation context."""
+
+    harness: SDKContextHarness
+    tool_executor: ToolExecutor | None
+    assignment: str = ""
+
+
+class SDKContextHooks(RunHooks[AgentContext]):
+    """Route SDK lifecycle observations to the invocation in its context."""
+
+    async def on_tool_start(
+        self, context: RunContextWrapper[AgentContext], agent: Agent[Any], tool: Tool
+    ) -> None:
+        """Observe per-call identity without treating the hook as a batch boundary."""
+        if isinstance(context, ToolContext):
+            harness = context.context.harness
+            recorded = harness.start_tool(context)
+            if recorded.operation_id is not None:
+                annotate(
+                    operation_id=recorded.operation_id,
+                    effect_status=recorded.effect_status,
+                )
+            annotate(tool_call_id=recorded.tool_call_id)
+            harness._tool_started_at[context.tool_call_id] = time.monotonic()
+
+    async def on_tool_end(
+        self, context: RunContextWrapper[AgentContext],
+        agent: Agent[Any],
+        tool: Tool,
+        result: object,
+    ) -> None:
+        """Mark unwrapped tools unobserved; never infer success from an end hook."""
+        if isinstance(context, ToolContext):
+            harness = context.context.harness
+            recorded = harness.start_tool(context)
+            if recorded.operation_id is not None:
+                annotate(
+                    operation_id=recorded.operation_id,
+                    effect_status=recorded.effect_status,
+                )
+            if recorded.status == "running":
+                harness.record_tool(context, "unobserved", result)
+            started = harness._tool_started_at.pop(context.tool_call_id, None)
+            await harness._observe(
+                "tool_result",
+                name=recorded.tool_name,
+                tool_call_id=recorded.tool_call_id,
+                status=recorded.status,
+                **(
+                    {"duration_ms": (time.monotonic() - started) * 1000}
+                    if started is not None
+                    else {}
+                ),
+            )
+
+    async def on_llm_start(
+        self, context: RunContextWrapper[AgentContext],
+        agent: Agent[Any],
+        system_prompt: str | None,
+        input_items: list[TResponseInputItem],
+    ) -> None:
+        """Observe entry to a model turn, before model admission."""
+        harness = context.context.harness
+        harness.model_turn += 1
+        harness._model_started_at = time.monotonic()
+        await harness._observe("model_started")
+
+    async def on_llm_end(
+        self, context: RunContextWrapper[AgentContext],
+        agent: Agent[Any],
+        response: ModelResponse,
+    ) -> None:
+        """Project a completed SDK response, including on DBOS replay."""
+        harness = context.context.harness
+        usage = budget_from_sdk_usage(response.usage)
+        usage["model_calls"] = 1
+        capture_budget_usage(usage)
+        tokens = {
+            key: usage[key]
+            for key in ("input_tokens", "output_tokens", "total_tokens")
+        }
+        started, harness._model_started_at = harness._model_started_at, None
+        if harness.config is not None and (items := response.to_input_items()):
+            harness._response_starts.append(digest(items[0]))
+        await harness._observe(
+            "model_completed",
+            **({"usage": tokens} if any(tokens.values()) else {}),
+            **(
+                {"duration_ms": (time.monotonic() - started) * 1000}
+                if started is not None
+                else {}
+            ),
+        )
+
+    async def on_agent_start(
+        self, context: RunContextWrapper[AgentContext], agent: Agent[Any]
+    ) -> None:
+        """Confirm the invocation boundary before any model or local tool runs."""
+        harness = context.context.harness
+        # Responses spans omit the model name when sensitive data is disabled.
+        model = agent.model
+        for _ in range(4):
+            if isinstance(model, str):
+                harness.model_name = model
+                break
+            model = getattr(model, "model", None)
+        harness._agent_started_at = time.monotonic()
+        await harness._observe("agent_started")
+
+    async def on_agent_end(
+        self, context: RunContextWrapper[AgentContext], agent: Agent[Any], output: Any
+    ) -> None:
+        """Observe final output; exit settlement remains the caller's responsibility."""
+        harness = context.context.harness
+        await harness._observe(
+            "agent_completed",
+            model_calls=harness.model_turn,
+            **(
+                {"duration_ms": (time.monotonic() - harness._agent_started_at) * 1000}
+                if harness._agent_started_at is not None
+                else {}
+            ),
+        )
+
+CONTEXT_HOOKS = SDKContextHooks()
+
+
+class SDKContextHarness:
     """Bind exactly one SDK invocation to one research role and task.
 
     ToolExecutor owns tool execution, the ``por.agent_tool`` Step and
@@ -153,7 +286,7 @@ class SDKContextHarness(RunHooks):
         self._executing: set[str] = set()
         self.rolling_summary = ""
         self.estimated_input_tokens: int | None = None
-        self.tool_executor: Any | None = None
+        self.tool_executor: ToolExecutor | None = None
         self._started = False
         self._closing = False
         self.model_name: str | None = None
@@ -161,10 +294,17 @@ class SDKContextHarness(RunHooks):
         self._agent_started_at: float | None = None
         self._tool_started_at: dict[str, float] = {}
 
+    @property
+    def context(self) -> AgentContext:
+        return AgentContext(self, self.tool_executor)
+
     async def _observe(self, kind: str, **metadata: Any) -> None:
         """Send metadata at existing SDK/Harness seams; never send content."""
         annotate(**metadata)
         if scope := stage_context.get():
+            call_id = metadata.get("tool_call_id") if kind == "tool_result" else None
+            if call_id is not None and self.tool_executor is not None:
+                call_id = self.tool_executor.observation_call_id(call_id)
             await scope.observe(
                 kind,
                 dict(
@@ -177,7 +317,7 @@ class SDKContextHarness(RunHooks):
                 ),
                 # Sibling tools can finish in a different order after replay.
                 # This delivery is idempotent by call ID and uses no native slot.
-                call_id=metadata.get("tool_call_id") if kind == "tool_result" else None,
+                call_id=call_id,
             )
 
     async def durable_filter_model_input(self, data: CallModelData[Any]) -> ModelInputData:
@@ -215,14 +355,14 @@ class SDKContextHarness(RunHooks):
             return data.model_data
         return ModelInputData(**saved["model_input"])
 
-    def _check(self, context: Any) -> None:
-        if context is not self:
+    def _check(self, context: AgentContext) -> None:
+        if context.harness is not self:
             raise ValueError("SDK invocation context does not match this harness.")
 
-    async def filter_model_input(self, data: CallModelData[Any]) -> ModelInputData:
+    @staticmethod
+    async def filter_model_input(data: CallModelData[AgentContext]) -> ModelInputData:
         """Apply the rolling summary to the model's copy of the SDK input."""
-        self._check(data.context)
-        return await self._compact_history(data.model_data, data.agent)
+        return await data.context.harness._compact_history(data.model_data, data.agent)
 
     @property
     def closing(self) -> bool:
@@ -324,119 +464,6 @@ class SDKContextHarness(RunHooks):
             status,
             copy.deepcopy(observation),
             error_type,
-        )
-
-    async def on_tool_start(
-        self, context: RunContextWrapper[Any], agent: Agent[Any], tool: Tool
-    ) -> None:
-        """Observe per-call identity without treating the hook as a batch boundary."""
-        self._check(context.context)
-        if isinstance(context, ToolContext):
-            recorded = self.start_tool(context)
-            if recorded.operation_id is not None:
-                annotate(
-                    operation_id=recorded.operation_id,
-                    effect_status=recorded.effect_status,
-                )
-            annotate(tool_call_id=recorded.tool_call_id)
-            self._tool_started_at[context.tool_call_id] = time.monotonic()
-
-    async def on_tool_end(
-        self,
-        context: RunContextWrapper[Any],
-        agent: Agent[Any],
-        tool: Tool,
-        result: object,
-    ) -> None:
-        """Mark unwrapped tools unobserved; never infer success from an end hook."""
-        if isinstance(context, ToolContext):
-            recorded = self.start_tool(context)
-            if recorded.operation_id is not None:
-                annotate(
-                    operation_id=recorded.operation_id,
-                    effect_status=recorded.effect_status,
-                )
-            if recorded.status == "running":
-                self.record_tool(context, "unobserved", result)
-            started = self._tool_started_at.pop(context.tool_call_id, None)
-            await self._observe(
-                "tool_result",
-                name=recorded.tool_name,
-                tool_call_id=recorded.tool_call_id,
-                status=recorded.status,
-                **(
-                    {"duration_ms": (time.monotonic() - started) * 1000}
-                    if started is not None
-                    else {}
-                ),
-            )
-
-    async def on_llm_start(
-        self,
-        context: RunContextWrapper[Any],
-        agent: Agent[Any],
-        system_prompt: str | None,
-        input_items: list[TResponseInputItem],
-    ) -> None:
-        """Observe entry to a model turn, before model admission."""
-        self.model_turn += 1
-        self._model_started_at = time.monotonic()
-        await self._observe("model_started")
-
-    async def on_llm_end(
-        self,
-        context: RunContextWrapper[Any],
-        agent: Agent[Any],
-        response: ModelResponse,
-    ) -> None:
-        """Project a completed SDK response, including on DBOS replay."""
-        usage = budget_from_sdk_usage(response.usage)
-        usage["model_calls"] = 1
-        capture_budget_usage(usage)
-        tokens = {
-            key: usage[key]
-            for key in ("input_tokens", "output_tokens", "total_tokens")
-        }
-        started, self._model_started_at = self._model_started_at, None
-        if self.config is not None and (items := response.to_input_items()):
-            self._response_starts.append(digest(items[0]))
-        await self._observe(
-            "model_completed",
-            **({"usage": tokens} if any(tokens.values()) else {}),
-            **(
-                {"duration_ms": (time.monotonic() - started) * 1000}
-                if started is not None
-                else {}
-            ),
-        )
-
-    async def on_agent_start(
-        self, context: RunContextWrapper[Any], agent: Agent[Any]
-    ) -> None:
-        """Confirm the invocation boundary before any model or local tool runs."""
-        self._check(context.context)
-        # Responses spans omit the model name when sensitive data is disabled.
-        model = agent.model
-        for _ in range(4):
-            if isinstance(model, str):
-                self.model_name = model
-                break
-            model = getattr(model, "model", None)
-        self._agent_started_at = time.monotonic()
-        await self._observe("agent_started")
-
-    async def on_agent_end(
-        self, context: RunContextWrapper[Any], agent: Agent[Any], output: Any
-    ) -> None:
-        """Observe final output; exit settlement remains the caller's responsibility."""
-        await self._observe(
-            "agent_completed",
-            model_calls=self.model_turn,
-            **(
-                {"duration_ms": (time.monotonic() - self._agent_started_at) * 1000}
-                if self._agent_started_at is not None
-                else {}
-            ),
         )
 
     def history_units(
@@ -778,6 +805,22 @@ class SDKContextHarness(RunHooks):
         runner = DBOSRunner if durable else Runner
         if durable and session is not None:
             session = InspectionTranscript(session)
+        async with self.invocation():
+            return await runner.run(
+                agent,
+                input,
+                context=self.context,
+                hooks=CONTEXT_HOOKS,
+                run_config=config,
+                max_turns=max_turns,
+                session=session,
+            )
+
+    @asynccontextmanager
+    async def invocation(self):
+        """Own one SDK invocation's correlation and bounded exit settlement."""
+        if self._started:
+            raise ValueError("Create a fresh harness for each SDK invocation.")
         self._started = True
         identity = correlation(
             harness=self,
@@ -789,22 +832,13 @@ class SDKContextHarness(RunHooks):
         identity.__enter__()
         cleanup_token = None
         try:
-            result = await runner.run(
-                agent,
-                input,
-                context=self,
-                hooks=self,
-                run_config=config,
-                max_turns=max_turns,
-                session=session,
-            )
+            yield
             self._closing = True
             settlement = await self._settle_owned("completed")
             if not settlement.succeeded:
                 raise ExecutionControlError(
                     f"Unsettled SDK tool results: {settlement}"
                 )
-            return result
         except dbos_error.DBOSWorkflowConflictIDError:
             # A replacement execution owns the journal and effects now.
             self._closing = True
@@ -817,7 +851,7 @@ class SDKContextHarness(RunHooks):
                 capture_budget_usage(getattr(exc, "budget_usage", None))
             cancelled = is_cancellation(exc)
             reason = "cancelled" if cancelled else "exception"
-            if cancelled or isinstance(exc, ExecutionControlError):
+            if cancelled or is_execution_control_failure(exc):
                 cleanup_token = owned_cleanup.set(True)
             try:
                 await self._settle_owned(reason)

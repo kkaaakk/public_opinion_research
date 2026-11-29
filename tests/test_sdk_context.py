@@ -13,6 +13,7 @@ from open_deep_research.budget import ModelBudgetExceeded
 from open_deep_research.configuration import Configuration
 from open_deep_research.runtime import tool_executor
 from open_deep_research.runtime.sdk_context import (
+    CONTEXT_HOOKS,
     NOT_INVOKED,
     BatchSettlement,
     ObservedToolResult,
@@ -21,6 +22,7 @@ from open_deep_research.runtime.sdk_context import (
 from open_deep_research.runtime.sdk_runtime import _RunBudget
 from open_deep_research.runtime.tool_executor import ToolExecutor
 from open_deep_research.tools import register_tool
+from open_deep_research.tools.manager import ToolManager
 from open_deep_research.web.run_data import digest
 from open_deep_research.workflow.execution import ExecutionControlError
 
@@ -57,7 +59,7 @@ def _declared(name="search"):
 
 def _tool_context(harness, call_id, name="search", arguments='{"query":"q"}'):
     return ToolContext(
-        context=harness,
+        context=harness.context,
         tool_name=name,
         tool_call_id=call_id,
         tool_arguments=arguments,
@@ -156,7 +158,7 @@ def test_tool_validation_is_recorded_as_failure(arguments):
         name="fixture",
         instructions="fixture",
         model=model,
-        tools=[executor.bind(tool.sdk_tool)],
+        tools=ToolManager.bind([tool]),
     )
     asyncio.run(harness.run(agent, [{"role": "user", "content": "task"}]))
     assert harness.results["invalid"].status == "failed"
@@ -242,7 +244,7 @@ def test_settlement_closes_a_call_the_executor_never_entered():
     harness.tool_executor = _executor(tool)
     context = _tool_context(harness, "ghost")
 
-    asyncio.run(harness.on_tool_start(context, None, tool.sdk_tool))
+    asyncio.run(CONTEXT_HOOKS.on_tool_start(context, None, tool.sdk_tool))
     assert harness.results["ghost"].status == "running"
 
     settlement = asyncio.run(harness.settle("cancelled"))
@@ -262,7 +264,7 @@ def test_observation_announced_during_settlement_is_born_terminal():
     harness.tool_executor = _executor(tool)
     asyncio.run(harness.settle("exception"))
 
-    asyncio.run(harness.on_tool_start(_tool_context(harness, "late"), None, tool.sdk_tool))
+    asyncio.run(CONTEXT_HOOKS.on_tool_start(_tool_context(harness, "late"), None, tool.sdk_tool))
 
     assert harness.results["late"].status == "cancelled"
     assert harness.results["late"].error_type == NOT_INVOKED
@@ -398,7 +400,7 @@ def test_max_turns_is_raised_by_the_sdk_loop():
                 for index in range(3)
             ]
         ),
-        tools=[executor.bind(tool.sdk_tool)],
+        tools=ToolManager.bind([tool]),
     )
     with pytest.raises(MaxTurnsExceeded):
         asyncio.run(harness.run(agent, "task", max_turns=2))

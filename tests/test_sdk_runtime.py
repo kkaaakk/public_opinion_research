@@ -491,7 +491,7 @@ def test_duplicate_native_call_keeps_its_step_without_reexecution(monkeypatch):
 
         async def invoke():
             context = ToolContext(
-                context=runtime.harness,
+                context=runtime.harness.context,
                 tool_name=bound.name,
                 tool_call_id="same",
                 tool_arguments='{"query":"q"}',
