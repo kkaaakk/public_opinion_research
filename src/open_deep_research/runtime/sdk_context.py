@@ -28,7 +28,6 @@ from agents.run import CallModelData, ModelInputData
 from agents.tool import Tool
 from agents.tool_context import ToolContext
 from dbos import DBOS
-from dbos import error as dbos_error
 from dbos_openai_agents import DBOSRunner
 
 from open_deep_research.budget import (
@@ -830,10 +829,6 @@ class SDKContextHarness:
             settlement = await self._settle_owned("completed")
             if not settlement.succeeded:
                 raise ExecutionControlError("Unsettled SDK tool results")
-        except dbos_error.DBOSWorkflowConflictIDError:
-            # A replacement execution owns the journal and effects now.
-            self._closing = True
-            raise
         except BaseException as exc:
             self._closing = True
             if self._model_started_at is not None:

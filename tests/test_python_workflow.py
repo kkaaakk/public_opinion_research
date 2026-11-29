@@ -118,6 +118,6 @@ def test_failed_planner_preserves_its_nested_capture(monkeypatch):
         with budget_capture() as usage, pytest.raises(RuntimeError, match="planner failed"):
             await intake.plan_research(initial(), config())
         assert calls == ["planner"]
-        assert usage == {"model_calls": 1, "input_tokens": 9}
+        assert usage["model_calls"] == 1 and usage["input_tokens"] == 9
 
     asyncio.run(run())

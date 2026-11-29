@@ -20,18 +20,18 @@ DBOS 3.3.0 的 `recv_async` 等待期间保留 Business 席位。全局和 owner
 
 | 功能 | 自研层 / 模块 / 包装，第 00 → 01 → 02 轮 | 模块有效行，第 00 → 01 → 02 轮 | 统计模块 |
 | --- | --- | ---: | --- |
-| 1 Manager 与专业 Agent | 7 / 5 / 2 → 9 / 5 / 5 → 9 / 5 / 4 | 1775 → 2163 → 1444 | `workflow/dbos_workflow`、`workflow/manager`、`workflow/research`、`runtime/business_agent`、`runtime/sdk_runtime` |
+| 1 Manager 与专业 Agent | 7 / 5 / 2 → 9 / 5 / 5 → 9 / 5 / 4 | 1775 → 2163 → 1441 | `workflow/dbos_workflow`、`workflow/manager`、`workflow/research`、`runtime/business_agent`、`runtime/sdk_runtime` |
 | 2 工具注册、发现、装配与执行 | 11 / 4 / 5 → 9 / 4 / 3 → 8 / 4 / 2 | 750 → 803 → 828 | `tools/__init__`、`tools/manager`、`tools/registry`、`runtime/tool_executor` |
-| 3 Agent Tool 与 Context | 0 / 0 / 0 → 2 / 2 / 2 → 3 / 3 / 2 | 741 → 872 → 863 | `runtime/agent_tool`、`runtime/sdk_context` |
-| 4 模型与上下文压缩 | 10 / 3 / 5 → 8 / 3 / 3 → 8 / 3 / 3 | 1644 → 1665 → 1422 | `llm/generation`、`llm/context`、`models/sdk`、`runtime/compaction`、`runtime/sdk_runtime`、`runtime/sdk_context` |
+| 3 Agent Tool 与 Context | 0 / 0 / 0 → 2 / 2 / 2 → 3 / 3 / 2 | 741 → 872 → 859 | `runtime/agent_tool`、`runtime/sdk_context` |
+| 4 模型与上下文压缩 | 10 / 3 / 5 → 8 / 3 / 3 → 8 / 3 / 3 | 1644 → 1665 → 1418 | `llm/generation`、`llm/context`、`models/sdk`、`runtime/compaction`、`runtime/sdk_runtime`、`runtime/sdk_context` |
 | 5 预算准入、统计与结算 | 7 / 4 / 2 → 7 / 4 / 2 → 7 / 4 / 2 | 1417 → 1453 → 1250 | `budget`、`runtime/sdk_runtime`、`runtime/tool_executor` |
-| 6 并行和异常清算 | 4 / 2 / 2 → 5 / 3 / 3 → 5 / 3 / 3 | 1627 → 1823 → 1803 | `runtime/agent_tool`、`runtime/sdk_context`、`runtime/tool_executor`、`workflow/execution` |
+| 6 并行和异常清算 | 4 / 2 / 2 → 5 / 3 / 3 → 5 / 3 / 3 | 1627 → 1823 → 1799 | `runtime/agent_tool`、`runtime/sdk_context`、`runtime/tool_executor`、`workflow/execution` |
 | 7 Operations 幂等与副作用 | 5 / 2 / 2 → 5 / 2 / 2 → 5 / 2 / 2 | 1451 → 1519 → 1499 | `workflow/execution`、`web/run_data`、`runtime/tool_executor`、`mcp/tool_wrapper` |
-| 8 Brief、澄清与审批 | 9 / 3 / 3 → 10 / 4 / 3 → 9 / 3 / 2 | 2607 → 2615 → 2446 | `workflow/brief`、`workflow/intake`、`workflow/dbos_workflow`、`web/durable` |
+| 8 Brief、澄清与审批 | 9 / 3 / 3 → 10 / 4 / 3 → 9 / 3 / 2 | 2607 → 2615 → 2443 | `workflow/brief`、`workflow/intake`、`workflow/dbos_workflow`、`web/durable` |
 | 9 证据、Review、补研和报告 | 7 / 3 / 2 → 14 / 6 / 6 → 13 / 6 / 5 | 677 → 1071 → 917 | `workflow/research`、`workflow/reporting`、`workflow/python_state`、`workflow/manager`、`state` |
 | 10 MCP、Plugins、Skills 与 RAG | 6 / 4 / 2 → 6 / 4 / 2 → 6 / 4 / 2 | 1967 → 1967 → 1965 | `mcp/tools`、`mcp/tool_wrapper`、`tools/plugins`、`tools/rag_tool`、`rag/service`、`rag/retriever`、`rag/query_rewriter` |
-| 11 DBOS 持久化与恢复 | 7 / 5 / 2 → 3 / 2 / 1 → 3 / 2 / 1 | 2643 → 3022 → 2917 | `workflow/dbos_workflow`、`workflow/dbos_config`、`workflow/transactions`、`workflow/manager`、`web/durable`、`web/run_data` |
-| 12 事件发送与终态 | 7 / 3 / 3 → 7 / 3 / 3 → 6 / 3 / 2 | 2805 → 3181 → 3127 | `workflow/dbos_workflow`、`workflow/transactions`、`workflow/manager`、`web/observations`、`web/runs`、`web/durable` |
+| 11 DBOS 持久化与恢复 | 7 / 5 / 2 → 3 / 2 / 1 → 3 / 2 / 1 | 2643 → 3022 → 2914 | `workflow/dbos_workflow`、`workflow/dbos_config`、`workflow/transactions`、`workflow/manager`、`web/durable`、`web/run_data` |
+| 12 事件发送与终态 | 7 / 3 / 3 → 7 / 3 / 3 → 6 / 3 / 2 | 2805 → 3181 → 3124 | `workflow/dbos_workflow`、`workflow/transactions`、`workflow/manager`、`web/observations`、`web/runs`、`web/durable` |
 
 ### 1. Manager 与专业 Agent 调度
 
@@ -53,7 +53,7 @@ DBOS 3.3.0 的 `recv_async` 等待期间保留 Business 席位。全局和 owner
 
 - **第 00 轮** `role_workflow → run_business_agent → SDKAgentRuntime.run → SDKContextHarness.run → DBOSRunner`。每个角色由独立 Workflow 隔离。 [workflow/dbos_workflow.role_workflow](https://github.com/kkaaakk/public_opinion_research/blob/953d33579961340b6c9aca08db2b020244d8eb36/src/open_deep_research/workflow/dbos_workflow.py#L202) · [runtime/sdk_runtime.SDKAgentRuntime](https://github.com/kkaaakk/public_opinion_research/blob/953d33579961340b6c9aca08db2b020244d8eb36/src/open_deep_research/runtime/sdk_runtime.py#L145)
 - **第 01 轮** `_ManagerResearch._tools → specialist_tool → Agent.as_tool`。调用时 `specialist_tool.invoke → assignment → dataclasses.replace(ToolContext.context) → Harness.invocation → 原生 as_tool 回调`，退出恢复父对象。 [workflow/manager._tools](https://github.com/kkaaakk/public_opinion_research/blob/a51ff58abf5eac6eb8d0cea47cd13b1b732aefd9/src/open_deep_research/workflow/manager.py#L243) · [runtime/agent_tool.specialist_tool](https://github.com/kkaaakk/public_opinion_research/blob/a51ff58abf5eac6eb8d0cea47cd13b1b732aefd9/src/open_deep_research/runtime/agent_tool.py#L33) · [runtime/sdk_context.invocation](https://github.com/kkaaakk/public_opinion_research/blob/a51ff58abf5eac6eb8d0cea47cd13b1b732aefd9/src/open_deep_research/runtime/sdk_context.py#L820)
-- **第 02 轮** 延续同一回调，子 stage 经 `StageContext.for_tool` 关联原生尝试和事件。`AgentContext.tool_executor` 通过该调用的 Harness 取得，减少重复引用。每次子调用拥有自己的观察结果、摘要、Future 和作用域，账本共享。 [runtime/agent_tool.specialist_tool](../../src/open_deep_research/runtime/agent_tool.py#L46) · [workflow/execution.StageContext](../../src/open_deep_research/workflow/execution.py#L217) · [runtime/sdk_context.SDKContextHarness](../../src/open_deep_research/runtime/sdk_context.py#L241)
+- **第 02 轮** 延续同一回调，子 stage 经 `StageContext.for_tool` 关联原生尝试和事件。`AgentContext.tool_executor` 通过该调用的 Harness 取得，减少重复引用。每次子调用拥有自己的观察结果、摘要、Future 和作用域，账本共享。 [runtime/agent_tool.specialist_tool](../../src/open_deep_research/runtime/agent_tool.py#L46) · [workflow/execution.StageContext](../../src/open_deep_research/workflow/execution.py#L217) · [runtime/sdk_context.SDKContextHarness](../../src/open_deep_research/runtime/sdk_context.py#L240)
 
 计量只数嵌套工具的应用包装段。调用级注入和 `finally` 恢复仍有必要，同一角色可被并行调用。SDK Usage 随原生 wrapper 共享，跨重执行用量读业务账本。这里的额外一层用于准确关联角色和尝试，未引入独立执行作用域系统。
 
@@ -61,7 +61,7 @@ DBOS 3.3.0 的 `recv_async` 等待期间保留 Business 席位。全局和 owner
 
 - **第 00 轮** `SDKAgentRuntime.run → SDKContextHarness.run → DBOSRunner._model_call_step → MeteredModel.get_response → metered_model_response → SDK provider`。输入 `durable_filter_model_input → filter_model_input → _compact_history → summarize_history → generate_text → _generate`，退出还压缩角色报告。 [runtime/sdk_runtime.get_response](https://github.com/kkaaakk/public_opinion_research/blob/953d33579961340b6c9aca08db2b020244d8eb36/src/open_deep_research/runtime/sdk_runtime.py#L72) · [runtime/sdk_context.durable_filter_model_input](https://github.com/kkaaakk/public_opinion_research/blob/953d33579961340b6c9aca08db2b020244d8eb36/src/open_deep_research/runtime/sdk_context.py#L183) · [llm/generation._generate](https://github.com/kkaaakk/public_opinion_research/blob/953d33579961340b6c9aca08db2b020244d8eb36/src/open_deep_research/llm/generation.py#L160)
 - **第 01 轮** Manager 保留模型和上下文 checkpoint。专业调用走 `Runner → MeteredModel → metered_model_response` 和普通过滤器，直接取 SDK 终稿。旧报告压缩仍被生产调用。 [runtime/agent_tool.specialist_tool](https://github.com/kkaaakk/public_opinion_research/blob/a51ff58abf5eac6eb8d0cea47cd13b1b732aefd9/src/open_deep_research/runtime/agent_tool.py#L33) · [runtime/sdk_context.filter_model_input](https://github.com/kkaaakk/public_opinion_research/blob/a51ff58abf5eac6eb8d0cea47cd13b1b732aefd9/src/open_deep_research/runtime/sdk_context.py#L363) · [runtime/sdk_runtime.get_response](https://github.com/kkaaakk/public_opinion_research/blob/a51ff58abf5eac6eb8d0cea47cd13b1b732aefd9/src/open_deep_research/runtime/sdk_runtime.py#L72)
-- **第 02 轮** 只保留第 01 轮 Manager 路径。原始模型输入输出 由 SDK 持有，Harness 按成对原生输出压缩。Plan、Review 和报告共用 `generate_structured/generate_text → _generate → metered_model_response`，在已有 durable 边界内发生。 [runtime/sdk_context._compact_history](../../src/open_deep_research/runtime/sdk_context.py#L566) · [runtime/sdk_runtime.get_response](../../src/open_deep_research/runtime/sdk_runtime.py#L34) · [llm/generation.metered_model_response](../../src/open_deep_research/llm/generation.py#L75)
+- **第 02 轮** 只保留第 01 轮 Manager 路径。原始模型输入输出 由 SDK 持有，Harness 按成对原生输出压缩。Plan、Review 和报告共用 `generate_structured/generate_text → _generate → metered_model_response`，在已有 durable 边界内发生。 [runtime/sdk_context._compact_history](../../src/open_deep_research/runtime/sdk_context.py#L565) · [runtime/sdk_runtime.get_response](../../src/open_deep_research/runtime/sdk_runtime.py#L34) · [llm/generation.metered_model_response](../../src/open_deep_research/llm/generation.py#L75)
 
 计量对比一次子角色滚动压缩。删除报告消息转录、再次压缩模型及其配置。上下文溢出、模型截断和预算拒绝都有显式失败路径。SDK 模型超时观察和业务回执封装保留，因为 DBOSRunner 的外层模型 Step 默认不抢占。
 
@@ -77,7 +77,7 @@ DBOS 3.3.0 的 `recv_async` 等待期间保留 Business 席位。全局和 owner
 
 - **第 00 轮** SDK FunctionTool 批次并行，`SDKContextHarness.run → _settle_owned → settle → ToolExecutor.drain` 排空一个角色，研究 Workflow 另收集或取消兄弟角色。 [runtime/sdk_context._settle_owned](https://github.com/kkaaakk/public_opinion_research/blob/953d33579961340b6c9aca08db2b020244d8eb36/src/open_deep_research/runtime/sdk_context.py#L726) · [workflow/dbos_workflow.research_workflow](https://github.com/kkaaakk/public_opinion_research/blob/953d33579961340b6c9aca08db2b020244d8eb36/src/open_deep_research/workflow/dbos_workflow.py#L322)
 - **第 01 轮** 子 `specialist_tool.invoke → Harness.invocation → _settle_owned → settle → ToolExecutor.drain`，父等整个管理工具的 Future。 [runtime/agent_tool.specialist_tool](https://github.com/kkaaakk/public_opinion_research/blob/a51ff58abf5eac6eb8d0cea47cd13b1b732aefd9/src/open_deep_research/runtime/agent_tool.py#L33) · [runtime/sdk_context.invocation](https://github.com/kkaaakk/public_opinion_research/blob/a51ff58abf5eac6eb8d0cea47cd13b1b732aefd9/src/open_deep_research/runtime/sdk_context.py#L820)
-- **第 02 轮** 同一父子清算链，移除旧 Workflow fan-out/join 及 `gather_owned`。`settle` 标记实际仍在途，避免重复排空。根退出后通知 Finalizer，由其确认所属 Executor 和账本。 [runtime/sdk_context._settle_owned](../../src/open_deep_research/runtime/sdk_context.py#L750) · [runtime/sdk_context.settle](../../src/open_deep_research/runtime/sdk_context.py#L696) · [workflow/dbos_workflow.finalize_workflow](../../src/open_deep_research/workflow/dbos_workflow.py#L779)
+- **第 02 轮** 同一父子清算链，移除旧 Workflow fan-out/join 及 `gather_owned`。`settle` 标记实际仍在途，避免重复排空。根退出后通知 Finalizer，由其确认所属 Executor 和账本。 [runtime/sdk_context._settle_owned](../../src/open_deep_research/runtime/sdk_context.py#L749) · [runtime/sdk_context.settle](../../src/open_deep_research/runtime/sdk_context.py#L695) · [workflow/dbos_workflow.finalize_workflow](../../src/open_deep_research/workflow/dbos_workflow.py#L776)
 
 计量对比单个专业调用的退出清算。普通业务工具错误可反馈模型，执行控制异常需要穿过 SDK cause。`last_settlement` 只保留本地诊断和防重清算。取消时有界等待对外部回执的所有权。使用 SDK 批次默认收尾无法覆盖响应协程和外部工作仍在途的已观测窗口。
 
@@ -117,7 +117,7 @@ DBOS 3.3.0 的 `recv_async` 等待期间保留 Business 席位。全局和 owner
 
 - **第 00 轮** `RunClient.create → enqueue_in_transaction → run_workflow → planning_workflow/research_workflow → role_workflow → SDKAgentRuntime.run → DBOSRunner`。`RunClient.retry → _retry_plan → retry_targets → failure_target → finalize_workflow → apply_retry → retry_execution` 子到父 rewind。 [web/durable.create](https://github.com/kkaaakk/public_opinion_research/blob/953d33579961340b6c9aca08db2b020244d8eb36/src/open_deep_research/web/durable.py#L332) · [workflow/dbos_workflow.retry_targets](https://github.com/kkaaakk/public_opinion_research/blob/953d33579961340b6c9aca08db2b020244d8eb36/src/open_deep_research/workflow/dbos_workflow.py#L873) · [workflow/dbos_workflow.retry_execution](https://github.com/kkaaakk/public_opinion_research/blob/953d33579961340b6c9aca08db2b020244d8eb36/src/open_deep_research/workflow/dbos_workflow.py#L931)
 - **第 01 轮** 验收 `run_manager → _ManagerResearch.run → SDKContextHarness.run → DBOSRunner`。`_model_call_step` 持久化 Manager，`por.manager_tool` 持久化整体；正式 retry 仍读取旧树。 [workflow/manager.run_manager](https://github.com/kkaaakk/public_opinion_research/blob/a51ff58abf5eac6eb8d0cea47cd13b1b732aefd9/src/open_deep_research/workflow/manager.py#L362) · [runtime/tool_executor._step](https://github.com/kkaaakk/public_opinion_research/blob/a51ff58abf5eac6eb8d0cea47cd13b1b732aefd9/src/open_deep_research/runtime/tool_executor.py#L218) · [workflow/dbos_workflow.retry_targets](https://github.com/kkaaakk/public_opinion_research/blob/a51ff58abf5eac6eb8d0cea47cd13b1b732aefd9/src/open_deep_research/workflow/dbos_workflow.py#L884)
-- **第 02 轮** `run_workflow → run_manager → _ManagerResearch.run → SDKContextHarness.run → DBOSRunner`。`RunClient.retry → _retry_plan → failure_target → finalize_workflow → apply_retry → retry_execution → DBOSClient.rewind_workflow` 单目标、同 ID，校验版本和原完成时间。 [workflow/dbos_workflow.failure_target](../../src/open_deep_research/workflow/dbos_workflow.py#L620) · [workflow/dbos_workflow.retry_execution](../../src/open_deep_research/workflow/dbos_workflow.py#L712) · [workflow/dbos_workflow.finalize_workflow](../../src/open_deep_research/workflow/dbos_workflow.py#L779)
+- **第 02 轮** `run_workflow → run_manager → _ManagerResearch.run → SDKContextHarness.run → DBOSRunner`。`RunClient.retry → _retry_plan → failure_target → finalize_workflow → apply_retry → retry_execution → DBOSClient.rewind_workflow` 单目标、同 ID，校验版本和原完成时间。 [workflow/dbos_workflow.failure_target](../../src/open_deep_research/workflow/dbos_workflow.py#L617) · [workflow/dbos_workflow.retry_execution](../../src/open_deep_research/workflow/dbos_workflow.py#L709) · [workflow/dbos_workflow.finalize_workflow](../../src/open_deep_research/workflow/dbos_workflow.py#L776)
 
 计量从研究段到原生 Runner 之前。原生自动恢复重放已提交 Step，包括已提交的并行兄弟。用户授权 rewind 删除失败切点起的全部后缀，安全切点前的结果重放，受保护的后缀操作按回执资格限制。失败授权代次、原生 Step、合成结果各自有唯一归属。
 
@@ -125,7 +125,7 @@ DBOS 3.3.0 的 `recv_async` 等待期间保留 Business 席位。全局和 owner
 
 - **第 00 轮** `observe_stage/publish_stage → commit_stage → run_transaction → _commit_stage → stage_event → publish_event → events_workflow → write_stream/set_event`。`finalize_workflow → wait_for_terminal → completion_facts` 等根和子 Workflow。SSE `event_stream → RunClient.read_events/stream_finished`。 [workflow/dbos_workflow.events_workflow](https://github.com/kkaaakk/public_opinion_research/blob/953d33579961340b6c9aca08db2b020244d8eb36/src/open_deep_research/workflow/dbos_workflow.py#L677) · [workflow/dbos_workflow.completion_facts](https://github.com/kkaaakk/public_opinion_research/blob/953d33579961340b6c9aca08db2b020244d8eb36/src/open_deep_research/workflow/dbos_workflow.py#L756) · [web/runs.event_stream](https://github.com/kkaaakk/public_opinion_research/blob/953d33579961340b6c9aca08db2b020244d8eb36/src/open_deep_research/web/runs.py#L370)
 - **第 01 轮** Manager 的 SDK Hooks 经 `_observe → StageContext.observe → publish_event`，子尝试区分相同内层 call ID。验收接报告发布，正式终态仍读旧业务树。 [runtime/sdk_context._observe](https://github.com/kkaaakk/public_opinion_research/blob/a51ff58abf5eac6eb8d0cea47cd13b1b732aefd9/src/open_deep_research/runtime/sdk_context.py#L301) · [workflow/manager.run_manager](https://github.com/kkaaakk/public_opinion_research/blob/a51ff58abf5eac6eb8d0cea47cd13b1b732aefd9/src/open_deep_research/workflow/manager.py#L362) · [workflow/dbos_workflow.finalize_workflow](https://github.com/kkaaakk/public_opinion_research/blob/a51ff58abf5eac6eb8d0cea47cd13b1b732aefd9/src/open_deep_research/workflow/dbos_workflow.py#L1023)
-- **第 02 轮** 同一 SDK Hooks 和 relay。`_accept → publish_manager_result → stage_event` 仅发布已提交的业务结果，重放时以相同身份去重。`RunClient.cancel` 原子写意图和通知，`finalize_workflow → completion_facts / DBOS.cancel_workflow → terminal_frames → events_workflow`。GET 从 native Event 和已交付 Stream 位置查角色报告。 [workflow/transactions.publish_manager_result](../../src/open_deep_research/workflow/transactions.py#L136) · [workflow/dbos_workflow.events_workflow](../../src/open_deep_research/workflow/dbos_workflow.py#L488) · [web/runs.event_stream](../../src/open_deep_research/web/runs.py#L370)
+- **第 02 轮** 同一 SDK Hooks 和 relay。`_accept → publish_manager_result → stage_event` 仅发布已提交的业务结果，重放时以相同身份去重。`RunClient.cancel` 原子写意图和通知，`finalize_workflow → completion_facts / DBOS.cancel_workflow → terminal_frames → events_workflow`。GET 从 native Event 和已交付 Stream 位置查角色报告。 [workflow/transactions.publish_manager_result](../../src/open_deep_research/workflow/transactions.py#L136) · [workflow/dbos_workflow.events_workflow](../../src/open_deep_research/workflow/dbos_workflow.py#L485) · [web/runs.event_stream](../../src/open_deep_research/web/runs.py#L370)
 
 计量比较主阶段发布链。新加退出确认是为了覆盖原生 CANCELLED 早于本地清算的窗口；包内任务在截止仍未确认时交付未决。根角色报告按已提交 artifact 出现在 Stream，SDK 观察可实时到达。最终保留一条消息和 Stream 基础设施。
 
@@ -135,7 +135,7 @@ Python 有效行按 `tokenize` 的实际语法 token 覆盖的非空物理行统
 
 | 范围 | 第 00 轮 | 第 01 轮 | 第 02 轮 | 本轮净变更 | 相对第 00 轮 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 全部生产 Python 有效行 | 19,685 | 20,306 | 19,505 | −801 | −180 |
+| 全部生产 Python 有效行 | 19,685 | 20,306 | 19,498 | −808 | −187 |
 | 全部生产 Python 模块 | 90 | 92 | 92 | 0 | +2 |
 | 全部测试与支持 Python 有效行 | 27,721 | 28,371 | 23,761 | −4,610 | −3,960 |
 | 全部测试与支持 Python 模块 | 95 | 96 | 93 | −3 | −2 |
@@ -145,7 +145,7 @@ Python 有效行按 `tokenize` 的实际语法 token 覆盖的非空物理行统
 | Web TS/TSX/CSS 文件 | 32 | 32 | 32 | 0 | 0 |
 | 生产 Workflow 类型 | 7 | 7 | 3 | −4 | −4 |
 
-本轮生产 Python 物理变更 `+744 / −1,781`，测试与支持 `+1,001 / −6,318`，Web `+7 / −2`。相对第 00 轮分别为 `+1,509 / −1,854`、`+1,706 / −6,298`、`+7 / −2`。
+本轮生产 Python 物理变更 `+743 / −1,788`，测试与支持 `+1,001 / −6,318`，Web `+7 / −2`。相对第 00 轮分别为 `+1,508 / −1,861`、`+1,706 / −6,298`、`+7 / −2`。
 
 第 01 轮列出的约 444 行旧编排定义均移除，包括 `role_workflow`、`review_round`、`research_workflow`、`SDKAgentRuntime` 和 `_compress_research`。同时删除 `planning_workflow`、`por.cancel`、`wait_for_revision`、`retry_targets`、固定补研包、角色结果汇合、`InspectionTranscript` 和每个子工具的恢复壳。`workflow/dbos_workflow`、`runtime/business_agent`、`runtime/sdk_runtime`、`workflow/research` 保留仍在生产使用的职责。
 
@@ -166,5 +166,6 @@ Python 有效行按 `tokenize` 的实际语法 token 覆盖的非空物理行统
 - 使用锁定的 Agents SDK 0.24.0、DBOS 3.3.0、DBOSRunner 0.3.0。312 项定向离线 pytest 通过。生产入口、根 Workflow、事件/账本和清算最终复验 44 项通过，两批有重叠。用真实 SQLite journal 跑生产三种 Workflow，业务账本、模型和供应商回执使用受控替身。 [SQLite 用例](../../tests/test_manager_agent.py)
 - 覆盖审批前不取证、版本与 owner 拦截、澄清、AI 修改、人工编辑、并行 Context、空证据和轮次门禁。取消时终态等待在途工具清算。已提交 Step 的重放保持模型/工具账本和报告。失败后 Manager Tool 重执行由 Finalizer 在原 Run 上授权，测试从 SQLite 观察到旧 Actor 回执仅查回、实际重入计费、新代次 SSE 继续追加。
 - Ruff E/F/I、编译、32 项生产边界导入、全仓 pytest 静态收集、补丁空白检查和 Web TypeScript/ESLint 通过。Python 测试有依赖警告，Windows 终端在退出时曾输出 pyreadline3 析构告警，pytest 成功退出码为 0。
+- GitHub 首轮离线 CI 暴露了取消与 DBOS 所有权撤销的竞态，以及迁移后预算夹具的字段边界。根现在在本地排空后通知 Finalizer，最终确认基于原生记录的 Executor。预算用例继续核对已计入的模型次数与输入 tokens。本地定向复验 46 项通过。
 - 本地未执行全量 pytest、PostgreSQL 集成、跨 Executor 进程故障注入矩阵、真实模型、Tavily、Apify、社媒或 RAG 全量质量评测。固定旧进程身份、供应商回执、生产队列容量和真实业务质量留待后续验收。 [验收命令](../architecture/dbos-deployment.md#人工验收)
 - 旧版本的应用、Executor、Event/Stream 与已完成输出需要按历史窗口保留。切换前排空并核对旧 journal，新版本的历史投影不会触发旧执行。保守切点拒绝一些含后缀保护调用的人工 rewind，账本核对或从新请求开展研究仍依照部署流程。 [切换与故障恢复](../architecture/dbos-deployment.md#应用版本切换)

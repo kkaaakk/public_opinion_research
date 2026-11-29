@@ -146,9 +146,11 @@ async def observe_stage(
                     timeout or scope.config.workflow_step_timeout_seconds
                 ):
                     yield config
-            except dbos_error.DBOSWorkflowConflictIDError:
-                raise
             except BaseException as exc:
+                if scope.unsettled:
+                    exc.unsettled = True
+                if isinstance(exc, dbos_error.DBOSWorkflowConflictIDError):
+                    raise
                 kind = failure_kind(exc)
                 annotate(
                     failure_kind=kind,
@@ -168,8 +170,6 @@ async def observe_stage(
                     isinstance(cause, ModelOutputError) for cause in error_chain(exc)
                 ):
                     error["invalid_model_output"] = True
-                if scope.unsettled:
-                    exc.unsettled = True
                 if is_cancellation(exc):
                     # DBOS cancellation revokes journal ownership before local
                     # cleanup finishes. The relay can still accept this observation.
@@ -451,16 +451,13 @@ async def run_workflow(run_id):
             return terminal
         await run_manager(run_id, state, config, request["data"]["run_seconds"])
         return state
-    except dbos_error.DBOSWorkflowConflictIDError:
-        # A replacement owns the Run and will signal its own settlement.
-        notify = False
-        raise
     except BaseException as exc:
         notify = not getattr(exc, "unsettled", False)
         raise
     finally:
-        # No Workflow command is available after native cancellation. Notify
-        # the existing Finalizer after local settlement, even on that path.
+        # Native cancellation can revoke the journal owner before the tool
+        # commits. Report local exit even if DBOS discarded its result. The
+        # Finalizer only accepts the signal from the recorded Executor.
         if notify:
             try:
                 await owned_io(
