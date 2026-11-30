@@ -19,7 +19,12 @@ from open_deep_research.runtime.tool_executor import _ToolRejected
 from open_deep_research.state import ResearchResult
 from open_deep_research.tools import business_tool
 from open_deep_research.tools import manager as tools_manager
-from open_deep_research.tools.memory import ProgressPatch, patch_progress
+from open_deep_research.tools.memory import (
+    ProgressPatch,
+    get_history,
+    get_tool_result,
+    patch_progress,
+)
 from open_deep_research.web.run_data import digest
 from open_deep_research.workflow import manager
 from open_deep_research.workflow.dbos_config import (
@@ -59,9 +64,17 @@ def test_session_only_loads_selected_commits_and_preserves_raw_batches(pg_databa
             "role": "assistant",
             "content": "Cited evidence",
         }
+        assert await followup.pop_item() == original
+        assert await followup.get_items() == []
         for run_id, role in (("run-a", "report_agent"), ("run-b", "public_signal")):
             with pytest.raises(ExecutionControlError, match="missing"):
                 await JournalSession.load(run_id, role, [ref])
+        reader = await JournalSession.load("run-a", "public_signal", [ref])
+        assert await reader.get_items(limit=1) == [original]
+        await reader.clear_session()
+        assert await reader.get_items() == []
+        assert await reader.pop_item() is None
+        assert await (await JournalSession.load("run-a", "public_signal", [ref])).get_items() == [original]
 
     asyncio.run(scenario())
 
@@ -170,6 +183,47 @@ def test_level_one_recovers_exact_pg_output_and_preserves_errors_and_recent_turn
         assert not await load_memory("outside", "public_signal", [ref])
         assert not await load_memory("level-one", "internal_knowledge", [ref])
         assert original.input[2]["output"] == outputs[0]
+
+        # PostgreSQL already has the row, but a new attempt of the same role
+        # must not read a result absent from its current or committed history.
+        reader = SDKContextHarness(role="public_signal", task_id="other-attempt")
+        reader.run_id = harness.run_id
+        arguments = json.dumps({"result_ref": ref, "offset": 10, "limit": 100})
+        from open_deep_research.runtime.sdk_runtime import RunBudget
+        from open_deep_research.runtime.tool_executor import ToolExecutor
+
+        tool = get_tool_result.sdk_tool
+        reader.tool_executor = ToolExecutor(
+            reader.role, frozenset({"core"}), harness.config, {}, RunBudget({}),
+            {tool.name: get_tool_result, get_history.name: get_history},
+        )
+
+        async def read(call_id):
+            call = ToolContext(
+                context=reader.context, tool_name=tool.name, tool_call_id=call_id,
+                tool_arguments=arguments,
+            )
+            return await reader.tool_executor.invoke(tool, call, arguments)
+
+        denied = await read("orphan")
+        assert denied.startswith("Error executing tool:") and "unavailable" in denied
+        reader.raw_history = original.input
+        recovered = json.loads(await read("visible"))
+        assert recovered["content"] == outputs[0][10:110]
+
+        lookup = json.dumps({
+            "keyword": COUNTEREVIDENCE,
+        })
+        call = ToolContext(
+            context=reader.context, tool_name=get_history.name,
+            tool_call_id="source-search", tool_arguments=lookup,
+        )
+        result = json.loads(await reader.tool_executor.invoke(get_history.sdk_tool, call, lookup))
+        [entry] = result["entries"]
+        assert entry["tool_name"] == "lookup"
+        assert entry["result_ref"] == ref
+        assert COUNTEREVIDENCE in entry["preview"]
+        assert outputs[0][entry["output_match_offset"]:].startswith(COUNTEREVIDENCE)
 
     asyncio.run(scenario())
 

@@ -206,6 +206,44 @@ def test_compaction_failure_keeps_original_history_and_raises(monkeypatch, caplo
     assert "SDK rolling compaction failed safely" in caplog.text
 
 
+def test_compaction_retries_only_after_the_failed_slice_grows(monkeypatch):
+    harness, data = _input()
+    agent = SimpleNamespace(tools=[])
+    harness.config = Configuration(
+        research_model="openai:fixture",
+        context_capacity_tokens=int(harness._estimate(data, agent) * 1.3),
+        memory={"recent_model_turns": 1, "offload_threshold": 0.4, "compact_threshold": 0.6},
+    )
+    attempts = []
+
+    async def summarize(history, **_kwargs):
+        attempts.append(history)
+        if len(attempts) == 1:
+            raise RuntimeError("temporary summary outage")
+        return "Earlier evidence and call parameters retained.", {}
+
+    monkeypatch.setattr(sdk_context, "summarize_history", summarize)
+
+    async def scenario():
+        assert (await harness._compact_history(data, agent)).input == data.input
+        assert (await harness._compact_history(data, agent)).input == data.input
+        assert len(attempts) == 1
+        assert harness.history_summary is None
+
+        recent = _unit(3, "new evidence " * 200)
+        harness._response_starts.append(digest(recent[0]))
+        raw = [*data.input, *recent]
+        extended = ModelInputData(input=raw, instructions=data.instructions)
+        result = await harness._compact_history(extended, agent)
+        assert len(attempts) == 2
+        assert "call-2" in attempts[1] and "call-2" not in attempts[0]
+        assert sum("<History Summary>" in str(item.get("content")) for item in result.input) == 1
+        assert result.input[-3:] == recent
+        assert extended.input == raw
+
+    asyncio.run(scenario())
+
+
 def test_compaction_rejects_summary_that_is_not_smaller(monkeypatch):
     harness, data = _input()
     harness.config = Configuration(

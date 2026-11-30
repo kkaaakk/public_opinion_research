@@ -1,5 +1,6 @@
 """Bounded access to the current Run's committed research artifacts."""
 
+import re
 from typing import Annotated, Literal
 
 from agents.tool_context import ToolContext
@@ -258,23 +259,46 @@ async def get_history(
         raise _ToolRejected("Message is unavailable for this Run and role.")
 
     entries = []
+    candidate_refs = {}
+    tool_calls = {}
     next_start = None
-    for index in range(start, len(items)):
-        item = items[index]
+    pattern = re.compile(re.escape(keyword), re.IGNORECASE) if keyword else None
+    folded = keyword.casefold() if keyword else None
+    for index, item in enumerate(items):
+        kind = item.get("type") or "message"
+        if kind == "function_call":
+            tool_calls[item["call_id"]] = item
+        if index < start:
+            continue
         content = dumps(item)
-        if keyword and keyword.casefold() not in content.casefold():
+        match = pattern.search(content) if pattern else None
+        if folded and match is None and folded not in content.casefold():
             continue
         if len(entries) == limit:
             next_start = index
             break
-        entries.append(
-            {
-                "position": index,
-                "message_ref": history_reference(index, item),
-                "type": item.get("type", item.get("role")),
-                "preview": content[:480],
-            }
-        )
+        preview_start = max(0, match.start() - 120) if match else 0
+        entry = {
+            "position": index,
+            "message_ref": history_reference(index, item),
+            "type": item.get("type", item.get("role")),
+            "preview": content[preview_start:preview_start + 480],
+        }
+        entries.append(entry)
+        if kind == "function_call_output" and (call := tool_calls.get(item["call_id"])):
+            entry["tool_name"] = call["name"]
+            output = item["output"]
+            if isinstance(output, str):
+                if pattern and (output_match := pattern.search(output)):
+                    entry["output_match_offset"] = output_match.start()
+                if len(output) >= 2400:
+                    ref = "TOOL_" + digest((call, output))
+                    candidate_refs.setdefault(ref, []).append(entry)
+    if candidate_refs and harness.run_id is not None:
+        stored = await load_memory(harness.run_id, harness.role, list(candidate_refs), refs_only=True)
+        for ref in stored:
+            for entry in candidate_refs[ref]:
+                entry["result_ref"] = ref
     return {"entries": entries, "next_start": next_start, "total_messages": len(items)}
 
 
@@ -299,6 +323,20 @@ async def get_tool_result(
     if stored is None:
         raise _ToolRejected("Tool result is unavailable for this Run and role.")
     output = stored["output"]
+    # A row can outlive an attempt that never published its Session. Require
+    # the exact call and result in the SDK's active or inherited raw history.
+    call = None
+    for item in harness.raw_history:
+        if item.get("call_id") != stored["call_id"]:
+            continue
+        if item["type"] == "function_call":
+            call = item
+        elif item["type"] == "function_call_output":
+            if call is not None and item["output"] == output and result_ref == "TOOL_" + digest((call, output)):
+                break
+            call = None
+    else:
+        raise _ToolRejected("Tool result is unavailable for this Run and role.")
     if offset > len(output):
         raise _ToolRejected("Offset exceeds this result's length.")
     return {

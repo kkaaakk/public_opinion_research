@@ -666,7 +666,12 @@ class SDKContextHarness:
         if self.config.memory.working_memory_enabled:
             values.append(("Research Progress", dumps(self.progress)))
         if summary:
-            values.append(("History Summary", summary["text"]))
+            through = summary["covered_history_until"] - 1
+            values.append((
+                "History Summary",
+                summary["text"] + f"\nOriginal history positions 0 through {through} "
+                "can be searched with get_history for exact references.",
+            ))
         memory = [
             {"role": "user", "content": f"<{label}>\n{value}\n</{label}>"}
             for label, value in values
@@ -709,9 +714,6 @@ class SDKContextHarness:
                 ref = "TOOL_" + digest((call, output))
                 preview = self._offloaded.get(ref)
                 if preview is None:
-                    await save_memory(self.run_id, self.role, ref, {
-                        "tool_name": call["name"], "call_id": call["call_id"], "output": output,
-                    })
                     urls = list(dict.fromkeys(_SOURCE_URL.findall(output)[:8]))
                     preview = dumps({
                         "result_ref": ref,
@@ -720,6 +722,11 @@ class SDKContextHarness:
                         "preview": output[:480],
                         "source_urls": [url[:384] for url in urls[:4]],
                         "offloaded": True,
+                    })
+                    if estimate_text_tokens(preview) >= estimate_text_tokens(output):
+                        continue
+                    await save_memory(self.run_id, self.role, ref, {
+                        "tool_name": call["name"], "call_id": call["call_id"], "output": output,
                     })
                     self._offloaded[ref] = preview
                 replacements[index] = {**item, "output": preview}
@@ -821,7 +828,7 @@ class SDKContextHarness:
             for index in range(lo, hi)
         }
         current = self._render_input(data, task, preserve, {}, previous)
-        before = self._estimate(current, agent)
+        estimated = self._estimate(current, agent)
         model_ref = cfg.final_report_model if self.role == "report_agent" else cfg.research_model
         capacity = resolve_context_capacity(model_ref, cfg.context_capacity_tokens)
         output = getattr(getattr(agent, "model_settings", None), "max_tokens", None) or 0
@@ -832,11 +839,18 @@ class SDKContextHarness:
         soft_limit = int(hard_limit * policy.compact_threshold)
         offloaded = {}
         eligible = [(lo, hi) for lo, hi in old if lo >= covered]
-        if policy.compression_enabled and before >= hard_limit * policy.offload_threshold:
+        if policy.compression_enabled and estimated >= hard_limit * policy.offload_threshold:
             offloaded = await self._offload_results(items, eligible, preserve)
-            current = self._render_input(data, task, preserve, offloaded, previous)
+            if offloaded:
+                current = self._render_input(data, task, preserve, offloaded, previous)
+                after = self._estimate(current, agent)
+                await self._observe(
+                    "harness", stage="offload_results", status="completed",
+                    offloaded_results=len(offloaded),
+                    estimated_input_tokens_before=estimated, estimated_input_tokens_after=after,
+                )
+                estimated = after
 
-        estimated = self._estimate(current, agent)
         if policy.compression_enabled and estimated >= soft_limit and eligible:
             task_text, _ = truncate_text_to_token_budget(dumps(items[task_start:task_end]), 1500)
             progress = dumps(self.progress) if policy.working_memory_enabled else ""
@@ -845,7 +859,7 @@ class SDKContextHarness:
                 "text": "", "covered_history_until": eligible[-1][1],
             })
             if self._estimate(minimum, agent) <= hard_limit:
-                while estimated >= soft_limit and self._summary_failed_at != covered:
+                while estimated >= soft_limit:
                     allowance = (
                         summary_capacity - cfg.rolling_compaction_model_max_tokens - 1024
                         - estimate_text_tokens(task_text + progress + (previous["text"] if previous else ""))
@@ -854,7 +868,7 @@ class SDKContextHarness:
                         items, [(lo, hi) for lo, hi in eligible if lo >= covered],
                         offloaded, covered, allowance,
                     )
-                    if not compactable:
+                    if not compactable or self._summary_failed_at == end:
                         break
                     try:
                         with business_span("rolling_compaction", estimated_tokens_before=estimated):
@@ -868,23 +882,20 @@ class SDKContextHarness:
                     except Exception as exc:
                         if not isinstance(exc, ModelBudgetExceeded) and is_execution_control_failure(exc):
                             raise
-                        self._summary_failed_at = covered
+                        self._summary_failed_at = end
                         await self._observe("harness", stage="rolling_compact", status="failed",
                                             error_type=type(exc).__name__)
                         LOGGER.warning("SDK rolling compaction failed safely (%s)", type(exc).__name__)
                         break
-                    current, estimated, covered, previous = candidate, after, end, checkpoint
-                    self.history_summary = checkpoint
                     await self._observe(
                         "harness", stage="rolling_compact", status="completed",
                         summary_version=checkpoint["version"], covered_history_until=end,
-                        estimated_input_tokens_before=before, estimated_input_tokens_after=estimated,
+                        estimated_input_tokens_before=estimated, estimated_input_tokens_after=after,
                     )
+                    current, estimated, covered, previous = candidate, after, end, checkpoint
+                    self.history_summary = checkpoint
 
         self.estimated_input_tokens = estimated
-        if offloaded:
-            await self._observe("harness", stage="offload_results", status="completed",
-                                offloaded_results=len(offloaded))
         if estimated > hard_limit:
             diagnostics = {
                 "estimated_input_tokens": estimated, "context_capacity_tokens": capacity,

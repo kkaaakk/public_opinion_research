@@ -15,15 +15,16 @@ from open_deep_research.workflow.dbos_config import domain_engine
 from open_deep_research.workflow.execution import ExecutionControlError, owned_io
 
 
-def _load(run_id: str, role: str, refs: list[str]) -> dict[str, Any]:
+def _load(run_id: str, role: str, refs: list[str], refs_only: bool) -> dict[str, Any]:
     with domain_engine().connect() as db:
         return dict(
             db.execute(
                 text(
-                    "SELECT ref, value FROM por_domain.agent_memory "
+                    "SELECT ref, CASE WHEN :refs_only THEN NULL ELSE value END "
+                    "FROM por_domain.agent_memory "
                     "WHERE run_id=:run AND role=:role AND ref IN :refs"
                 ).bindparams(bindparam("refs", expanding=True)),
-                dict(run=run_id, role=role, refs=refs),
+                dict(run=run_id, role=role, refs=refs, refs_only=refs_only),
             )
             .tuples()
             .all()
@@ -57,11 +58,13 @@ def history_reference(position: int, item: TResponseInputItem) -> str:
     return "HISTORY_" + digest((position, item))[:32]
 
 
-async def load_memory(run_id: str, role: str, refs: list[str]) -> dict[str, Any]:
+async def load_memory(
+    run_id: str, role: str, refs: list[str], *, refs_only: bool = False
+) -> dict[str, Any]:
     if not refs:
         return {}
     try:
-        saved, cancelled = await owned_io(_load, run_id, role, refs)
+        saved, cancelled = await owned_io(_load, run_id, role, refs, refs_only)
     except SQLAlchemyError as exc:
         raise ExecutionControlError("Agent memory storage unavailable") from exc
     if cancelled is not None:
@@ -112,15 +115,26 @@ class JournalSession(SessionABC):
             self.pending.append(deepcopy(items))
 
     async def pop_item(self) -> TResponseInputItem | None:
-        # The SDK can unwind its provisional suffix if its own input is rejected.
-        if not self.pending:
+        if self.pending:
+            item = self.pending[-1].pop()
+            if not self.pending[-1]:
+                self.pending.pop()
+            return item
+        if not self.initial:
             return None
-        item = self.pending[-1].pop()
-        if not self.pending[-1]:
-            self.pending.pop()
+        # Mutations to the SDK view do not rewrite immutable Journal batches.
+        turns = self.batches[-1]
+        item = turns[-1].pop()
+        if not turns[-1]:
+            turns.pop()
+        if not turns:
+            self.batches.pop()
+        self.initial.pop()
         return item
 
     async def clear_session(self) -> None:
+        self.initial.clear()
+        self.batches.clear()
         self.pending.clear()
 
     async def save(self, invocation: str) -> str | None:
