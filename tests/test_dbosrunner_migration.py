@@ -244,6 +244,12 @@ def test_drained_domain_run_keeps_its_model_and_operation_receipts(pg_database):
         client.client.cancel_workflow(run_id + suffix)
     with domain_engine().begin() as db:
         data = read_request(run_id, db=db)["data"] | {"version": "dbos-domain-v1"}
+        # A historical request and its authoritative native version must agree.
+        updated = db.execute(
+            text("UPDATE por_dbos.workflow_status SET application_version=:version WHERE workflow_uuid=:run"),
+            {"run": run_id, "version": data["version"]},
+        )
+        assert updated.rowcount == 1
         db.execute(
             text("UPDATE por_domain.requests SET value=:value WHERE id=:run"),
             {"run": run_id, "value": dumps(data)},

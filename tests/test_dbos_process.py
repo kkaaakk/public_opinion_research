@@ -409,7 +409,8 @@ def test_clarification_wait_survives_executor_kill_and_same_run_answer(
         assert result["status"] == "completed" and result["events_complete"]
         assert result["plan"]["locked"] and result["usage"]["tool_calls"] == 2
         assert result["completed_steps"].count("plan_research") == total_rounds + 1
-        assert [s["output"]["version"] for s in steps(run_id, "DBOS.recv")] == versions
+        received = steps(run_id, "DBOS.recv")
+        assert [step["output"]["version"] for step in received] == [*versions, plan["version"]]
         plan_steps = steps(run_id, "por.llm")
         assert len(plan_steps) == total_rounds + 1
         assert plan_steps[:crash_round] == committed
