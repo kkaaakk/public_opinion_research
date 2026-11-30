@@ -22,19 +22,15 @@ from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from agents import Agent, FunctionTool, RunConfig, RunContextWrapper, RunHooks, Runner
-from agents.exceptions import AgentsException
 from agents.items import ModelResponse, TResponseInputItem
-from agents.memory import Session
 from agents.result import RunResult
 from agents.run import CallModelData, ModelInputData
 from agents.tool import Tool
 from agents.tool_context import ToolContext
 from dbos import DBOS
-from dbos import error as dbos_error
 from dbos_openai_agents import DBOSRunner
 
 from open_deep_research.budget import (
-    ModelBudgetExceeded,
     budget_capture,
     budget_from_sdk_usage,
     capture_budget_usage,
@@ -78,10 +74,6 @@ class SDKContextLimitExceeded(RuntimeError):
     """The protected SDK input cannot fit safely after compaction."""
 
 
-class _ReasoningStopped(AgentsException):
-    """End SDK reasoning with the SDK's partial run data for the role report."""
-
-
 @dataclass
 class ObservedToolResult:
     """One native tool call and the execution facts the executor reported."""
@@ -118,8 +110,11 @@ class AgentContext:
     """Business dependencies carried by the SDK's invocation context."""
 
     harness: SDKContextHarness
-    tool_executor: ToolExecutor | None
     assignment: str = ""
+
+    @property
+    def tool_executor(self) -> ToolExecutor | None:
+        return self.harness.tool_executor
 
 
 class SDKContextHooks(RunHooks[AgentContext]):
@@ -245,7 +240,7 @@ CONTEXT_HOOKS = SDKContextHooks()
 class SDKContextHarness:
     """Bind exactly one SDK invocation to one research role and task.
 
-    ToolExecutor owns tool execution, the ``por.agent_tool`` Step and
+    ToolExecutor owns tool execution, the ``por.manager_tool`` Step and
     de-duplication; this harness records what it hands back. Decorated
     FunctionTools bound directly to the SDK remain observable but are never
     presumed successful: their error formatter can hide failures.
@@ -256,26 +251,28 @@ class SDKContextHarness:
         *,
         role: str,
         task_id: str,
-        research_round: int = 1,
         config: Configuration | None = None,
         runtime_config: Mapping[str, Any] | None = None,
         settlement_timeout: float = 30.0,
+        attempt_id: str | None = None,
     ) -> None:
         """Configure one run-local collector for this role invocation."""
         if settlement_timeout <= 0:
             raise ValueError("Settlement timeout must be positive.")
         self.role = str(role)
         self.task_id = str(task_id)
-        self.research_round = max(1, int(research_round or 1))
         self.sdk_run_id = (
             f"SDK_{uuid4().hex}"
             if DBOS.workflow_id is None
             else f"SDK_{DBOS.workflow_id}_{self.role}_{self.task_id}"
         )
+        if attempt_id is not None:
+            self.sdk_run_id += f":{attempt_id}"
         self.settlement_timeout = settlement_timeout
         self.config = config
         self.runtime_config = runtime_config
         self.results: dict[str, ObservedToolResult] = {}
+        self.protected_tool_call_id: str | None = None
         self.model_turn = 0
         self.last_settlement: BatchSettlement | None = None
         self._response_starts: list[str] = []
@@ -296,7 +293,7 @@ class SDKContextHarness:
 
     @property
     def context(self) -> AgentContext:
-        return AgentContext(self, self.tool_executor)
+        return AgentContext(self)
 
     async def _observe(self, kind: str, **metadata: Any) -> None:
         """Send metadata at existing SDK/Harness seams; never send content."""
@@ -311,7 +308,6 @@ class SDKContextHarness:
                     role=self.role,
                     invocation_id=self.sdk_run_id,
                     task_id=self.task_id,
-                    research_round=self.research_round,
                     model_turn=self.model_turn,
                     **metadata,
                 ),
@@ -326,11 +322,19 @@ class SDKContextHarness:
         try:
             with budget_capture() as usage:
                 async def prepare():
+                    scope = stage_context.get()
+                    if scope is not None and scope.name == "manager_research":
+                        # Summarization is optional work ahead of the actual
+                        # Manager turn. Preserve that turn's model allowance.
+                        scope.reserve_report += 1
                     try:
                         result = await self.filter_model_input(data)
                     except BaseException as exc:
                         exc.budget_usage = usage
                         raise
+                    finally:
+                        if scope is not None and scope.name == "manager_research":
+                            scope.reserve_report -= 1
                     return {
                         "model_input": (
                             None
@@ -434,7 +438,7 @@ class SDKContextHarness:
         return True
 
     def restore_tool(self, saved: dict[str, Any]) -> None:
-        """Restore one committed ``por.agent_tool`` record into this collector."""
+        """Restore one committed ``por.manager_tool`` record into this collector."""
         restored = ObservedToolResult(**saved)
         current = self.results.get(restored.tool_call_id)
         if (
@@ -580,9 +584,8 @@ class SDKContextHarness:
             if self.rolling_summary and units
             else data
         )
-        capacity = resolve_context_capacity(
-            config.research_model, config.context_capacity_tokens
-        )
+        model_ref = config.final_report_model if self.role == "report_agent" else config.research_model
+        capacity = resolve_context_capacity(model_ref, config.context_capacity_tokens)
         before = self._estimate(current, agent)
         self.estimated_input_tokens = before
         threshold = config.context_compaction_threshold_ratio
@@ -593,6 +596,10 @@ class SDKContextHarness:
             (turn, unit)
             for turn, unit in active[:-recent]
             if self.can_compact_unit(unit)
+            and not (
+                self.protected_tool_call_id
+                and any(item.get("call_id") == self.protected_tool_call_id for item in unit)
+            )
         ]
         # Metrics only: never log prompts, page text, tool output or credentials.
         diagnostics = {
@@ -652,10 +659,6 @@ class SDKContextHarness:
                     raise ValueError(
                         "Rolling compaction cannot fit the protected request or did not reduce it."
                     )
-            except ModelBudgetExceeded as exc:
-                # The summary's model admission can consume or exhaust the
-                # reasoning allowance. The SDK still owns the original notes.
-                raise _ReasoningStopped(str(exc)) from exc
             except Exception as exc:
                 if is_execution_control_failure(exc):
                     raise
@@ -737,6 +740,8 @@ class SDKContextHarness:
             error_type=error_type,
         )
         self.last_settlement = settlement
+        if not settlement.succeeded and (scope := stage_context.get()):
+            scope.unsettled = True
         await self._observe(
             "harness",
             stage="settlement",
@@ -774,7 +779,6 @@ class SDKContextHarness:
         *,
         run_config: RunConfig | None = None,
         max_turns: int = 10,
-        session: Session | None = None,
     ) -> RunResult:
         """Delegate one invocation to Runner and explicitly settle every exit path."""
         if self._started:
@@ -803,8 +807,6 @@ class SDKContextHarness:
             trace_include_sensitive_data=False,
         )
         runner = DBOSRunner if durable else Runner
-        if durable and session is not None:
-            session = InspectionTranscript(session)
         async with self.invocation():
             return await runner.run(
                 agent,
@@ -813,7 +815,6 @@ class SDKContextHarness:
                 hooks=CONTEXT_HOOKS,
                 run_config=config,
                 max_turns=max_turns,
-                session=session,
             )
 
     @asynccontextmanager
@@ -826,7 +827,6 @@ class SDKContextHarness:
             harness=self,
             role=self.role,
             task_id=self.task_id,
-            research_round=self.research_round,
             invocation_id=self.sdk_run_id,
         )
         identity.__enter__()
@@ -836,13 +836,7 @@ class SDKContextHarness:
             self._closing = True
             settlement = await self._settle_owned("completed")
             if not settlement.succeeded:
-                raise ExecutionControlError(
-                    f"Unsettled SDK tool results: {settlement}"
-                )
-        except dbos_error.DBOSWorkflowConflictIDError:
-            # A replacement execution owns the journal and effects now.
-            self._closing = True
-            raise
+                raise ExecutionControlError("Unsettled SDK tool results")
         except BaseException as exc:
             self._closing = True
             if self._model_started_at is not None:
@@ -854,7 +848,8 @@ class SDKContextHarness:
             if cancelled or is_execution_control_failure(exc):
                 cleanup_token = owned_cleanup.set(True)
             try:
-                await self._settle_owned(reason)
+                if self.last_settlement is None:
+                    await self._settle_owned(reason)
             except BaseException as cleanup_error:
                 if hasattr(exc, "add_note"):
                     exc.add_note(
@@ -883,40 +878,8 @@ class SDKContextHarness:
             identity.__exit__(None, None, None)
 
 
-class InspectionTranscript:
-    """Optional inspection transcript; DBOS, not a previous transcript, resumes.
-
-    Each private invocation starts with empty SDK history. Replacing a transcript
-    is repeatable even across an add_items ACK loss; it never drives execution.
-    """
-
-    def __init__(self, session):
-        self.session = session
-        self.session_id = session.session_id
-        self.items = []
-
-    async def get_items(self, limit=None):
-        return []
-
-    async def add_items(self, items):
-        self.items.extend(items)
-
-        async def save():
-            await self.session.clear_session()
-            await self.session.add_items(self.items)
-
-        await DBOS.run_step_async({"name": "por.sdk_transcript"}, save)
-
-    async def pop_item(self):
-        raise RuntimeError("Durable invocations do not resume from SDK sessions")
-
-    async def clear_session(self):
-        self.items.clear()
-
-
 __all__ = [
     "BatchSettlement",
-    "InspectionTranscript",
     "ObservedToolResult",
     "SDKContextHarness",
     "SDKContextLimitExceeded",

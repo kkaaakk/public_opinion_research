@@ -64,7 +64,7 @@ _INDEXABLE_SUFFIXES = frozenset(
         ".webp",
     }
 )
-_MIN_RUN_MODEL_CALLS = 8
+_MIN_RUN_MODEL_CALLS = 7
 
 
 @dataclass(frozen=True)
@@ -144,7 +144,6 @@ def _check_models(report: PreflightReport, configuration: Configuration) -> None
     """Validate model references, credentials and the execution interface."""
     routes = {
         "research_model": configuration.research_model,
-        "compression_model": configuration.compression_model,
         "final_report_model": configuration.final_report_model,
         "summarization_model": configuration.summarization_model,
         "rolling_compaction_model": configuration.rolling_compaction_model,
@@ -468,14 +467,7 @@ def _check_budget_and_timeouts(
                 ERROR,
                 "budget",
                 f"max_model_calls below {_MIN_RUN_MODEL_CALLS} cannot complete "
-                "the research, analysis, and final report stages.",
-            )
-        if not configuration.reserve_final_report_call:
-            report.add(
-                WARNING,
-                "budget",
-                "reserve_final_report_call is false; research may consume the "
-                "final-report model call.",
+                "planning, evidence collection, report writing and Manager audit.",
             )
 
     run_seconds = float(os.environ.get("RUN_TIMEOUT_SECONDS", "3600"))
@@ -530,10 +522,9 @@ def _check_conflicts(report: PreflightReport, configuration: Configuration) -> N
         )
     if not {"public_signal", "internal_knowledge"} & set(agents):
         report.add(
-            WARNING,
+            ERROR,
             "conflict",
-            "No producer role is enabled; Review and the final report will have "
-            "no fresh evidence.",
+            "Enable at least one evidence specialist for report delivery.",
         )
     sensitive = [
         name

@@ -443,7 +443,6 @@ async def _load_server_tools(
                         domain=spec.domain,
                         effect=effect,
                         apify_actor=apify_actor,
-                        legacy_protected=apify_read,
                     )
                 )
             except Exception:

@@ -62,7 +62,7 @@ def _scope(*, token_limit=True):
                 max_output_tokens=1_000 if token_limit else None,
             ),
             "initial_usage": {},
-            "reserve_report": True,
+            "reserve_report": 0,
         },
     )()
 
@@ -205,3 +205,28 @@ def test_budget_rejection_still_propagates(monkeypatch):
         budget.start_model_attempt(
             _scope(), "workflow", "executor", "call-1", wait_seconds=0
         )
+
+
+def test_model_admission_caps_the_physical_output_and_keeps_delivery_headroom(monkeypatch):
+    engine = _install(monkeypatch)
+    scope = _scope()
+    scope.reserve_report = budget.RESEARCH_RESERVE
+    scope.config = Configuration(
+        budget_enabled=True, max_model_calls=10, max_input_tokens=1024, max_output_tokens=200,
+        context_capacity_tokens=100, research_model_max_tokens=40, final_report_model_max_tokens=60,
+    )
+    actual = {"model_calls": 1, "input_tokens": 500, "output_tokens": 20}
+    monkeypatch.setattr(budget, "model_bill", lambda *_args, **_kwargs: (actual, 0, True))
+    with pytest.raises(budget.DeliveryReserveReached):
+        budget.start_model_attempt(
+            scope, "workflow", "executor", "over-budget",
+            {"input_tokens": 500, "output_tokens": 70}, estimated_input_tokens=225,
+        )
+    assert not engine.transactions[-1].executions
+    identity, cap = budget.start_model_attempt(
+        scope, "workflow", "executor", "admitted",
+        {"input_tokens": 500, "output_tokens": 70}, estimated_input_tokens=224,
+    )
+    assert identity == "admitted" and cap == 40
+    statements = engine.transactions[-1].executions
+    assert len(statements) == 1 and loads(statements[0][1]["reservation"])["output_tokens"] == 40

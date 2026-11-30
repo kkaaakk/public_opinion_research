@@ -32,7 +32,7 @@ def test_native_response_round_trip_preserves_replay_items_and_usage_details():
 
 
 def test_failed_call_replay_retains_context_fallback_and_safe_usage():
-    from open_deep_research.runtime.sdk_runtime import _ReasoningStopped
+    from open_deep_research.budget import ModelBudgetExceeded
 
     value = ModelInvocationError(
         "BadRequestError",
@@ -51,8 +51,8 @@ def test_failed_call_replay_retains_context_fallback_and_safe_usage():
         ModelBudgetExceeded,
     )
     assert isinstance(
-        RunJSON().deserialize(RunJSON().serialize(_ReasoningStopped("budget guard"))),
-        _ReasoningStopped,
+        RunJSON().deserialize('{"__por_reasoning_stop__": "budget guard"}'),
+        ModelBudgetExceeded,
     )
 
 
@@ -200,56 +200,3 @@ def test_retry_preserves_completed_phases_and_prior_calls(steps, expected, monke
     )
     monkeypatch.setattr(dbos_workflow, "native_client", lambda: client)
     assert dbos_workflow.failure_target(status)["start_step"] == expected
-
-
-@pytest.mark.parametrize("failed_step", ["generate_final_report", "research_review"])
-def test_retry_targets_follow_the_owning_workflow(monkeypatch, failed_step):
-    from types import SimpleNamespace
-
-    from open_deep_research.workflow import dbos_workflow
-
-    root = SimpleNamespace(
-        workflow_id="run",
-        name="por.run",
-        completed_at=3,
-        status="ERROR",
-        app_version=dbos_workflow.VERSION,
-    )
-    research = SimpleNamespace(
-        workflow_id="run:research",
-        name="por.research",
-        completed_at=2,
-        parent_workflow_id="run",
-        status="ERROR",
-        app_version=dbos_workflow.VERSION,
-    )
-    client = SimpleNamespace(
-        list_workflows=lambda **kwargs: [research],
-        list_workflow_steps=lambda workflow_id: [
-            {
-                "function_id": 2,
-                "function_name": "DBOS.getResult",
-                "child_workflow_id": research.workflow_id,
-                "error": RuntimeError(),
-            }
-        ]
-        if workflow_id == root.workflow_id
-        else [],
-        get_event=lambda wf_id, *_args: {"step": failed_step}
-        if wf_id == research.workflow_id
-        else None,
-    )
-    monkeypatch.setattr(dbos_workflow, "native_client", lambda: client)
-    monkeypatch.setattr(
-        dbos_workflow,
-        "failure_target",
-        lambda wf, _steps: {
-            "workflow_id": wf.workflow_id,
-            "start_step": 2,
-        },
-    )
-    # Review is a stage inside por.research, so the leaf owns it either way.
-    assert [t["workflow_id"] for t in dbos_workflow.retry_targets("run", root)] == [
-        research.workflow_id,
-        root.workflow_id,
-    ]

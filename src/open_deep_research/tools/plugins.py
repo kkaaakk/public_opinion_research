@@ -91,7 +91,7 @@ class RolePlugins:
     def fingerprint(self) -> str:
         """Identify plugin versions, skill contents and assembled MCP servers.
 
-        ``por.role_tools`` already fences definition changes during recovery;
+        ``por.manager_catalog`` already fences definition changes during recovery;
         including this digest in the ``load_skill`` description means a skill
         edit, plugin version bump or MCP connection change fails closed instead
         of silently changing guidance for a resumed Run. Only servers that were

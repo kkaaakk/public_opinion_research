@@ -23,7 +23,11 @@ class RetiredEngineGuard(importlib.abc.MetaPathFinder):
                 "open_deep_research.workflow.shared",
                 "open_deep_research.models.factory",
             )
-        ):
+        ) or fullname in {
+            "open_deep_research.workflow.python_state",
+            "open_deep_research.workflow.research",
+            "open_deep_research.workflow.state_utils",
+        }:
             raise AssertionError("Retired engine import: " + fullname)
         return None
 
@@ -54,18 +58,20 @@ def main():
         "models.sdk",
         "llm.generation",
         "runtime",
+        "runtime.agent_tool",
         "runtime.business_agent",
         "runtime.sdk_runtime",
         "runtime.sdk_context",
         "runtime.compaction",
+        "runtime.tool_executor",
         "workflow",
         "workflow.dbos_workflow",
         "workflow.dbos_config",
         "workflow.domain_schema",
-        "workflow.python_state",
+        "workflow.transactions",
         "workflow.intake",
+        "workflow.manager",
         "workflow.reporting",
-        "workflow.research",
         "web.server",
         "web.runs",
         "web.durable",

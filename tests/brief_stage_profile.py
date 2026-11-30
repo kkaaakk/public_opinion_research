@@ -1,8 +1,8 @@
 """Measure bounded Plan and Report stages with synthetic inference.
 
 Run with the root locked environment. This measures stage plumbing, NOT provider
-latency, generated report quality, or production token savings. Native end-to-end
-measurements use tests/test_brief_profile.py instead.
+latency, generated report quality, or production token savings. The native end-to-end contracts are in
+tests/test_manager_agent.py.
 """
 
 import argparse
@@ -16,20 +16,21 @@ from pathlib import Path
 import conftest
 import pytest
 from langchain_core.messages import HumanMessage
-from sdk_model_support import install_inference
+from sdk_model_support import install_inference, run_report_model
 from test_research_brief import BRIEF
+from test_role_reports_propagation import make_review, make_state
 
 from open_deep_research.budget import budget_capture
+from open_deep_research.configuration import Configuration
 from open_deep_research.workflow import intake, reporting
 from open_deep_research.workflow.brief import PlanDecision
-from open_deep_research.workflow.python_state import apply_patch
 
 
 def infer(request):
     if request.schema_name == "PlanDecision":
         return PlanDecision(action="ready", questions=[], brief_md=BRIEF)
     assert request.schema_name is None
-    return "FINAL brand recall report, sourced and reviewed"
+    return "# FINAL brand recall report\nSourced and reviewed.\n\n## Response\nVerify the recall timeline."
 
 
 async def measure(kind):
@@ -42,43 +43,32 @@ async def measure(kind):
             "max_model_calls": 100,
         }
     }
-    state = {
-        "messages": [
-            HumanMessage(
-                content="Investigate Brand recall, last 30 days; distinguish facts from allegations."
-            )
-        ],
-        "workflow": {"brief": BRIEF},
-        "agents": {
-            role: {
-                "report": "Verified claim E1, source https://example.org; uncertainty remains."
-            }
-            for role in (
-                "public_signal",
-                "internal_knowledge",
-                "risk_assessment",
-                "response_strategy",
-            )
-        },
-    }
     start = time.perf_counter()
-    with budget_capture():
+    with budget_capture() as usage:
         if kind == "plan":
-            apply_patch(
-                state,
-                (await intake.plan_research(state, cfg))["patch"],
-                source="plan_research",
+            await intake.plan_research(
+                [
+                    HumanMessage(
+                        content="Investigate Brand recall, last 30 days; distinguish facts from allegations."
+                    )
+                ],
+                cfg,
+                {},
             )
         else:
-            apply_patch(
+            state = make_state()
+            prompt, _ = reporting.report_input(
                 state,
-                await reporting.generate_final_report(state, cfg),
-                source="generate_final_report",
+                make_review(state),
+                None,
+                Configuration.from_runnable_config(cfg),
+                {},
             )
-    return dict(
-        seconds=time.perf_counter() - start,
-        usage=state.get("runtime", {}).get("budget", {}),
-    )
+            report = await run_report_model(
+                cfg["configurable"]["final_report_model"], prompt=prompt
+            )
+            reporting.validate_report(report.final_output)
+    return dict(seconds=time.perf_counter() - start, usage=usage)
 
 
 def main():

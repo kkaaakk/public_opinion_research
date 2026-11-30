@@ -139,7 +139,7 @@ def request_payload(
         if org_context is not None
         else (configuration.organization_context or ""),
         "rag_enabled": configuration.rag_enabled,
-        "require_approval": configuration.allow_plan_feedback,
+        "require_approval": True,
         "allow_clarification": configuration.allow_clarification,
     }
 
@@ -148,7 +148,6 @@ def config_summary(configuration: Configuration) -> dict[str, Any]:
     """Return the effective, non-sensitive settings printed by ``por doctor``."""
     return {
         "research_model": configuration.research_model,
-        "compression_model": configuration.compression_model,
         "final_report_model": configuration.final_report_model,
         "summarization_model": configuration.summarization_model,
         "rolling_compaction_model": configuration.rolling_compaction_model,
@@ -156,13 +155,13 @@ def config_summary(configuration: Configuration) -> dict[str, Any]:
         "rag_vision_model": configuration.rag_vision_model,
         "enabled_business_agents": list(configuration.enabled_business_agents or []),
         "enabled_plugins": list(configuration.enabled_plugins or []),
-        "max_research_rounds": configuration.max_research_rounds,
-        "max_react_tool_calls": configuration.max_react_tool_calls,
+        "manager_max_turns": configuration.manager_max_turns,
+        "specialist_max_turns": configuration.specialist_max_turns,
         "search_api": configuration.search_api.value,
         "retrieval_mode": configuration.retrieval_mode.value,
         "rag_enabled": configuration.rag_enabled,
         "allow_clarification": configuration.allow_clarification,
-        "allow_plan_feedback": configuration.allow_plan_feedback,
+        "require_approval": True,
         "tracing_enabled": configuration.tracing_enabled,
         "tracing_scope": "process",
         "budget_enabled": configuration.budget_enabled,

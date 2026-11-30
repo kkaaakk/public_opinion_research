@@ -11,7 +11,6 @@ from test_sdk_runtime import TOKENS, _runtime, _tool
 
 from open_deep_research.budget import ModelBudgetExceeded
 from open_deep_research.configuration import Configuration
-from open_deep_research.runtime import tool_executor
 from open_deep_research.runtime.sdk_context import (
     CONTEXT_HOOKS,
     NOT_INVOKED,
@@ -19,7 +18,7 @@ from open_deep_research.runtime.sdk_context import (
     ObservedToolResult,
     SDKContextHarness,
 )
-from open_deep_research.runtime.sdk_runtime import _RunBudget
+from open_deep_research.runtime.sdk_runtime import RunBudget
 from open_deep_research.runtime.tool_executor import ToolExecutor
 from open_deep_research.tools import register_tool
 from open_deep_research.tools.manager import ToolManager
@@ -33,14 +32,14 @@ def _executor(tool, name="search", domain="web_search"):
         frozenset({domain}),
         Configuration(research_model="openai:fixture"),
         {},
-        _RunBudget(initial={}),
+        RunBudget(initial={}),
         {name: tool},
     )
 
 
 def _harness(**kwargs):
     return SDKContextHarness(
-        role="public_signal", task_id="task-1", research_round=1, **kwargs
+        role="public_signal", task_id="task-1", **kwargs
     )
 
 
@@ -271,47 +270,6 @@ def test_observation_announced_during_settlement_is_born_terminal():
     assert asyncio.run(harness.settle("exception")).succeeded
 
 
-def test_cancelled_tool_step_closes_its_record_without_running_the_body(monkeypatch):
-    """A Step cancelled before the body ran leaves no live record and no usage."""
-    harness = _harness()
-    ran = []
-
-    async def body(query: str = ""):
-        ran.append(query)
-        return "unexpected"
-
-    tool = register_tool(
-        function_tool(
-            body, name_override="search", strict_mode=True, failure_error_function=None
-        ),
-        domain="web_search",
-        effect="read",
-    )
-    executor = _executor(tool)
-    harness.tool_executor = executor
-
-    async def cancelled_step(options, step):
-        assert options["name"] == "por.agent_tool"
-        raise asyncio.CancelledError()
-
-    monkeypatch.setattr(tool_executor, "native_step_available", lambda: True)
-    monkeypatch.setattr(tool_executor.DBOS, "run_step_async", cancelled_step)
-
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(
-            executor.invoke(tool.sdk_tool, _tool_context(harness, "call-1"), '{"query":"q"}')
-        )
-
-    assert ran == []
-    record = harness.results["call-1"]
-    assert (record.status, record.observation, record.error_type) == (
-        "cancelled",
-        None,
-        "CancelledError",
-    )
-    assert asyncio.run(harness.settle("cancelled")).succeeded
-
-
 @pytest.mark.parametrize("attempt", range(20))
 def test_parallel_failing_tool_settles_every_record_terminal(attempt):
     """Repeat the sibling race: no record may stay live, no allowance is refunded."""
@@ -351,7 +309,7 @@ def test_parallel_failing_tool_settles_every_record_terminal(attempt):
     } == {"call-blocked": "cancelled", "call-failing": "failed"}
     assert harness.results["call-blocked"].error_type == "CancelledError"
     # Both calls were admitted before either body ran, so neither is refunded.
-    assert caught.value.budget_usage["tool_calls"] == 2
+    assert runtime.budget.delta["tool_calls"] == 2
 
 
 def test_runner_rejects_handoffs_and_tool_guardrails():

@@ -13,7 +13,7 @@
 
 ## 1. 模块定位
 
-`tools/registry.py` 装配 SDK FunctionTool 声明和已配置的 MCP 工具。`tools/manager.py:ToolManager` 是四个业务角色唯一的装配入口：`discover()` 收集本地工具、全局 MCP 与插件工具，证明它们是 `BusinessTool` 声明、名称唯一且领域获准，再按角色领域筛选；`bind()` 把筛选结果交给该 Run 的 `ToolExecutor`。`runtime/business_agent.py:_business_agent_tools` 只是 `ToolManager.discover()` 的入口，`por.role_tools` 仍在 Executor 创建前持久化并校验目录。`SDKAgentRuntime` 不再做第二次类型/重名/领域校验，只把已准入列表转成执行器需要的按名索引。
+`ToolManager.discover()` 装配本地工具、全局 MCP 和插件，检查声明类型、名称与领域。`por.manager_catalog` 冻结模型可见的条目及 effect，恢复时重建并核对目录。`ToolManager.bind()` 通过 SDK 的 `ToolContext` 取得该次调用的 Executor。
 
 普通 Python 工具用 `tools/__init__.py:business_tool` 声明：它调用官方 `@function_tool` 生成名称、描述、JSON Schema、参数校验和默认值，并自动把业务函数交给 `ToolExecutor.execute`，业务函数不再显式编排执行器。`register_tool` 仍可为已有声明只附加 domain、effect 与取消排空策略。MCP 工具由官方 `MCPServerStdio` / `MCPServerStreamableHttp` 与 `MCPUtil.to_function_tool()` 生成同等声明，并进入同一执行层。
 
@@ -178,39 +178,17 @@ class MCPConfig(BaseModel):
 - 对 MCP `interaction required` 错误做用户友好包装。
 - 连接失败时返回空工具列表，不中断主流程。
 
-业务路径使用 SDK 原生 MCP 声明取得服务方 Schema、协议状态和结构化结果。`mcp/tool_wrapper.py` 将文本、`structuredContent`、`isError`、超时和断连映射到现有执行契约；非文本多模态结果会被明确拒绝。SDK 的 `Agent.mcp_servers` 会由 Runner 直接发现并调用 MCP 工具，跳过当前的工具预算、`por.agent_tool` 和 operations 回执接缝，因此业务 Agent 不直接使用该入口。 [Agents SDK 0.24.0 MCP 实现](https://github.com/openai/openai-agents-python/blob/v0.24.0/src/agents/mcp/util.py)
+业务路径使用 SDK 原生 MCP 声明取得服务方 Schema、协议状态和结构化结果。`mcp/tool_wrapper.py` 将文本、`structuredContent`、`isError`、超时和断连映射到现有执行契约；非文本多模态结果会被明确拒绝。SDK 的 `Agent.mcp_servers` 会由 Runner 直接发现并调用 MCP 工具，跳过当前的工具预算、专业 ToolExecutor 和 Operations 回执，因此业务 Agent 不直接使用该入口。 [Agents SDK 0.24.0 MCP 实现](https://github.com/openai/openai-agents-python/blob/v0.24.0/src/agents/mcp/util.py)
 
 ## 6. 业务 Agent 中的工具执行
 
-1. `por.role_tools` 保存模型可见目录及 effect。恢复时核对名称、描述、Schema、领域和 effect。Apify 托管服务中已验证的只读查询兼容原来的 `protected` 声明。已提交的结果由 DBOS 重放。 [版本切换](dbos-deployment.md#应用版本切换)
-2. `ToolManager.bind()` 把 `BusinessTool.sdk_tool` 交给 `ToolExecutor.bind`，只替换 `on_invoke_tool`；名称、描述、Schema 和严格模式保持 SDK 声明原样。MCP 工具与本地工具一样以 `BusinessTool` 装配，其声明来自 `MCPUtil.to_function_tool()`。DBOSRunner 在 Workflow 内调用 SDK，`ToolExecutor` 直接调度 `por.agent_tool` 并保持其结果格式。
-3. `ToolExecutor` 在等待前检查权限和预占预算。普通 Python 工具由 SDK 验参和应用默认值；MCP 工具在 `mcp/tool_wrapper.py` 中用服务端原始 `inputSchema` 通过 `jsonschema` 验参。两类参数错误都作为普通工具结果返回模型，不进入 `operations`，不发起外部请求。预算预占之后才进入业务函数及外部效果边界。
-4. 工具 effect 为 `read`、`idempotent` 或 `protected`。未知 effect 使用 `protected`。受保护工具以 Workflow ID、工具名和原生 Tool Call ID 生成操作键，先登记 `operations`，后提交回执；业务函数在登记之后才读取带 `operation_id` 的调用配置。`idempotent` 工具不写回执，调用配置携带同一个派生值作为 `idempotency_key`。
-5. `ToolExecutor` 以 Tool Call ID 共享在途结果，并在取消时等待已启动的同步工具及其回执。已提交的 Step 恢复原输出、状态、工具身份、操作 ID 和局部用量；Harness 只接收恢复后的记录。成功结果由 Harness 记录并保留在 SDK 会话历史中。 [执行架构](agent-loop.md) · [DBOS Step](https://docs.dbos.dev/python/tutorials/step-tutorial)
+1. Manager 的 SDK `Agent.as_tool()` 回调在 `por.manager_tool` Step 内启动独立的专业 Context 与 Executor。SDK 的原生 Runner 管理子模型、业务工具并行、参数和输出。
+2. `ToolExecutor.invoke` 复检领域，原子登记预算，委托 SDK 验参。`execute` 在真正调用受保护工具前取得 Operation，结算实际结果。相同 SDK 调用 ID 在单次尝试内去重。
+3. Manager Tool Step 提交时保留结构化输出及预算增量。重放时恢复结果与 State，不运行子 Hooks 或调用供应商。子工具和子模型没有独立检查点。
+4. 未提交的专业 Step 重新推理并按实际尝试记账。外部身份含根 Run、Manager Step、工具名、规范参数和同参数的出现序号。序号区分合法重复请求，实际尝试 ID 区分账单。对已有 Apify 回执执行只读查询，直到核对完才允许发出不同的保护操作。
+5. 已确认未发出的 Operation 可以重新认领。旧返回无可再查询结果、或外部效果仍未知且无回执时停止。应用保存原始回执用于核对。 [恢复边界](dbos-deployment.md#故障恢复和用户重试)
 
-### 观察记录的终态
-
-Harness 只有两类记录会停留在 `running`：执行器已进入、工具体仍在执行中的调用；以及 SDK 钩子已观察但从未交给 `ToolExecutor` 的调用。第六轮补齐了第二类的终态规则：
-
-- `ToolExecutor._perform` 进入即标记「该调用可能执行工具体」，此后它的记录只能由 `_perform` 自己收敛，结算不再代写。
-- `por.agent_tool` Step 在进入工具体之前被取消或失败时，执行器立即把该记录落为 `cancelled` 并携带真实错误类型：工具体没跑，因此没有结果、没有额度、没有外部效果。
-- `settle()` 排空后，把仍未进入执行器的 `running` 记录统一收敛为 `cancelled`（`error_type="NotInvoked"`）。这类记录没有工具体、额度或外部效果，重放时重新派生。退出结算是进程内的普通异步处理，不是 DBOS Step。
-- 结算开始后 SDK 迟到的 `on_tool_start` 不再制造新的 `running` 记录：结算边界之后被观察的调用只能天生终态。
-
-因此 `BatchSettlement.succeeded` 的含义是「每一个已观察到的工具调用都已到达终态」，而不是「全部成功」；被取消的兄弟工具计入终态、不计入成功。已进入执行器但未在排空超时内结束的调用仍保持 `running`，结算判为未解决，Run 按 `ExecutionControlError` 停止而不是冒充成功。
-
-### 未提交 Step 的恢复
-
-`por.agent_tool` 已提交时直接重放结果，不执行业务函数。Step 未提交时按 effect 处理：
-
-- `read` / `idempotent`：重新执行。`tool_calls` 只有一行，额度不重复扣；`ToolExecutor` 追加一条 `budget_warnings`，说明供应商可能收到两次请求。
-- `protected`：已有操作记录时，只有证实尚未执行才允许启动原调用。Apify 专属 Actor 工具（`username--actor-name`）或通用 `call-actor` 保留服务端的 Actor Run ID，通过 `get-actor-run` 查询原任务，再用 `get-dataset-items` 读取原 Dataset。服务方明确证明请求在启动前被拒绝（输入校验失败、Actor 不存在）时，Operation 结算为 `not_executed`，错误返回模型；其余无法验证的情况保留 `unknown` 并 fail closed。 [Apify MCP](https://github.com/apify/apify-mcp-server)
-
-外部请求已发出、`por.agent_tool` 尚未提交时崩溃，是唯一无法用现有表消除的重复调用窗口；本轮不新增结果缓存表或分布式事务。完整分析见 [工具执行层与恢复审计](../audits/tool-execution-recovery.md)。
-
-普通工具失败形成与调用配对的错误输出，供模型继续处理。取消和执行控制故障沿原生执行链传播。
-
-带 `effect` 的目录从 `dbos-events-v1` 起写入；旧 Executor 的在途 Run 由其原始发行版排空，当前目录围栏不再为更早的目录格式保留分支。
+SDK 取消可以早于业务收尾。Context Harness 关闭新准入，等待已实际进入 Executor 的 Future，在宽限内结算。SDK 已宣布而未进入执行器的调用终态为取消。具有未确认效果的退出标为未决。
 
 ## 7. Budget Guard 对工具的影响
 

@@ -20,8 +20,6 @@ from open_deep_research.llm.errors import ModelInvocationError
 from open_deep_research.state import (
     ClarifyWithUser,
     ResearchQuestion,
-    ResearchReview,
-    ResearchTask,
     Summary,
 )
 from open_deep_research.workflow.brief import BriefRevision, PlanDecision
@@ -31,8 +29,6 @@ TERMINAL = frozenset({"completed", "failed", "cancelled", "interrupted"})
 _MODELS = {
     c.__name__: c
     for c in (
-        ResearchReview,
-        ResearchTask,
         ClarifyWithUser,
         ResearchQuestion,
         Summary,
@@ -61,20 +57,15 @@ def _json_default(value: Any) -> Any:
             )
         }
     if isinstance(value, BaseException):
-        from open_deep_research.runtime.sdk_context import (
-            SDKContextLimitExceeded,
-            _ReasoningStopped,
-        )
+        from open_deep_research.runtime.sdk_context import SDKContextLimitExceeded
 
-        if isinstance(value, _ReasoningStopped):
-            return {
-                "__por_reasoning_stop__": str(value),
-                "budget_usage": getattr(value, "budget_usage", {}),
-            }
+        reserve = getattr(value, "model_reserve", None)
+        admission = {"model_reserve": reserve} if reserve is not None else {}
         if isinstance(value, SDKContextLimitExceeded):
             return {
                 "__por_context_limit__": str(value),
                 "budget_usage": getattr(value, "budget_usage", {}),
+                **admission,
             }
         if isinstance(value, ModelInvocationError):
             return {
@@ -82,7 +73,8 @@ def _json_default(value: Any) -> Any:
                     "error_type": value.error_type,
                     "context_limit": value.context_limit,
                     "budget_usage": value.budget_usage,
-                }
+                },
+                **admission,
             }
         from open_deep_research.budget import ModelBudgetExceeded
         from open_deep_research.workflow.execution import persisted_control_error
@@ -95,10 +87,12 @@ def _json_default(value: Any) -> Any:
                 ),
                 "budget_usage": getattr(value, "budget_usage", getattr(control, "budget_usage", {})),
                 "unknown_outcome": getattr(control, "unknown_outcome", False),
+                **admission,
             }
         return {
             "__dbos_error__": type(value).__name__,
             "budget_usage": getattr(value, "budget_usage", {}),
+            **admission,
         }
     if isinstance(value, BaseMessage):
         return {"__p4_message__": message_to_dict(value)}
@@ -120,20 +114,18 @@ def loads(value: str) -> Any:
 
     def restore(item):
         if "__por_reasoning_stop__" in item:
-            from open_deep_research.runtime.sdk_context import _ReasoningStopped
+            from open_deep_research.budget import ModelBudgetExceeded
 
-            error = _ReasoningStopped(item["__por_reasoning_stop__"])
+            error = ModelBudgetExceeded(item["__por_reasoning_stop__"])
             error.budget_usage = item.get("budget_usage", {})
-            return error
-        if "__por_context_limit__" in item:
+        elif "__por_context_limit__" in item:
             from open_deep_research.runtime.sdk_context import SDKContextLimitExceeded
 
             error = SDKContextLimitExceeded(item["__por_context_limit__"])
             error.budget_usage = item["budget_usage"]
-            return error
-        if "__por_model_error__" in item:
-            return ModelInvocationError(**item["__por_model_error__"])
-        if "__por_control_error__" in item:
+        elif "__por_model_error__" in item:
+            error = ModelInvocationError(**item["__por_model_error__"])
+        elif "__por_control_error__" in item:
             from open_deep_research.budget import ModelBudgetExceeded
             from open_deep_research.workflow.execution import ExecutionControlError
 
@@ -144,18 +136,23 @@ def loads(value: str) -> Any:
             error = cls(item["__por_control_error__"])
             error.budget_usage = item["budget_usage"]
             error.unknown_outcome = item.get("unknown_outcome", False)
-            return error
-        if "__por_sdk_response__" in item:
-            return _SDK_RESPONSE.validate_python(item["__por_sdk_response__"])
-        if "__dbos_error__" in item:
+        elif "__dbos_error__" in item:
             error = RuntimeError(item["__dbos_error__"])
             error.budget_usage = item.get("budget_usage", {})
-            return error
-        if "__p4_message__" in item:
+        elif "__por_sdk_response__" in item:
+            return _SDK_RESPONSE.validate_python(item["__por_sdk_response__"])
+        elif "__p4_message__" in item:
             return messages_from_dict([item["__p4_message__"]])[0]
-        if item.get("__p4_model__") in _MODELS:
+        elif item.get("__p4_model__") in {"ResearchReview", "ResearchTask"}:
+            # Old journal artifacts remain readable with all their original fields.
+            return item["value"]
+        elif item.get("__p4_model__") in _MODELS:
             return _MODELS[item["__p4_model__"]].model_validate(item["value"])
-        return item
+        else:
+            return item
+        if "model_reserve" in item:
+            error.model_reserve = item["model_reserve"]
+        return error
 
     return json.loads(value, object_hook=restore)
 
@@ -333,9 +330,18 @@ def finalizer_id(run_id, generation=0):
 
 
 def result_budget(result):
+    if "budget" in result:
+        return result["budget"]
     if role := result.get("research_result"):
         return role["budget_delta"]
     return result.get("patch", {}).get("runtime", {}).get("budget", {})
+
+
+def initial_budget(data):
+    """Read the frozen admission allowance from current or historical requests."""
+    if "initial_budget" in data:
+        return data["initial_budget"]
+    return data.get("initial", {}).get("runtime", {}).get("budget", {})
 
 
 def stage_budget(result):

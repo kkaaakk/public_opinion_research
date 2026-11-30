@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 
 from open_deep_research.config_file import frozen_config, load_configuration
 from open_deep_research.configuration import Configuration, RetrievalMode
-from open_deep_research.runtime import business_agent
 from open_deep_research.tools.registry import get_retrieval_tools
 from open_deep_research.web import runs, server
 
@@ -89,8 +88,6 @@ def test_topic_only_request_creates_a_run_with_the_requested_rag_switch(
     assert ("internal_knowledge" in frozen.enabled_business_agents) is expected
     assert set(frozen.enabled_business_agents) == {
         "public_signal",
-        "risk_assessment",
-        "response_strategy",
     } | ({"internal_knowledge"} if expected else set())
     # 服务端 config.yaml 打开 RAG 时，Web 默认仍必须关闭本次 Run 的 RAG。
     assert load_configuration().rag_enabled is True
@@ -193,32 +190,3 @@ def test_event_subscription_streams_the_durable_events(monkeypatch):
         if line.startswith("data: ")
     ]
     assert delivered == store.events
-
-
-def test_disabled_role_still_returns_no_patch(monkeypatch):
-    from langchain_core.messages import HumanMessage
-
-    async def unexpected_tools(*args):
-        raise AssertionError("disabled internal agent must not initialize tools")
-
-    monkeypatch.setattr(business_agent, "_business_agent_tools", unexpected_tools)
-    state = {"messages": [HumanMessage(content="brand")]}
-    config = {
-        "configurable": {
-            "enabled_business_agents": [
-                "public_signal",
-                "risk_assessment",
-                "response_strategy",
-            ]
-        }
-    }
-    assert (
-        asyncio.run(
-            business_agent.run_business_agent(
-                role="internal_knowledge",
-                state=state,
-                config=config,
-            )
-        )
-        == {}
-    )

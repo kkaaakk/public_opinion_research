@@ -9,29 +9,14 @@ Covers:
 5. State: no ConductResearch or general-mode state fields
 """
 
-import ast
-from pathlib import Path
 
 import pytest
 
 from open_deep_research.configuration import Configuration
 from open_deep_research.state import (
-    DeepResearchState,
     ResearchQuestion,
+    RunState,
 )
-from open_deep_research.workflow import dbos_workflow
-
-
-def business_functions():
-    tree = ast.parse(Path(dbos_workflow.__file__).read_text(encoding="utf-8"))
-    return {
-        node.attr
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Attribute)
-        and isinstance(node.value, ast.Name)
-        and node.value.id in {"intake", "reporting", "research"}
-    }
-
 
 # ── 1. Unique mode tests ──────────────────────────────────────────────
 
@@ -66,14 +51,14 @@ class TestUniqueMode:
 
     # 验证业务角色类型不包含旧通用研究角色。
     def test_general_research_not_in_business_agent_role(self):
-        """BusinessAgentRole no longer contains general_research."""
-        from open_deep_research.state import BusinessAgentRole
+        """ResearchRole no longer contains general_research."""
+        from open_deep_research.state import ResearchRole
 
         # Literal type — extract allowed values
-        allowed = set(BusinessAgentRole.__args__)
+        allowed = set(ResearchRole.__args__)
         assert "general_research" not in allowed
         assert "public_signal" in allowed
-        assert "risk_assessment" in allowed
+        assert allowed == {"public_signal", "internal_knowledge"}
 
     # 验证启用角色列表不再包含通用研究角色。
     def test_enabled_agents_no_general_research(self):
@@ -86,61 +71,6 @@ class TestUniqueMode:
 
 
 # 检查单一业务流程的节点和复核拓扑。
-class TestGraphStructure:
-    """Native business topology preserves the single public-opinion workflow."""
-
-    def test_no_standalone_supervisor_node(self):
-        assert "supervisor" not in business_functions()
-        assert "research_review" in business_functions()
-
-    def test_no_standalone_researcher_node(self):
-        assert "researcher" not in business_functions()
-
-    def test_no_mode_router(self):
-        assert not any("route" in name for name in business_functions())
-
-    def test_no_general_mode_conditional_branching(self):
-        source = Path("src/open_deep_research/workflow/dbos_workflow.py").read_text(
-            encoding="utf-8"
-        )
-        assert "business_scenario" not in source
-        assert source.count("await reporting.generate_final_report(") == 1
-
-    def test_public_opinion_nodes_exist(self):
-        assert {
-            "enrich_query_images",
-            "plan_research",
-            "revise_brief",
-            "generate_final_report",
-            "research_review",
-            "risk_assessment",
-            "response_strategy",
-        } <= business_functions()
-        assert {
-            "section_plan_step",
-            "section_writer",
-            "write_final_sections",
-            "compile_final_report",
-            "_fallback_report_generation",
-        }.isdisjoint(business_functions())
-
-    def test_research_phase_is_the_only_public_opinion_wrapper(self):
-        from open_deep_research.workflow.dbos_workflow import research_workflow
-
-        assert callable(research_workflow)
-        assert not any(name.endswith("_supervisor") for name in business_functions())
-
-    def test_public_opinion_agent_topology_has_dynamic_research_review(self):
-        source = Path("src/open_deep_research/workflow/dbos_workflow.py").read_text(
-            encoding="utf-8"
-        )
-        assert "for role in RESEARCH_ROLES:" in source
-        assert "packets = await review_round(run_id, state, config, round_)" in source
-        assert "research.risk_assessment" in source
-        assert "research.response_strategy" in source
-        assert "dispatch_followup_research" not in source
-
-
 # ── 3. Configuration tests ────────────────────────────────────────────
 
 
@@ -179,12 +109,16 @@ class TestConfigurationNoMode:
         assert not hasattr(config, "max_researcher_iterations")
         assert not hasattr(config, "max_concurrent_research_units")
 
-    # 验证补充研究轮数仍有安全上限配置。
-    def test_dynamic_research_round_safety_setting(self):
-        """Dynamic research defaults to two rounds and rejects non-positive limits."""
-        assert Configuration().max_research_rounds == 2
-        with pytest.raises(ValueError, match="max_research_rounds"):
-            Configuration(max_research_rounds=0)
+    @pytest.mark.parametrize("key", ["manager_max_turns", "specialist_max_turns"])
+    def test_sdk_turn_limits_are_positive(self, key):
+        assert getattr(Configuration(), key) == 10
+        with pytest.raises(ValueError, match=key):
+            Configuration(**{key: 0})
+
+    @pytest.mark.parametrize("key", ["max_research_rounds", "max_react_tool_calls"])
+    def test_fixed_research_round_options_are_retired(self, key):
+        with pytest.raises(ValueError, match=key):
+            Configuration(**{key: 2})
 
 
 # ── 4. State tests ────────────────────────────────────────────────────
@@ -225,13 +159,13 @@ class TestStateCleanup:
     # 验证主状态不再携带旧 relevant_domains 字段。
     def test_agent_state_no_relevant_domains(self):
         """The state schema should not have a relevant_domains field."""
-        annotations = DeepResearchState.__annotations__
+        annotations = RunState.__annotations__
         assert "relevant_domains" not in annotations
 
     # 验证主状态不再保存 supervisor 消息通道。
     def test_agent_state_has_no_supervisor_messages(self):
         """The state schema should not retain a supervisor message channel."""
-        assert "supervisor_messages" not in DeepResearchState.__annotations__
+        assert "supervisor_messages" not in RunState.__annotations__
 
     # 验证结构化研究问题不再返回领域分类。
     def test_research_question_no_relevant_domains(self):
@@ -270,7 +204,7 @@ class TestPromptsCleanup:
 
     # 验证舆情提示词属于各角色规范。
     def test_public_opinion_prompts_are_agent_owned(self):
-        """The live public-opinion prompts are owned by the four agent specs."""
+        """The agents own the live public-opinion prompts."""
         import open_deep_research.prompts as prompts_module
 
         assert not hasattr(prompts_module, "public_opinion_supervisor_prompt")
@@ -279,12 +213,10 @@ class TestPromptsCleanup:
 
     # 验证需求转换提示词不再执行工具领域分类。
     def test_transform_prompt_no_domain_classifier(self):
-        """transform_messages_into_research_topic_prompt should not reference domain_classifier_section."""
+        """The retired topic-transformation model prompt is gone."""
         import open_deep_research.prompts as prompts_module
 
-        prompt = prompts_module.transform_messages_into_research_topic_prompt
-        assert "{domain_classifier_section}" not in prompt
-        assert "relevant_domains" not in prompt
+        assert not hasattr(prompts_module, "transform_messages_into_research_topic_prompt")
 
 
 # ── 6. MCP domain filter tests ────────────────────────────────────────

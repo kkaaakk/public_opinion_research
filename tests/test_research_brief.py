@@ -48,15 +48,11 @@ def ask():
 def test_one_plan_model_request_and_actual_usage(monkeypatch, decision):
     install_sequence(monkeypatch, Reply(decision, 4, 2))
     with budget_capture() as usage:
-        result = asyncio.run(
-            intake.plan_research(
-                {"messages": [HumanMessage(content="Brand recall")]}, CFG
-            )
+        result, delta = asyncio.run(
+            intake.plan_research([HumanMessage(content="Brand recall")], CFG, {})
         )
-    assert result["decision"] == decision
-    assert (
-        usage["model_calls"] == result["patch"]["runtime"]["budget"]["model_calls"] == 1
-    )
+    assert result.model_dump() == decision
+    assert usage["model_calls"] == delta["model_calls"] == 1
     assert usage["total_tokens"] == 6
 
 
@@ -75,11 +71,11 @@ def test_overlimit_compacts_at_most_once_without_truncating(monkeypatch, second,
     )
     with budget_capture() as usage:
         if valid:
-            result = asyncio.run(intake.plan_research({}, CFG))
-            assert result["patch"]["workflow"]["brief"] == BRIEF
+            result, _ = asyncio.run(intake.plan_research([], CFG, {}))
+            assert result.brief_md == BRIEF
         else:
             with pytest.raises(ValueError, match="after one compaction"):
-                asyncio.run(intake.plan_research({}, CFG))
+                asyncio.run(intake.plan_research([], CFG, {}))
     assert usage["model_calls"] == 2 and usage["total_tokens"] == 12
 
 
@@ -107,7 +103,7 @@ def test_no_further_questions_after_limit_skip_or_disabled(
     cfg = {"configurable": {**CFG["configurable"], "allow_clarification": allowed}}
     install_sequence(monkeypatch, Reply(ask(), 4, 2))
     with pytest.raises(ValueError, match="disabled, skipped or at the round limit"):
-        asyncio.run(intake.plan_research(state, cfg))
+        asyncio.run(intake.plan_research(state["messages"], cfg, {}))
 
 
 @pytest.mark.parametrize(
@@ -154,50 +150,11 @@ def test_choices_and_skip_are_validated():
         PlanQuestion(id="q", text=" ", kind="text", options=[])
 
 
-@pytest.mark.parametrize("with_evidence", [True, False])
-def test_report_is_one_call_includes_entire_brief_and_role_evidence(
-    monkeypatch, with_evidence
-):
-    requests = install_sequence(
-        monkeypatch,
-        Reply(
-            "# Report\nQuestion answered with source https://example.org and evidence E1",
-            4,
-            2,
-        ),
-    )
-    state = {
-        "workflow": {"brief": BRIEF},
-        "agents": {
-            role: {"report": role + " evidence E1 https://example.org"}
-            for role in (
-                "public_signal",
-                "internal_knowledge",
-                "risk_assessment",
-                "response_strategy",
-            )
-        }
-        if with_evidence
-        else {},
-    }
-    original = deepcopy(state)
-    with budget_capture() as usage:
-        result = asyncio.run(reporting.generate_final_report(state, CFG))
-    assert usage["model_calls"] == 1 and usage["total_tokens"] == 6
-    assert "# Report" in result["report"]["final"] and state == original
-    assert "Completion criteria" in requests[0].prompt
-    assert (
-        ("risk_assessment evidence" in requests[0].prompt)
-        if with_evidence
-        else ("No evidence was collected" in requests[0].prompt)
-    )
-
-
 def test_invalid_model_decision_is_a_billed_failure(monkeypatch):
     install_sequence(monkeypatch, Reply(ready("not Markdown"), 4, 2))
     with budget_capture() as usage:
         with pytest.raises(Exception):
-            asyncio.run(intake.plan_research({}, CFG))
+            asyncio.run(intake.plan_research([], CFG, {}))
     assert usage["model_calls"] == 1 and usage["total_tokens"] == 6
 
 
@@ -211,7 +168,7 @@ def test_brief_compaction_cannot_ask_for_clarification(monkeypatch):
         budget_capture() as usage,
         pytest.raises(ValueError, match="compaction must return ready"),
     ):
-        asyncio.run(intake.plan_research({}, CFG))
+        asyncio.run(intake.plan_research([], CFG, {}))
     assert usage["model_calls"] == 2
 
 
@@ -225,7 +182,7 @@ def test_invalid_compaction_cannot_hide_extra_structured_retries(monkeypatch):
     cfg["configurable"]["max_structured_output_retries"] = 3
     with budget_capture() as usage:
         with pytest.raises(Exception):
-            asyncio.run(intake.plan_research({}, cfg))
+            asyncio.run(intake.plan_research([], cfg, {}))
     assert usage["model_calls"] == 2 and usage["total_tokens"] == 12
 
 
@@ -251,14 +208,11 @@ def test_revision_uses_current_brief_context_and_independent_compaction(
         ],
     }
     with budget_capture() as usage:
-        result = asyncio.run(intake.revise_brief(state, CFG, feedback=feedback))
-    assert result["revision_error"] is None
-    assert result["patch"]["workflow"]["brief"] == changed
-    assert (
-        result["patch"]["runtime"]["budget"]["model_calls"]
-        == usage["model_calls"]
-        == 1 + compact
-    )
+        brief, error, delta = asyncio.run(
+            intake.revise_brief(BRIEF, state["messages"], CFG, {}, feedback=feedback)
+        )
+    assert error is None and brief == changed
+    assert delta["model_calls"] == usage["model_calls"] == 1 + compact
     for request in requests:
         prompt = request.messages
         assert prompt[0]["role"] == "system"
@@ -284,16 +238,11 @@ def test_revision_structured_retry_is_billed_as_two_calls(monkeypatch):
     cfg = deepcopy(CFG)
     cfg["configurable"]["max_structured_output_retries"] = 2
     with budget_capture() as usage:
-        result = asyncio.run(
-            intake.revise_brief(
-                {"workflow": {"brief": BRIEF}}, cfg, feedback="Keep the scope."
-            )
+        brief, error, delta = asyncio.run(
+            intake.revise_brief(BRIEF, [], cfg, {}, feedback="Keep the scope.")
         )
-    assert result["revision_error"] is None
-    assert result["patch"]["workflow"]["brief"] == BRIEF
-    assert (
-        result["patch"]["runtime"]["budget"]["model_calls"] == usage["model_calls"] == 2
-    )
+    assert error is None and brief == BRIEF
+    assert delta["model_calls"] == usage["model_calls"] == 2
 
 
 def test_multiple_choice_answers_remain_bounded_to_declared_options():
@@ -308,27 +257,15 @@ def test_multiple_choice_answers_remain_bounded_to_declared_options():
             validate_answers(questions, {"sources": answer}, False)
 
 
-@pytest.mark.parametrize(
-    "reply,error",
-    [
-        (Reply("# Report\nEvidence E1 supports this finding.", 4, 2), None),
-        (Reply("Partial synthesis", 4, 2, status="length"), "truncated"),
-        (Reply("", 4, 2), "empty"),
-    ],
-)
-def test_report_requires_complete_nonempty_output(monkeypatch, reply, error):
-    requests = install_sequence(monkeypatch, reply)
-    with budget_capture() as usage:
-        if error:
-            with pytest.raises(ModelOutputError, match=error):
-                asyncio.run(
-                    reporting.generate_final_report({"workflow": {"brief": BRIEF}}, CFG)
-                )
-        else:
-            result = asyncio.run(
-                reporting.generate_final_report({"workflow": {"brief": BRIEF}}, CFG)
-            )
-            assert result["report"]["final"].startswith(
-                "# Report\nEvidence E1 supports this finding."
-            )
-    assert usage["model_calls"] == len(requests) == 1 and usage["total_tokens"] == 6
+@pytest.mark.parametrize("markdown,valid", [
+    ("# Report\nScope summary.\n\n## Evidence\nEvidence E1 supports this finding.", True),
+    ("# Title\nSingle section.", False),
+    ("  \n", False),
+    ("# Heading\n\n## Empty\n\n```\n# Fake\nEvidence\n```", False),
+])
+def test_report_requires_two_substantive_markdown_sections(markdown, valid):
+    if valid:
+        reporting.validate_report(markdown)
+    else:
+        with pytest.raises(ModelOutputError, match="substantive Markdown"):
+            reporting.validate_report(markdown)

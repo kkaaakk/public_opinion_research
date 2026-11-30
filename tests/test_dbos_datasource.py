@@ -127,7 +127,7 @@ def test_stage_transaction_commits_events_and_checkpoint_together(native_databas
             commit_stage,
             scope,
             "completed",
-            result={"patch": {"report": {"final": "# report"}}},
+            result={"report": "# report"},
         )
 
     async def drive():

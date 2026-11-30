@@ -9,35 +9,23 @@ execution.
 
 ## From intake to reporting
 
-```mermaid
+~~~mermaid
 flowchart TD
-  A[por.run] --> B[por.plan: optional image parsing + unified Plan]
-  B -->|ask_user, up to 3 rounds| C[por.run: durable clarification recv]
-  C -->|answer or skip, same Run| D[por.plan: unified Plan with full conversation]
-  D -->|material ambiguity and rounds remain| C
-  B -->|ready| E[Markdown Brief]
-  D -->|ready| E
-  E --> F[Optional preview / edit / AI revision / approval recv]
-  F --> G[Freeze exact Brief version in research input]
-  G --> H[Parallel Public Signal and Internal Knowledge]
-  H --> I[Review against Brief and evidence / bounded Producer Gap rounds]
-  I --> J[Risk then Strategy]
-  J --> K[por.research: one bounded report synthesis Step]
-  K --> L[Persisted report artifact]
-  L --> M[por.finalize confirms settlement and publishes the terminal result]
-  L -. "report event" .-> S[por.events / SSE]
-  M -. "terminal frames" .-> S
-```
+  Run["por.run · images and structured Plan"] --> C{"Clarification needed?"}
+  C -->|yes| H["DBOS receives versioned reply"]
+  H --> Run
+  C -->|ready| B["Review or edit the Brief"]
+  B -->|AI revision| V["Bounded model call in por.run"]
+  V --> B
+  B -->|approve current version| M["Lock Brief and start Manager"]
+  M --> A["Evidence collection, Review and approved report"]
+  A --> R["Bounded report and native Event"]
+  R --> F["por.finalize → por.events"]
+~~~
 
-`por.plan` remains a BUSINESS child workflow, with no human wait inside its queue
-slot. `por.run` owns native `recv` for clarification and approval on CONTROL.
-The planning slot is released when the child reaches its terminal state. DBOS
-applies the Business Queue limits again when the next child is dequeued.
-Up to four planning segments use stable child IDs `:planning:1` through
-`:planning:4` and corresponding `:plan:N` stage IDs. The parent replays the
-versioned replies already recorded by native `recv` and appends one message per
-reply with a stable ID. The planner derives the completed count and skip decision
-from this conversation. DBOS reuses completed child results and model Steps.
+The root retains the Business Queue slot during human interaction on the
+locked DBOS version. Clarification and approval use native `recv_async`.
+The exact approved version is required to enter research.
 
 ## Plan and Markdown contract
 
@@ -90,11 +78,8 @@ against the pending question IDs/kinds/options. Partial answers are allowed; ski
 must have empty answers. Unknown information stays unspecified. Each challenge
 gets its own `RUN_APPROVAL_SECONDS` deadline. Brief approval gets a separate
 deadline and its edits keep that deadline. The default is up to 24 hours per
-interaction, or 72 hours across three clarification rounds plus up to 24 hours
-for optional approval. Expiry settles as cancelled. `RUN_TIMEOUT_SECONDS` stays
-start-to-completion for each planning or research child. The parent has no
-overall wall-clock deadline, so queue time and human waits are separate.
-Cancellation uses the existing persisted intent, native cancellation and Finalizer.
+interaction. Expiry settles as cancelled. `RUN_TIMEOUT_SECONDS` applies to the
+Manager research stage. The Finalizer consumes persisted cancellation intent.
 
 `POST .../approval` accepts `{version, decision}` and retains the `plan_version` input
 alias for existing callers. An `edit` supplies `brief_md` and publishes a new version
@@ -137,41 +122,33 @@ invalidates queued commands for the old version. A settled AI failure preserves
 the version, so an already queued command for that version can still execute
 and incur usage. A fresh request during the observed revision phase is rejected.
 
-The DBOS approval message carries the scoped key digest. `por.run` uses it to
-enqueue `{run_id}:brief-revision:{key_hash}` on BUSINESS as a revision-mode `por.plan`
-child. The model sees the current saved Brief, original conversation, image and
-clarification context, and feedback as task data beneath fixed instructions.
-Only the full validated result creates a new Brief revision and consumes one
-of the three AI successes. The parent then waits for approval of that version.
-Clarification rounds and manual version increments do not consume the AI quota.
+The scoped key digest also names the AI revision stage in `por.run`. The model
+sees the saved Brief, original conversation, image and clarification context,
+and feedback. A validated result creates a new Brief revision and consumes one
+of the three AI successes. The user approves that exact version. Manual edits
+and clarification rounds have independent limits.
 
-The original approval deadline covers the queue, execution and return to
-preview. A new provider call checks the database clock at admission, and the
-parent checks it before accepting the result. The parent bounds its wait on
-native child completion and cancels the child at expiry, including while it is
-still queued. Native cancellation and the Finalizer settle and deliver the Run's terminal result.
-Already issued provider requests can still incur charges.
+The approval deadline covers the physical model attempt and result acceptance.
+Root replanning or revision reuses the original provider result when its model
+Step committed. A result that arrives after approval expiry cannot change the plan.
 
 ### Cost and persistence
 
-Without AI feedback, planning uses its existing calls and no revision child.
+A Run without AI feedback incurs no revision call.
 A normal feedback attempt adds one provider call. Structured retries and the
 single allowed compaction are billed separately. Failed attempts can also
 incur usage. The compaction input includes the candidate, current Brief and
 explicit feedback. Provider context limits can reject large inputs. The
 planner retains the original context and surfaces that failure to the user.
 
-The native DBOS message and child journal preserve request and execution
+The native DBOS message and root journal preserve request and execution
 identity. `por_domain.model_attempts` records actual model attempts and usage.
 The native plan event publishes the current Brief, success count and error for
 preview.
 
-Committed model Steps are reused after Executor restart. If a provider returned
-before its native result committed, the external-effect guard blocks automatic
-reissue when it has an intent receipt but no native result. The earlier request
-may have been billed, and any later authorized provider call incurs its own
-cost. The Run retains its prior Brief and follows the existing reconciliation
-boundary for unconfirmed effects.
+Committed model Steps are reused after Executor restart. If a result was lost
+before commit, a new physical attempt needs available budget and an unexpired
+approval window. Receipts retain the prior attempt and its known usage.
 
 One local PostgreSQL run with scripted inference measured 341 estimated text
 input tokens for the initial plan and 281, 285, and 289 for three revisions.
@@ -187,10 +164,9 @@ metadata has `revision` (starting at 1), `content_hash` (SHA256 of normalized UT
 Markdown), and `version` (digest binding Run ID, revision and content hash).
 Editing back to earlier text still creates a different version. Approval state is
 derived from native phase and plan events; research records `brief_locked` and copies
-`brief_version`, `brief_hash`, `brief_revision` into its immutable workflow input.
-The existing reducer preserves those fields across research and Gap packets.
+`brief_version`, `brief_hash`, `brief_revision` into the root State. The reducer preserves them across Manager turns.
 
-`_build_business_agent_assignment` injects this same Markdown and version as user
+`research_assignment` injects this same Markdown and version as user
 task data, once in each role's initial SDK input. Fixed AgentSpec/System instructions
 and tool admission remain unchanged. SDK history compaction keeps the pre-response
 input head verbatim; it compacts response/tool units, not that initial assignment.
@@ -204,29 +180,16 @@ matching release; they are not migrated or replayed by this release.
 
 ## Review and reporting
 
-Review checks actual role findings/evidence against the Brief, with existing task
-deduplication, round limits, budget and deterministic role merge. It creates no
-free scheduling Agent. Risk runs after the last review and Strategy after Risk.
+The Manager reviews completed evidence and chooses any follow-up assignments.
+When it finishes collecting, it sends a structured Review to Report Agent.
+The app binds that Review to the accepted evidence version. Report Agent draws
+on the full approved Brief, current research, organization context and revision
+feedback. It combines analysis, risk assessment and response strategy in Markdown.
 
-`por.research` calls `generate_final_report()` directly after Strategy. It passes
-the complete approved Brief, the two research reports, Risk and Strategy, and
-the latest Review. One bounded model call writes the final Markdown and uses
-`report_structure` to guide its headings. The prompt requires coverage of the
-research questions, traceable references and explicit uncertainty. The input
-marks evidence omitted to fit the context window.
-Unknown model aliases use an application window of 32768. Insufficient input/output
-budget, model errors, empty or token-limited results fail explicitly. There is no
-hidden report request retry. Finalizer applies a user-authorized rewind of the
-failed report suffix and preserves earlier committed research and model results.
-
-`por.research` returns the State with `report.final` and publishes it through
-the native `report` Event. Finalizer reads the native result and external receipts.
-The relay drains committed messages before publishing the terminal prefix and
-its `delivery` receipt. Snapshots read native phase before the plan or
-clarification payload it fences. [Result delivery](agent-loop.md#交付与执行状态)
-
-Legacy intake helper exports still have assessed reference-runner/external-script
-consumers. Production intake calls `plan_research` and `revise_brief`.
+The Manager reads the candidate and returns its structured final decision.
+The root checks the approval, evidence version, Review and report structure
+before publishing. The Finalizer applies authorized recovery on the original
+Run ID and the relay retains its Stream. [Research and delivery](agent-loop.md#研究复核与终稿)
 
 ## Deployment and rollback
 

@@ -25,6 +25,7 @@ export const nativeStatuses: Record<string, string> = {
 export const roleNames: Record<string, string> = {
   public_signal: '公开舆情',
   internal_knowledge: '内部知识',
+  report_agent: '报告 Agent',
   risk_assessment: '风险评估',
   response_strategy: '应对策略',
 };
@@ -39,7 +40,10 @@ const stageNames: Record<string, string> = {
   revise_brief: 'AI 修改 Brief',
   revising_brief: 'AI 修改 Brief',
   research: '研究执行',
+  manager_research: 'Manager · 研究调度',
   research_review: 'Review · 证据复核',
+  report_agent: '报告 Agent · 起草与修订',
+  deliver_report: '交付报告',
   generate_final_report: '生成报告',
 };
 

@@ -275,7 +275,7 @@ function RunView({ id, history }: { id: string; history: boolean }) {
   const research = stages.filter(
     (stage) =>
       !['enrich_query_images', 'plan_research', 'revise_brief'].includes(stage.step) &&
-      !(stage.step === 'generate_final_report' && run.report),
+      !(['generate_final_report', 'deliver_report'].includes(stage.step) && run.report),
   );
   const researchItems = [
     ...research.map((stage) => ({
@@ -294,7 +294,7 @@ function RunView({ id, history }: { id: string; history: boolean }) {
             (stage.round === undefined || event.round === stage.round + 1),
         );
         const tasks =
-          review?.review?.next_tasks.filter((task) => event.roles?.includes(task.target_role)) ??
+          review?.review?.next_tasks?.filter((task) => event.roles?.includes(task.target_role)) ??
           [];
         return {
           order: event.seq,

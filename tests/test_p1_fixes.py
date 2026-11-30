@@ -5,30 +5,19 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pydantic import ValidationError
-from sdk_model_support import Reply, install_sequence
+from sdk_model_support import Reply, install_sequence, run_report_model
 from starlette.requests import Request
 
-import open_deep_research.runtime.business_agent as business_agent_module
-from open_deep_research.configuration import Configuration
-from open_deep_research.workflow import reporting
+from open_deep_research.budget import budget_capture
 
 
 @pytest.mark.parametrize("input_tokens,output_tokens", [(11, 7), (0, 0)])
 def test_final_report_records_actual_usage(monkeypatch, input_tokens, output_tokens):
-    requests = install_sequence(monkeypatch, Reply("# Report", input_tokens, output_tokens))
-    result = asyncio.run(
-        reporting.generate_final_report(
-            {
-                "workflow": {"brief": "Report on brand risk"},
-                "agents": {"risk_assessment": {"report": "risk evidence"}},
-            },
-            {"configurable": {"final_report_model": "openai:writer-fixture"}},
-        )
-    )
-
-    usage = result["runtime"]["budget"]
+    requests = install_sequence(monkeypatch, Reply("# Report\nScope.\n\n## Evidence\nRecorded evidence.", input_tokens, output_tokens))
+    with budget_capture() as usage:
+        result = asyncio.run(run_report_model())
+    assert "Recorded evidence" in result.final_output
     assert usage["model_calls"] == len(requests) == 1
     assert usage["input_tokens"] == input_tokens
     assert usage["output_tokens"] == output_tokens
@@ -36,98 +25,7 @@ def test_final_report_records_actual_usage(monkeypatch, input_tokens, output_tok
 
 
 # 验证未知压缩错误向外传播。
-def test_unknown_compression_error_is_not_swallowed(monkeypatch) -> None:
-    """Research compression re-raises programming errors instead of degrading."""
-
-    async def fail(*args, **kwargs):
-        raise NameError("test compression bug")
-
-    monkeypatch.setattr(business_agent_module, "generate_text", fail)
-
-    with pytest.raises(NameError, match="test compression bug"):
-        asyncio.run(
-            business_agent_module._compress_research(
-                [],
-                {},
-                configurable=Configuration.from_runnable_config({}),
-                config={},
-            )
-        )
-
-
 # 验证明确上下文超限时研究压缩可以降级。
-def test_token_limit_compression_error_keeps_graceful_degradation(monkeypatch) -> None:
-    """Expected token-limit failures retain the existing bounded retry behavior."""
-
-    install_sequence(monkeypatch, *(RuntimeError("context length exceeded") for _ in range(3)))
-    monkeypatch.setattr(
-        business_agent_module,
-        "is_token_limit_exceeded",
-        lambda *_args: True,
-    )
-    monkeypatch.setattr(
-        business_agent_module,
-        "remove_up_to_last_ai_message",
-        lambda messages: messages,
-    )
-
-    result = asyncio.run(
-        business_agent_module._compress_research(
-            [],
-            {},
-            configurable=Configuration.from_runnable_config({}),
-            config={},
-        )
-    )
-
-    assert "Maximum retries exceeded" in result[0]
-
-
-def test_compression_prompt_answers_every_emitted_tool_call(monkeypatch) -> None:
-    """A transcript that ends after tool_calls stays a valid provider request."""
-
-    captured: list[list[dict]] = []
-
-    async def record(model, prompt, **kwargs):
-        captured.append(list(prompt))
-        return "compressed report", {}
-
-    monkeypatch.setattr(business_agent_module, "generate_text", record)
-    messages = [
-        AIMessage(
-            content="",
-            tool_calls=[
-                {"name": "web_search", "id": "answered", "args": {"query": "a"}},
-                {"name": "web_search", "id": "abandoned", "args": {"query": "b"}},
-            ],
-        ),
-        ToolMessage(content="evidence a", tool_call_id="answered"),
-        HumanMessage(content="summarize"),
-    ]
-
-    result = asyncio.run(
-        business_agent_module._compress_research(
-            messages,
-            {},
-            configurable=Configuration.from_runnable_config({}),
-            config={},
-        )
-    )
-
-    assert result[0] == "compressed report"
-    calls = [item for item in captured[0] if item.get("type") == "function_call"]
-    outputs = [item for item in captured[0] if item.get("type") == "function_call_output"]
-    assert {item["call_id"] for item in calls} == {"answered", "abandoned"}
-    assert {item["call_id"] for item in outputs} == {"answered", "abandoned"}
-    # The unpaired call is answered in place, right after the call it belongs to.
-    abandoned_index = next(
-        index
-        for index, item in enumerate(captured[0])
-        if item.get("call_id") == "abandoned" and item["type"] == "function_call"
-    )
-    assert captured[0][abandoned_index + 1]["call_id"] == "abandoned"
-
-
 # 验证 Web 请求的模型白名单和主题长度限制。
 def test_web_request_model_and_prompt_limits() -> None:
     """The Demo API rejects arbitrary models and oversized prompts."""
@@ -213,7 +111,7 @@ def test_web_research_requests_are_semaphore_limited(native_case):
     active_ids = {
         wf.workflow_id.removesuffix(":research")
         for wf in case.client.client.list_workflows(
-            name="por.research", status="PENDING", load_input=False, load_output=False
+            name="por.run", status="PENDING", load_input=False, load_output=False
         )
     }
     assert len(active_ids) == 1

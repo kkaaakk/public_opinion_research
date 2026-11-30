@@ -1,72 +1,38 @@
-"""Budget contracts for final report synthesis."""
-
-import asyncio
+"""Delivery-aware call and token allowances keep the last audit available."""
 
 import pytest
-from sdk_model_support import Reply, install_sequence
 
-from open_deep_research.budget import can_spend_model_call, remaining_model_calls
-from open_deep_research.configuration import Configuration
-from open_deep_research.workflow import reporting
-from open_deep_research.workflow.python_state import apply_patch
-
-
-@pytest.mark.parametrize(
-    "budget_enabled,limit,reserve,used,expected",
-    [
-        (True, 10, True, 7, 2),
-        (True, 10, False, 7, 3),
-        (True, 10, True, 9, 0),
-        (True, 10, True, 12, 0),
-        (False, 1, True, 7, None),
-        (True, None, True, 7, None),
-    ],
+from open_deep_research.budget import (
+    MANAGER_REPORT_RESERVE,
+    REPORT_AUDIT_RESERVE,
+    RESEARCH_RESERVE,
+    DeliveryReserveReached,
+    ModelBudgetExceeded,
+    require_physical_model_budget,
 )
-def test_remaining_model_calls_matches_single_call_guard(
-    budget_enabled, limit, reserve, used, expected
-):
-    config = Configuration(
-        budget_enabled=budget_enabled,
-        max_model_calls=limit,
-        reserve_final_report_call=reserve,
-    )
-    usage = {"model_calls": used}
-
-    assert (
-        remaining_model_calls(config, usage, reserve_final_report_call=True) == expected
-    )
-    assert can_spend_model_call(config, usage, reserve_final_report_call=True) == (
-        expected is None or expected > 0
-    )
-    assert remaining_model_calls(config, usage) == (
-        None if expected is None else max(0, limit - used)
-    )
+from open_deep_research.configuration import Configuration
 
 
-def test_reporting_uses_the_reserved_call_and_remaining_output_budget(monkeypatch):
-    requests = install_sequence(monkeypatch, Reply("# Final report", 11, 7))
-    state = {
-        "workflow": {"brief": "Investigate brand risk"},
-        "agents": {"public_signal": {"report": "collected public evidence"}},
-        "runtime": {"budget": {"model_calls": 9, "output_tokens": 20}},
-    }
-    config = {
-        "configurable": {
-            "final_report_model": "openai:fixture-model",
-            "final_report_model_max_tokens": 200,
-            "budget_enabled": True,
-            "max_model_calls": 10,
-            "max_output_tokens": 120,
-            "reserve_final_report_call": True,
-        }
-    }
+def test_delivery_can_use_reserved_calls_in_order_and_never_exceed_the_ledger():
+    cfg = Configuration(budget_enabled=True, max_model_calls=6)
+    with pytest.raises(DeliveryReserveReached):
+        require_physical_model_budget(cfg, {}, {"model_calls": 3}, reserve_report=RESEARCH_RESERVE)
+    require_physical_model_budget(cfg, {}, {"model_calls": 3}, reserve_report=MANAGER_REPORT_RESERVE)
+    require_physical_model_budget(cfg, {}, {"model_calls": 4}, reserve_report=REPORT_AUDIT_RESERVE)
+    require_physical_model_budget(cfg, {}, {"model_calls": 5}, reserve_report=0)
+    with pytest.raises(ModelBudgetExceeded):
+        require_physical_model_budget(cfg, {}, {"model_calls": 6}, reserve_report=0)
 
-    result = asyncio.run(reporting.generate_final_report(state, config))
-    assert result["runtime"]["budget"]["model_calls"] == 1
-    [request] = requests
-    assert request.max_tokens == 100
-    assert "collected public evidence" in request.prompt
-    apply_patch(state, result, source="generate_final_report")
-    assert state["report"]["final"].startswith("# Final report")
-    assert state["runtime"]["budget"]["model_calls"] == 10
-    assert state["runtime"]["budget"]["output_tokens"] == 27
+
+@pytest.mark.parametrize("limit", ["max_input_tokens", "max_output_tokens"])
+def test_research_cannot_spend_the_token_reserve(limit):
+    cap = 300 if limit == "max_input_tokens" else 140
+    cfg = Configuration(
+        budget_enabled=True, context_capacity_tokens=100,
+        research_model_max_tokens=40, final_report_model_max_tokens=60,
+        **{limit: cap + 20},
+    )
+    actual = {limit.removeprefix("max_"): 20}
+    with pytest.raises(DeliveryReserveReached):
+        require_physical_model_budget(cfg, {}, actual, reserve_report=RESEARCH_RESERVE)
+    require_physical_model_budget(cfg, {}, actual, reserve_report=MANAGER_REPORT_RESERVE)

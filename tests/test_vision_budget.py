@@ -108,7 +108,7 @@ def test_vision_repeated_calls_consume_remaining_budget(monkeypatch):
     install_inference(monkeypatch, model)
     with budget_capture() as role:
         with model_budget_admission(
-            Configuration(budget_enabled=True, max_model_calls=2), lambda: role
+            Configuration(budget_enabled=True, max_model_calls=4), lambda: role
         ):
             invoke()
             with pytest.raises(ModelBudgetExceeded):
@@ -151,8 +151,8 @@ def test_intake_vision_delta_reaches_success_patch_once(monkeypatch, outcome):
     from langchain_core.messages import HumanMessage
     from test_query_images import PNG_BYTES, _data_url
 
+    from open_deep_research.budget import merge_budget_usage
     from open_deep_research.workflow import intake
-    from open_deep_research.workflow.python_state import apply_patch
 
     model = VisionModel(
         error=outcome == "provider_failure",
@@ -174,17 +174,17 @@ def test_intake_vision_delta_reaches_success_patch_once(monkeypatch, outcome):
         "configurable": {
             "rag_vision_model": "openai:vision-fixture",
             "budget_enabled": True,
-            "max_model_calls": 4,
+            "max_model_calls": 6,
         }
     }
-    patch = asyncio.run(intake.enrich_query_images(state, config))
-    assert patch["runtime"]["budget"]["model_calls"] == len(model.requests) == 1
-    assert patch["runtime"]["budget"]["total_tokens"] == (
+    initial = state["runtime"]["budget"]
+    message, delta = asyncio.run(intake.enrich_query_images(state["messages"], config, initial))
+    assert delta["model_calls"] == len(model.requests) == 1
+    assert delta["total_tokens"] == (
         0 if outcome in {"provider_failure", "no_usage"} else 15
     )
-    assert bool(patch.get("messages")) == (outcome in {"success", "no_usage"})
-    apply_patch(state, patch, source="enrich_query_images")
-    assert state["runtime"]["budget"]["model_calls"] == 3
+    assert (message is not None) == (outcome in {"success", "no_usage"})
+    assert merge_budget_usage(initial, delta)["model_calls"] == 3
 
 
 def test_intake_vision_admission_preserves_final_report_reserve(monkeypatch):
@@ -206,7 +206,7 @@ def test_intake_vision_admission_preserves_final_report_reserve(monkeypatch):
         "runtime": {"budget": {"model_calls": 2}},
     }
     config = {"configurable": {"budget_enabled": True, "max_model_calls": 3}}
-    assert asyncio.run(intake.enrich_query_images(state, config)) == {}
+    assert asyncio.run(intake.enrich_query_images(state["messages"], config, state["runtime"]["budget"])) == (None, {})
     assert model.requests == []
 
 
@@ -226,7 +226,7 @@ def test_intake_failure_after_vision_preserves_existing_step_error_accounting(
 
     monkeypatch.setattr(intake.query_images, "build_query_image_context", build)
     with pytest.raises(ValueError, match="local assembly failed") as failure:
-        asyncio.run(intake.enrich_query_images({}, {}))
+        asyncio.run(intake.enrich_query_images([], {}, {}))
     assert failure.value.budget_usage["model_calls"] == 1
     assert failure.value.budget_usage["total_tokens"] == 15
 
@@ -285,7 +285,7 @@ def test_intake_waits_for_started_vision_before_settling_cancel_or_timeout(
         async def enrich():
             timeout = {"timeout": 0.1, "repeat_cancel_deadline": 10}.get(exit_kind)
             async with stage_timeout(timeout):
-                return await intake.enrich_query_images(state, cfg)
+                return await intake.enrich_query_images(state["messages"], cfg, {})
 
         task = asyncio.create_task(enrich())
         try:

@@ -17,7 +17,7 @@ from open_deep_research.config_values import without_retired_execution_selectors
 # 定义可选搜索供应商，供配置解析和工具注册使用。
 class SearchAPI(Enum):
     """Enumeration of available search API providers."""
-    
+
     ANTHROPIC = "anthropic"
     OPENAI = "openai"
     TAVILY = "tavily"
@@ -63,8 +63,6 @@ DEFAULT_QUERY_IMAGE_VISION_PROMPT = (
 DEFAULT_PUBLIC_OPINION_AGENTS = [
     "public_signal",
     "internal_knowledge",
-    "risk_assessment",
-    "response_strategy",
 ]
 # 首方插件只提供研究指导与可选 MCP 声明，不新增执行器或持久化状态。
 # Binding plugins is an explicit business-config choice (config.yaml), so the
@@ -75,9 +73,6 @@ PUBLIC_OPINION_AGENT_ALIASES = {
     "news_intelligence": "public_signal",
     "social_sentiment": "public_signal",
     "competitor_impact": "public_signal",
-    "fact_verification": "risk_assessment",
-    "compliance_risk": "risk_assessment",
-    "pr_strategy": "response_strategy",
 }
 DEFAULT_REPORT_STRUCTURE = """Use this structure to create a report on the user-provided topic:
 
@@ -99,7 +94,7 @@ class MCPConfig(BaseModel):
     """Configuration for Model Context Protocol (MCP) servers."""
 
     model_config = ConfigDict(extra="forbid")
-    
+
     url: Optional[str] = Field(
         default=None,
         optional=True,
@@ -121,7 +116,7 @@ class Configuration(BaseModel):
     """Main configuration class for the Deep Research agent."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
-    
+
     # 通用配置：研究并发、结构化输出重试与需求澄清开关。
     max_structured_output_retries: int = Field(
         default=3,
@@ -162,39 +157,12 @@ class Configuration(BaseModel):
             }
         }
     )
-    max_react_tool_calls: int = Field(
-        default=10,
-        metadata={
-            "x_oap_ui_config": {
-                "type": "slider",
-                "default": 10,
-                "min": 1,
-                "max": 30,
-                "step": 1,
-                "description": "Maximum number of tool calling iterations to make in a single researcher step."
-            }
-        }
-    )
+    manager_max_turns: int = Field(default=10, gt=0, description="SDK turn limit for the Manager.")
+    specialist_max_turns: int = Field(default=10, gt=0, description="SDK turn limit for each evidence specialist.")
     workflow_step_timeout_seconds: float | None = Field(
         default=None,
         gt=0,
         description="Optional Python workflow step deadline; cancellation waits for Runtime settlement. No workflow retries.",
-    )
-    max_research_rounds: int = Field(
-        default=2,
-        metadata={
-            "x_oap_ui_config": {
-                "type": "slider",
-                "default": 2,
-                "min": 1,
-                "max": 10,
-                "step": 1,
-                "description": (
-                    "Maximum public-opinion research rounds, including the initial round. "
-                    "This is a workflow safety limit, not a token or call budget."
-                ),
-            }
-        },
     )
     # 上下文窗口与滚动压缩：单一历史压缩机制的唯一配置。
     rolling_compaction_model: str = Field(
@@ -271,7 +239,7 @@ class Configuration(BaseModel):
             "x_oap_ui_config": {
                 "type": "text",
                 "default": DEFAULT_PUBLIC_OPINION_AGENTS,
-                "description": "Comma-separated research and analysis roles to enable in the public-opinion workflow.",
+                "description": "Evidence specialists to enable. Report Agent is always available.",
             }
         },
     )
@@ -376,16 +344,6 @@ class Configuration(BaseModel):
                 "min": 0.0,
                 "max": 1.0,
                 "description": "Warn when a configured budget reaches this fraction."
-            }
-        }
-    )
-    reserve_final_report_call: bool = Field(
-        default=True,
-        metadata={
-            "x_oap_ui_config": {
-                "type": "boolean",
-                "default": True,
-                "description": "Reserve one model call for final report generation when max_model_calls is configured."
             }
         }
     )
@@ -902,26 +860,6 @@ class Configuration(BaseModel):
             }
         }
     )
-    compression_model: str = Field(
-        default="deepseek:deepseek-flash",
-        metadata={
-            "x_oap_ui_config": {
-                "type": "text",
-                "default": "openai:gpt-4.1",
-                "description": "Model for compressing research findings from sub-agents. NOTE: Make sure your Compression Model supports the selected search API."
-            }
-        }
-    )
-    compression_model_max_tokens: int = Field(
-        default=8192,
-        metadata={
-            "x_oap_ui_config": {
-                "type": "number",
-                "default": 8192,
-                "description": "Maximum output tokens for compression model"
-            }
-        }
-    )
     final_report_model: str = Field(
         default="deepseek:deepseek-flash",
         metadata={
@@ -1102,16 +1040,6 @@ class Configuration(BaseModel):
     # Brief 审批与报告结构。
     # ------------------------------------------------------------------
 
-    allow_plan_feedback: bool = Field(
-        default=False,
-        metadata={
-            "x_oap_ui_config": {
-                "type": "boolean",
-                "default": False,
-                "description": "Whether to pause for version-bound Markdown Research Brief editing and approval.",
-            }
-        },
-    )
     report_structure: str = Field(
         default=DEFAULT_REPORT_STRUCTURE,
         metadata={
@@ -1196,10 +1124,6 @@ class Configuration(BaseModel):
             and self.context_capacity_tokens <= 0
         ):
             raise ValueError("context_capacity_tokens must be greater than 0 when set.")
-        if self.max_research_rounds <= 0:
-            raise ValueError("max_research_rounds must be greater than 0.")
-        if self.max_react_tool_calls <= 0:
-            raise ValueError("max_react_tool_calls must be greater than 0.")
         if self.max_structured_output_retries < 1:
             raise ValueError("max_structured_output_retries must be at least 1.")
         if self.max_content_length <= 0:
@@ -1247,7 +1171,6 @@ class Configuration(BaseModel):
             )
         for field_name in (
             "research_model",
-            "compression_model",
             "final_report_model",
             "summarization_model",
             "rolling_compaction_model",
@@ -1478,4 +1401,12 @@ def _warn_legacy_path(setting: str, value: str, replacement: str) -> None:
         ),
         UserWarning,
         stacklevel=3,
+    )
+
+
+def business_context(config: Configuration) -> str:
+    """Supply genuine organization context or preserve uncertainty."""
+    return (config.organization_context or "").strip() or (
+        "No additional organization context was configured. Use the user's request, "
+        "local RAG evidence, and cited public sources without inventing company facts."
     )

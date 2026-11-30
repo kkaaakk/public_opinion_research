@@ -350,7 +350,6 @@ def test_image_context_survives_starting_the_native_plan_and_reopening_history(
     config = Configuration.from_runnable_config(native_case.cfg).model_copy(
         update={
             "rag_query_image_enabled": True,
-            "allow_plan_feedback": True,
         }
     )
     monkeypatch.setattr(runs, "web_configuration", lambda: config)

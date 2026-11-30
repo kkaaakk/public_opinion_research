@@ -4,12 +4,17 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from langchain_core.messages import HumanMessage
-from sdk_model_support import Reply, install_inference, install_sequence
+from sdk_model_support import (
+    Reply,
+    install_inference,
+    install_sequence,
+    run_report_model,
+)
 
 from open_deep_research.budget import (
     budget_capture,
     empty_budget_usage,
+    merge_budget_usage,
     start_budget_capture,
     stop_budget_capture,
 )
@@ -128,37 +133,6 @@ def test_nested_summary_retry_keeps_all_attempts_in_tool_capture(monkeypatch, va
     assert ("Short excerpt" in result) != valid
 
 
-# 验证研究复核节点保留结构化输出的原始用量。
-def test_research_review_node_reports_structured_usage(monkeypatch):
-    from open_deep_research.workflow import research as module
-
-    install_sequence(monkeypatch, Reply({"research_complete": True}, 55, 15))
-    state = {
-        "messages": [HumanMessage(content="brand risk")],
-        "workflow": {"brief": "brand risk", "round": 1},
-        "agents": {
-            "public_signal": {"report": "signal"},
-            "internal_knowledge": {"report": "internal"},
-        },
-        "report": {},
-        "runtime": {"budget": {}},
-    }
-    config = {
-        "configurable": {
-            "research_model": "openai:fixture-review",
-            "max_structured_output_retries": 2,
-        }
-    }
-
-    result = asyncio.run(module.research_review(state, config))
-
-    assert result["workflow"]["review"].research_complete is True
-    budget = result["runtime"]["budget"]
-    assert budget["model_calls"] == 1
-    assert budget["input_tokens"] == 55
-    assert budget["output_tokens"] == 15
-
-
 # ---------------------------------------------------------------------------
 # Context pressure uses the actual request structure with approximate counting
 # ---------------------------------------------------------------------------
@@ -174,7 +148,6 @@ def _sdk_compaction(config, *, instructions="system", tools=None):
     harness = SDKContextHarness(
         role="public_signal",
         task_id="t1",
-        research_round=1,
         config=config,
         runtime_config={},
     )
@@ -235,7 +208,7 @@ def test_low_context_pressure_skips_compaction(monkeypatch):
 
 
 def test_system_prompt_is_part_of_context_pressure(monkeypatch):
-    from open_deep_research.runtime.sdk_runtime import SDKContextLimitExceeded
+    from open_deep_research.runtime.sdk_context import SDKContextLimitExceeded
 
     install_sequence(monkeypatch, {"rolling_summary": "short"})
     harness, data, agent = _sdk_compaction(
@@ -251,7 +224,7 @@ def test_system_prompt_is_part_of_context_pressure(monkeypatch):
 def test_tools_are_part_of_context_pressure(monkeypatch):
     from agents import FunctionTool
 
-    from open_deep_research.runtime.sdk_runtime import SDKContextLimitExceeded
+    from open_deep_research.runtime.sdk_context import SDKContextLimitExceeded
 
     async def invoke(*args):
         raise AssertionError("capacity rejection must precede tool execution")
@@ -330,11 +303,9 @@ def _token_limit_error() -> Exception:
 
 
 def test_report_provider_error_propagates_without_retry(monkeypatch):
-    from open_deep_research.workflow import reporting
-
     requests = install_sequence(monkeypatch, RuntimeError("provider unavailable"))
     with pytest.raises(ModelInvocationError, match="RuntimeError") as failure:
-        asyncio.run(reporting.generate_final_report({"workflow": {"brief": "brand risk"}}, {}))
+        asyncio.run(run_report_model())
     assert str(failure.value.__cause__) == "provider unavailable"
     assert failure.value.budget_usage["model_calls"] == len(requests) == 1
 
@@ -357,41 +328,10 @@ def test_token_limit_detection_is_specific_to_provider_errors():
 # ---------------------------------------------------------------------------
 
 
-def test_final_report_bounds_evidence_but_preserves_the_brief(monkeypatch):
-    from open_deep_research.budget import estimate_text_tokens
-    from open_deep_research.workflow import reporting
-
-    requests = install_sequence(monkeypatch, "final report body")
-    huge_findings = "evidence line with facts, sources and citations. " * 400
-    brief = "brand risk scope and every research constraint"
-    state = {
-        "agents": {"public_signal": {"report": huge_findings}},
-        "workflow": {"brief": brief},
-    }
-    config = {
-        "configurable": {
-            "budget_enabled": True,
-            "max_input_tokens": 1600,
-            "final_report_model_max_tokens": 100,
-        }
-    }
-
-    result = asyncio.run(reporting.generate_final_report(state, config))
-
-    assert "final report body" in result["report"]["final"]
-    [request] = requests
-    assert brief in request.prompt
-    assert "[Evidence context bounded;" in request.prompt
-    assert estimate_text_tokens(request.prompt) <= 1600
-    assert state["agents"]["public_signal"]["report"] == huge_findings
-
-
 def test_final_report_surfaces_context_limit_with_billed_usage(monkeypatch):
-    from open_deep_research.workflow import reporting
-
     requests = install_sequence(monkeypatch, _token_limit_error())
     with pytest.raises(ModelInvocationError) as failure:
-        asyncio.run(reporting.generate_final_report({"workflow": {"brief": "brand risk"}}, {}))
+        asyncio.run(run_report_model())
     assert failure.value.context_limit
     assert failure.value.budget_usage["model_calls"] == len(requests) == 1
     assert failure.value.budget_usage["total_tokens"] == 0
@@ -403,25 +343,21 @@ def test_final_report_surfaces_context_limit_with_billed_usage(monkeypatch):
 
 
 # 验证并行 reducer 只累加新消耗增量。
-def test_parallel_reducer_remains_delta_only():
-    from open_deep_research.state import runtime_reducer
-
+def test_parallel_receipt_merge_remains_delta_only():
     # 按给定次数和令牌构造单份预算增量。
     def delta(calls: int, tokens: int) -> dict:
         return {"model_calls": calls, "input_tokens": tokens, "total_tokens": tokens}
 
     state: dict = {}
     for value in (delta(2, 10), delta(1, 5), delta(1, 7)):
-        state = runtime_reducer(state, {"budget": value})
+        state = merge_budget_usage(state, value)
 
-    assert state["budget"]["model_calls"] == 4
-    assert state["budget"]["input_tokens"] == 22
+    assert state["model_calls"] == 4
+    assert state["input_tokens"] == 22
 
 
 # 验证并发调用的捕获独立，汇总时每份增量只处理一次。
-def test_parallel_invocations_keep_usage_isolated_and_reduce_once(monkeypatch):
-    from open_deep_research.state import runtime_reducer
-
+def test_parallel_invocations_keep_usage_isolated_and_merge_once(monkeypatch):
     async def respond(request):
         await asyncio.sleep(0)
         tokens = int(request.prompt)
@@ -443,8 +379,8 @@ def test_parallel_invocations_keep_usage_isolated_and_reduce_once(monkeypatch):
 
     state: dict = {}
     for delta in (first, second):
-        state = runtime_reducer(state, {"budget": delta})
+        state = merge_budget_usage(state, delta)
 
-    assert state["budget"]["model_calls"] == 2
-    assert state["budget"]["input_tokens"] == 30
-    assert state["budget"]["total_tokens"] == 45
+    assert state["model_calls"] == 2
+    assert state["input_tokens"] == 30
+    assert state["total_tokens"] == 45

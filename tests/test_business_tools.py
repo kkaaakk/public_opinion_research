@@ -6,9 +6,7 @@ writes are replaced by deterministic fakes.
 """
 
 import asyncio
-import json
 import threading
-from dataclasses import asdict
 from typing import Any
 
 import pytest
@@ -18,10 +16,9 @@ from agents.tool_context import ToolContext
 from open_deep_research.configuration import Configuration
 from open_deep_research.public_opinion_agents import get_public_opinion_agent_spec
 from open_deep_research.runtime.sdk_context import (
-    ObservedToolResult,
     SDKContextHarness,
 )
-from open_deep_research.runtime.sdk_runtime import _RunBudget
+from open_deep_research.runtime.sdk_runtime import RunBudget
 from open_deep_research.runtime.tool_executor import ToolExecutor
 from open_deep_research.tools import BusinessTool, business_tool
 from open_deep_research.tools import manager as tool_manager
@@ -30,7 +27,6 @@ from open_deep_research.workflow.execution import (
     ExecutionControlError,
     StageContext,
     stage_context,
-    unconfirmed,
 )
 
 
@@ -47,7 +43,7 @@ def _executor(
         domains or frozenset({"web_search"}),
         Configuration(research_model="openai:fixture"),
         {"configurable": {"fixture": "run"}},
-        _RunBudget(initial={}),
+        RunBudget(initial={}),
         {tool.name: tool},
     )
     harness.tool_executor = executor
@@ -90,17 +86,6 @@ def _invoke(
         )
     finally:
         stage_context.reset(token)
-
-
-class _UncommittedStep:
-    """A ``por.agent_tool`` Step that never commits, so each attempt re-runs."""
-
-    workflow_id = "replay-workflow"
-    executor_id = "replay-executor"
-
-    @classmethod
-    async def run_step_async(cls, _options, function):
-        return await function()
 
 
 # 只保留执行语义，不向 SSE/存储发布观察事件。
@@ -199,7 +184,7 @@ def test_invalid_arguments_never_admit_a_protected_operation(
         invoked.append(query)
         return "unexpected"
 
-    def start_operation(*args):
+    def start_operation(*args, **kwargs):
         starts.append(args)
 
     monkeypatch.setattr(tool_executor, "start_operation", start_operation)
@@ -231,7 +216,7 @@ def test_protected_tool_settles_receipts_and_unknown_failure(
     starts: list[tuple] = []
     finishes: list[tuple] = []
 
-    def start_operation(*args):
+    def start_operation(*args, **kwargs):
         starts.append(args)
 
     def finish_operation(*args):
@@ -291,7 +276,7 @@ def test_confirmed_pre_run_rejection_settles_not_executed(
     starts: list[tuple] = []
     finishes: list[tuple] = []
 
-    def start_operation(*args):
+    def start_operation(*args, **kwargs):
         starts.append(args)
 
     def finish_operation(*args):
@@ -372,51 +357,6 @@ def test_duplicate_call_id_runs_the_business_function_once() -> None:
     assert asyncio.run(run()) == ["evidence:q", "evidence:q"]
     assert called == ["q"]
     assert executor.budget.delta["tool_calls"] == 1
-
-
-# 验证已提交的 por.agent_tool 结果恢复时不再调用业务函数。
-def test_committed_step_result_restores_without_rerunning(monkeypatch) -> None:
-    from open_deep_research.runtime import tool_executor
-
-    called: list[str] = []
-
-    @business_tool(domain="web_search", effect="read")
-    async def web_search(context: ToolContext, query: str) -> str:
-        called.append(query)
-        return "unexpected"
-
-    class FakeDBOS:
-        workflow_id = "fixture-workflow"
-        executor_id = "fixture-executor"
-
-        @classmethod
-        async def run_step_async(cls, _options, _func):
-            record = ObservedToolResult(
-                sdk_run_id="fixture-run",
-                tool_call_id="call-1",
-                tool_name="web_search",
-                arguments_json='{"query":"q"}',
-                args={"query": "q"},
-                model_turn=0,
-                status="succeeded",
-                observation="saved result",
-            )
-            return {"output": "saved result", "record": asdict(record), "budget": {}}
-
-    monkeypatch.setattr(tool_executor, "DBOS", FakeDBOS)
-    monkeypatch.setattr(tool_executor, "native_step_available", lambda: True)
-
-    harness, executor = _executor(web_search)
-    output = asyncio.run(
-        executor.invoke(
-            web_search.sdk_tool,
-            _context(harness, web_search.name, '{"query":"q"}'),
-            '{"query":"q"}',
-        )
-    )
-
-    assert output == "saved result" and called == []
-    assert harness.results["call-1"].status == "succeeded"
 
 
 # 验证 ToolManager 按角色领域和插件授权筛选，并保持目录稳定。
@@ -584,145 +524,28 @@ def test_retrieval_tools_keep_catalog_identity_and_read_run_config(
     assert rag_config["metadata"]["idempotency_key"]
 
 
-# 验证新声明进入 por.role_tools 目录后可按当前与旧格式恢复。
-def test_role_catalog_round_trip_accepts_new_declarations() -> None:
-    from open_deep_research.runtime import business_agent
+def test_idempotent_keys_distinguish_repeated_calls_and_survive_step_reentry(monkeypatch):
+    from open_deep_research.runtime import tool_executor
 
+    class Step:
+        workflow_id = "run"
+        step_id = 7
+
+    monkeypatch.setattr(tool_executor, "DBOS", Step)
     tool = _search_tool()
-    catalog = business_agent._tool_catalog([tool])
-    assert catalog[0]["effect"] == "read"
-    assert json.loads(json.dumps(catalog[0]["schema"])) == (
-        tool.sdk_tool.params_json_schema
-    )
-    assert business_agent._restore_role_tools(catalog, [tool]) == [tool]
+    first, executor = _executor(tool)
+    replay, restored = _executor(tool)
 
+    def record(harness, call_id):
+        return harness.start_tool(ToolContext(
+            context=harness.context, tool_name=tool.name, tool_call_id=call_id,
+            tool_arguments='{"query":"same"}',
+        ))
 
-# ---------------------------------------------------------------------------
-# Recovery: an uncommitted Step follows the declared effect
-# ---------------------------------------------------------------------------
-
-
-# 验证 read 工具在未提交 Step 后重跑，并明确记录重复请求风险。
-def test_read_tool_reruns_after_an_uncommitted_step_and_warns(monkeypatch) -> None:
-    from open_deep_research.runtime import tool_executor
-
-    invocations: list[str] = []
-    admissions: list[str] = []
-
-    @business_tool(domain="web_search", effect="read")
-    async def web_search(context: ToolContext, query: str) -> str:
-        invocations.append(query)
-        return "evidence:" + query
-
-    def admit(_config, _run, _workflow, _executor, call_id, _name, _search):
-        admissions.append(call_id)
-        # The ledger keeps one row: the second attempt is the same logical call.
-        return "admitted" if len(admissions) == 1 else "duplicate"
-
-    _silence_observations(monkeypatch)
-    monkeypatch.setattr(tool_executor, "DBOS", _UncommittedStep)
-    monkeypatch.setattr(tool_executor, "native_step_available", lambda: True)
-    monkeypatch.setattr(tool_executor, "admit_tool_call", admit)
-    monkeypatch.setattr(tool_executor, "finish_tool_call", lambda *_args: True)
-
-    attempts = []
-    for attempt in range(2):
-        harness, executor = _executor(web_search)
-        output = _invoke(web_search, executor, harness, stage=f"stage-{attempt}")
-        attempts.append((output, executor.budget.delta))
-
-    # The tool ran twice because no committed Step could supply its result...
-    assert [output for output, _ in attempts] == ["evidence:q", "evidence:q"]
-    assert invocations == ["q", "q"]
-    assert len(admissions) == 2 and admissions[0] == admissions[1]
-    # ...but each attempt charged exactly one logical call.
-    assert [delta["tool_calls"] for _, delta in attempts] == [1, 1]
-    assert not attempts[0][1]["budget_warnings"]
-    assert "re-ran after an uncommitted tool step" in " ".join(
-        attempts[1][1]["budget_warnings"]
-    )
-
-
-# 验证 protected 工具在未提交 Step 后拒绝重跑，保留原回执等待核对。
-def test_protected_tool_never_reruns_after_an_uncommitted_step(monkeypatch) -> None:
-    from open_deep_research.runtime import tool_executor
-
-    invocations: list[str] = []
-    receipts: dict[str, str | None] = {}
-
-    @business_tool(domain="web_search", effect="protected")
-    async def publish(context: ToolContext, query: str) -> str:
-        invocations.append(query)
-        return "published:" + query
-
-    def start_operation(
-        _run, _workflow, _executor, operation_id, _call, _name, _fingerprint
-    ):
-        # Mirrors por_domain.operations: the earlier attempt's receipt exists,
-        # but its response was never journaled.
-        if operation_id in receipts:
-            raise unconfirmed("External tool already ran for this call")
-        receipts[operation_id] = None
-
-    def finish_operation(_run, operation_id, outcome):
-        receipts[operation_id] = outcome
-
-    async def commit(write, *args):
-        await asyncio.to_thread(write, *args)
-
-    _silence_observations(monkeypatch)
-    monkeypatch.setattr(tool_executor, "DBOS", _UncommittedStep)
-    monkeypatch.setattr(tool_executor, "native_step_available", lambda: True)
-    monkeypatch.setattr(tool_executor, "admit_tool_call", lambda *_args: "duplicate")
-    monkeypatch.setattr(tool_executor, "finish_tool_call", lambda *_args: True)
-    monkeypatch.setattr(tool_executor, "start_operation", start_operation)
-    monkeypatch.setattr(tool_executor, "finish_operation", finish_operation)
-    monkeypatch.setattr(tool_executor, "commit_receipt", commit)
-
-    first_harness, first_executor = _executor(publish)
-    assert _invoke(publish, first_executor, first_harness, stage="stage-1") == (
-        "published:q"
-    )
-    receipt = first_executor.operation_id(first_harness.results["call-1"])
-
-    second_harness, second_executor = _executor(publish)
-    with pytest.raises(ExecutionControlError):
-        _invoke(publish, second_executor, second_harness, stage="stage-2")
-
-    assert invocations == ["q"]
-    assert receipts == {receipt: "returned"}
-    assert second_harness.results["call-1"].status == "failed"
-    assert second_harness.results["call-1"].error_type == "ExecutionControlError"
-
-
-# 验证 idempotent 工具取得稳定的幂等键，且不伪造 Operation 身份。
-def test_idempotent_tool_receives_a_stable_idempotency_key(monkeypatch) -> None:
-    from open_deep_research.runtime import tool_executor
-
-    seen: list[dict[str, Any]] = []
-
-    @business_tool(domain="rag", effect="idempotent")
-    async def rag_search(context: ToolContext, query: str) -> str:
-        seen.append(
-            dict(context.context.tool_executor.tool_config(context).get("metadata", {}))
-        )
-        return "cited:" + query
-
-    _silence_observations(monkeypatch)
-    monkeypatch.setattr(tool_executor, "DBOS", _UncommittedStep)
-    monkeypatch.setattr(tool_executor, "native_step_available", lambda: False)
-    monkeypatch.setattr(tool_executor, "admit_tool_call", lambda *_args: "admitted")
-    monkeypatch.setattr(tool_executor, "finish_tool_call", lambda *_args: True)
-
-    harness, executor = _executor(
-        rag_search, role="internal_knowledge", domains=frozenset({"rag"})
-    )
-    assert _invoke(rag_search, executor, harness) == "cited:q"
-
-    assert seen == [
-        {
-            "idempotency_key": tool_executor.digest(
-                (_UncommittedStep.workflow_id, "rag_search", "call-1")
-            )
-        }
-    ]
+    original = record(first, "one")
+    again = record(first, "two")
+    recovered = record(replay, "new-call")
+    assert executor.operation_id(original) == restored.operation_id(recovered)
+    assert executor.operation_id(again) != executor.operation_id(original)
+    assert executor.operation_id(original) == executor.operation_id(original)
+    assert executor.ledger_id("one") != restored.ledger_id("new-call")

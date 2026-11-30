@@ -218,7 +218,7 @@ def test_history_detail_matches_run_and_checks_owner_before_native_reads(
     assert record["usage"]["model_calls"] == 2 and record["usage"]["search_calls"] == 1
     assert record["request"]["org_context"] == "Operator input"
     assert "owner" not in record
-    stage_result.assert_called_with(native, "run")
+    stage_result.assert_called_with(native, "run", "por-datasource-stage-v1")
 
     effects.return_value = (True, False)
     monkeypatch.setattr(durable, "db_time", lambda _db: 3)
@@ -253,7 +253,7 @@ def test_persisted_report_reopens_in_history(native_case, monkeypatch):
     assert record["report"] == result["report"]
     assert record["usage"] == result["usage"]
     assert record["run_id"] == run["run_id"]
-    assert len(record["role_reports"]) == 4
+    assert len(record["role_reports"]) == 2
     events = case.client.read_events(run["run_id"], "operator", 0, 1000)
     assert [e["status"] for e in events if e["type"] == "done"] == ["completed"]
 
@@ -269,7 +269,7 @@ def test_failed_sse_run_preserves_nested_role_outputs(native_case, monkeypatch):
 
     def lose_receipt(run_id, call_id, usage):
         stage = stage_context.get()
-        if stage is not None and stage.name == "risk_assessment_agent":
+        if stage is not None and stage.name == "report_agent":
             raise unconfirmed("SECRET_DSN")
         return finish(run_id, call_id, usage)
 
@@ -296,14 +296,14 @@ def test_failed_sse_run_preserves_nested_role_outputs(native_case, monkeypatch):
 # 验证报告生成失败后仍可读取阶段结果。
 @pytest.mark.integration
 def test_failed_report_is_readable_in_history(native_case, monkeypatch):
-    from open_deep_research.workflow import reporting
+    from manager_sdk_support import before_report_model
 
     case = native_case
 
     async def fail(*args, **kwargs):
         raise RuntimeError("Final report generation failed")
 
-    monkeypatch.setattr(reporting, "generate_final_report", fail)
+    before_report_model(monkeypatch, fail)
     result = case.wait(case.create(owner="operator"), lambda r: r["events_complete"])
     record = reopen_history(case, result["run_id"], monkeypatch)
     assert record["status"] == "failed"
@@ -311,7 +311,7 @@ def test_failed_report_is_readable_in_history(native_case, monkeypatch):
     assert result["settlement"] == "settled"
     assert result["retry_safe"] is True
     assert not record["report"]
-    assert len(record["role_reports"]) == 4
+    assert len(record["role_reports"]) == 2
     assert len(case.models) == 2
     assert case.calls == {"public_signal": 1, "internal_knowledge": 1}
     assert record["usage"] == result["usage"]
@@ -341,70 +341,44 @@ def test_cancelled_run_is_readable_in_history(native_case, monkeypatch):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("failed_role", ["risk_assessment", "response_strategy"])
-def test_analysis_provider_failure_preserves_usage_and_role_reports(
-    native_case, monkeypatch, failed_role
-):
-    from dbos_support import stage_observations
+def test_report_provider_failure_preserves_usage_and_evidence_history(native_case, monkeypatch):
+    from manager_sdk_support import before_report_model
     from sdk_model_support import install_inference
     from sqlalchemy import text
 
-    from open_deep_research.prompts import (
-        response_strategy_prompt,
-        risk_assessment_prompt,
-    )
+    from open_deep_research.llm.generation import generate_text
     from open_deep_research.web.run_data import loads
     from open_deep_research.workflow.dbos_config import domain_engine
+    from open_deep_research.workflow.execution import stage_context
 
     case = native_case
-    calls = []
+    stages = []
 
     def fail(request):
-        if request.prompt == risk_assessment_prompt:
-            role = "risk_assessment"
-        elif request.prompt == response_strategy_prompt:
-            role = "response_strategy"
-        else:
-            return None
-        calls.append(role)
-        if role == failed_role:
-            raise RuntimeError("Synthetic analysis provider failure")
+        if request.model_ref == "openai:broken-report":
+            stages.append(stage_context.get().stage_id)
+            raise RuntimeError("Synthetic report provider failure")
+
+    async def report_failure():
+        await generate_text("openai:broken-report", "Compose the approved Brief.")
 
     install_inference(monkeypatch, fail)
+    before_report_model(monkeypatch, report_failure)
     run = case.create(owner="operator")
     result = case.wait(run, lambda r: r["events_complete"])
     record = reopen_history(case, result["run_id"], monkeypatch)
     assert record["status"] == result["status"] == "failed"
     assert result["settlement"] == "settled"
-    assert result["error"]["kind"] == "model_error"
-    assert result["current_step"] == result["error"]["step"] == failed_role + "_agent"
-    assert result["retry_safe"] is False
     assert not record["report"]
-    expected = {"public_signal", "internal_knowledge"}
-    if failed_role == "response_strategy":
-        expected.add("risk_assessment")
-    assert {s["role"] for s in record["role_reports"]} == expected
-    assert calls == (
-        ["risk_assessment", "response_strategy"]
-        if failed_role == "response_strategy"
-        else ["risk_assessment"]
-    )
-    stage = next(
-        unit
-        for unit in stage_observations(run["run_id"])
-        if unit["name"] == failed_role + "_agent"
-    )
-    assert stage["usage"]["model_calls"] == 1
+    assert {artifact["role"] for artifact in record["role_reports"]} == {
+        "public_signal", "internal_knowledge",
+    }
+    [stage] = stages
     with domain_engine().connect() as connection:
-        receipt = loads(
-            connection.execute(
-                text(
-                    "SELECT usage FROM por_domain.model_attempts "
-                    "WHERE run_id=:run AND stage_id=:stage"
-                ),
-                {"run": run["run_id"], "stage": stage["id"]},
-            ).scalar_one()
-        )
+        receipt = loads(connection.execute(
+            text("SELECT usage FROM por_domain.model_attempts WHERE run_id=:run AND stage_id=:stage"),
+            {"run": run["run_id"], "stage": stage},
+        ).scalar_one())
     assert receipt["model_calls"] == 1 and receipt["usage_complete"] is False
     assert result["usage"]["usage_complete"] is False
     assert record["usage"] == result["usage"]

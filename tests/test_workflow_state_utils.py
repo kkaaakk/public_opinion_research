@@ -1,51 +1,66 @@
-# 检查共享状态读取、角色数据清理和任务身份规则的一致性。
-"""Regression guards for shared workflow state helpers."""
+"""Stored review schemas retain compatibility with older journals."""
 
-from open_deep_research.state import ResearchTask, research_tasks_reducer
-from open_deep_research.workflow.state_utils import (
-    coerce_research_tasks,
-    is_followup,
-    role_context,
-    role_reports,
-)
+import json
 
+import pytest
+from pydantic import ValidationError
 
-# 创建用于状态辅助函数测试的标准任务。
-def _task(task_id: str = "task-1") -> ResearchTask:
-    return ResearchTask(
-        task_id=task_id,
-        objective="Verify the claim",
-        target_role="public_signal",
-        evidence_needed="Two cited sources",
-        reason="Evidence gap",
-    )
+from open_deep_research.state import ResearchReview
+from open_deep_research.web.observations import stage_errors, stage_results
+from open_deep_research.web.run_data import loads
 
 
-# 验证角色辅助函数正确读取正式报告。
-def test_shared_role_helpers_preserve_reports() -> None:
-    state = {
-        "agents": {
-            "public_signal": {"report": "Public report"},
-            "internal_knowledge": {"report": ""},
-        }
+def test_historical_review_deserializes_its_old_task_fields():
+    task = {"task_id": "verify", "target_role": "public_signal", "objective": "Check the notice"}
+    historical = {
+        "__p4_model__": "ResearchReview",
+        "value": {
+            "research_complete": False,
+            "next_tasks": [{"__p4_model__": "ResearchTask", "value": task}],
+        },
+    }
+    assert loads(json.dumps(historical)) == {
+        "research_complete": False,
+        "next_tasks": [task],
     }
 
-    assert role_reports(state) == {"public_signal": "Public report"}
-    assert role_context(role_reports(state)) == "## public_signal\nPublic report"
+
+def test_live_review_requires_complete_schema_and_rejects_old_scheduling_fields():
+    data = {
+        "research_complete": True,
+        "confirmed_findings": ["Claim verified"],
+        "unresolved_claims": ["Spread uncertain"],
+        "conflicts": [],
+        "research_gaps": [],
+    }
+    review = ResearchReview.model_validate(data)
+    assert review.model_dump() == data
+    with pytest.raises(ValidationError):
+        ResearchReview.model_validate({**data, "next_tasks": []})
 
 
-# 验证补充轮次判断稳定。
-def test_followup_detection_is_stable() -> None:
-    assert is_followup({"workflow": {"round": 1}}) is False
-    assert is_followup({"workflow": {"round": 2}}) is True
+def test_manager_v1_history_still_uses_its_native_root_and_relay_index():
+    facts = {
+        ("old", "completed_stages"): [("manager_research", {}), ("generate_final_report", {})],
+        ("old", "report"): "# Retained report",
+        ("old", "failure"): {"step": "manager_research"},
+        ("old:events", "delivery"): {"review": 2, "role_reports": {"public-evidence": 1}},
+    }
 
+    class HistoricalClient:
+        def get_event(self, workflow, event, _timeout):
+            return facts.get((workflow, event))
 
-# 验证任务转换与 reducer 使用一致的去重身份。
-def test_task_coercion_and_reducer_share_the_same_identity_rule() -> None:
-    first = _task("")
-    duplicate = first.model_copy(update={"reason": "Another explanation"})
-    distinct = first.model_copy(update={"evidence_needed": "One official source"})
+        def read_stream_offset(self, workflow, stream, offset, *, timeout_seconds):
+            assert (workflow, stream, offset, timeout_seconds) == ("old:events", "events", 0, 0)
+            return {"role": "public_signal", "content": "Retained evidence", "timestamp": "original"}
 
-    coerced = coerce_research_tasks([first.model_dump(), "invalid", duplicate])
-    assert coerced == [first, duplicate]
-    assert research_tasks_reducer([first], [duplicate, distinct]) == [first, distinct]
+    client = HistoricalClient()
+    result = stage_results(client, "old", "por-manager-v1")
+    assert result["report"] == "# Retained report"
+    assert result["completed_steps"] == [
+        "manager_research", "generate_final_report", "public_signal_agent", "research_review",
+    ]
+    [evidence] = result["role_reports"]
+    assert evidence["content"] == "Retained evidence"
+    assert stage_errors(client, "old", "por-manager-v1") == [{"step": "manager_research"}]

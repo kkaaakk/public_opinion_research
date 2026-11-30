@@ -7,7 +7,7 @@ module only:
 * resolves server-scoped names for conflicting tools,
 * attaches the trusted local ``domain`` / ``effect`` policy, and
 * routes the native MCP call through ``ToolExecutor.execute()`` so budgets,
-  role permissions, ``por.agent_tool`` and external-operation receipts remain
+  role permissions, ``por.manager_tool`` and external-operation receipts remain
   authoritative.
 
 No MCP-specific executor or second registry lives here.
@@ -83,7 +83,6 @@ def build_mcp_tool(
     domain: str,
     effect: ToolEffect,
     apify_actor: bool = False,
-    legacy_protected: bool = False,
 ) -> BusinessTool:
     """Convert one SDK MCP tool and attach trusted business policy.
 
@@ -116,7 +115,7 @@ def build_mcp_tool(
         on_invoke_tool=invoker,
     )
     return BusinessTool(
-        declared, domain=domain, effect=effect, legacy_protected=legacy_protected
+        declared, domain=domain, effect=effect
     )
 
 

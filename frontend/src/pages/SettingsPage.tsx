@@ -10,7 +10,6 @@ import { roleNames, sizeLabel } from '@/lib/presentation';
 
 const models: Record<string, string> = {
   research_model: '研究',
-  compression_model: '角色报告压缩',
   final_report_model: '最终报告',
   summarization_model: '摘要',
   rolling_compaction_model: '上下文压缩',
@@ -36,8 +35,8 @@ function SettingsSummary({
     ['启用插件', settings.enabled_plugins.join('、') || '无'],
     ['允许澄清', settings.allow_clarification ? '是' : '否'],
     ['需要审批', settings.require_approval ? '是' : '否'],
-    ['研究轮次上限', settings.max_research_rounds],
-    ['每次 Agent 运行的轮次上限', settings.max_react_tool_calls],
+    ['Manager SDK 轮次上限', settings.manager_max_turns],
+    ['取证 Agent SDK 轮次上限', settings.specialist_max_turns],
     ['阶段超时', settings.workflow_step_timeout_seconds + ' 秒'],
     ['追踪', settings.tracing_enabled ? '已启用' : '已关闭'],
   ];

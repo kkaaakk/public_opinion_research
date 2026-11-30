@@ -11,10 +11,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 
 APP = "public-opinion-research"
-# Finalizers are now enqueued per generation. Only terminal research journals
-# from these releases share the rewind path.
-VERSION = "por-resume-v1"
-RESUMABLE_VERSIONS = {VERSION, "por-role-recovery-v1", "por-native-history-v1"}
+VERSION = "por-manager-v2"
+MANAGER_JOURNAL_VERSIONS = frozenset({VERSION, "por-manager-v1"})
 SDK_VERSION = "0.24.0"
 CONTROL = "por-control"
 BUSINESS = "por-business"
@@ -34,7 +32,6 @@ class ExecutionSettings:
     owner_active: int = 2
     queue_capacity: int = 1000
     approval_seconds: float = 86400
-    session_path: str | None = None
     run_seconds: float = 3600
 
     def __post_init__(self):
@@ -63,7 +60,6 @@ class ExecutionSettings:
             int(os.environ.get("RUN_OWNER_ACTIVE", "2")),
             int(os.environ.get("RUN_QUEUE_CAPACITY", "1000")),
             float(os.environ.get("RUN_APPROVAL_SECONDS", "86400")),
-            os.environ.get("RUN_SDK_SESSION_PATH") or None,
             float(os.environ.get("RUN_TIMEOUT_SECONDS", "3600")),
         )
 

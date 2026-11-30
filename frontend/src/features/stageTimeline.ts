@@ -17,6 +17,7 @@ export type Stage = {
 
 const known = new Set([
   'plan_research',
+  'manager_research',
   'enrich_query_images',
   'revise_brief',
   'public_signal_agent',
@@ -24,6 +25,8 @@ const known = new Set([
   'research_review',
   'risk_assessment_agent',
   'response_strategy_agent',
+  'report_agent',
+  'deliver_report',
   'generate_final_report',
 ]);
 
@@ -31,7 +34,7 @@ function visible(run: Run, step: string) {
   if (!known.has(step)) return false;
   if (step === 'enrich_query_images' && !run.images.length) return false;
   if (step === 'internal_knowledge_agent' && run.request.rag_enabled === false) return false;
-  const role = step.replace(/_agent$/, '');
+  const role = step === 'report_agent' ? step : step.replace(/_agent$/, '');
   return (
     !step.endsWith('_agent') ||
     run.enabled_roles.includes(role) ||
@@ -82,7 +85,11 @@ export function stageTimeline(run: Run, events: RunEvent[]) {
       state: 'recorded',
       tools: new Map(),
     };
-    if (event.type === 'step_started' && stage.state === 'recorded') stage.state = 'running';
+    if (
+      stage.state === 'recorded' &&
+      (event.type === 'step_started' || (event.type === 'sdk_event' && event.event === 'agent_started'))
+    )
+      stage.state = 'running';
     if (event.type === 'step_completed') stage.state = 'completed';
     if (event.type === 'step_failed') {
       stage.state = 'failed';

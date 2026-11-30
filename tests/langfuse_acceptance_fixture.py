@@ -1,4 +1,4 @@
-"""Explicit local-only acceptance: real DBOS/Graph + official SDK mock HTTP.
+"""Explicit local-only acceptance: real DBOS/Agents + official SDK mock HTTP.
 
 Inference and search payloads are controlled test data. Traces use the normal
 application initializer/exporter, not a fabricated OTLP receiver or trace tree.
@@ -16,6 +16,7 @@ import time
 from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -68,27 +69,28 @@ def main():
     socket.socket.connect = local_connect
 
     import httpx2
+    import manager_sdk_support as support
     import pytest
     from agents import OpenAIResponsesModel
+    from agents.testing import assistant_message, function_call
     from dbos import DBOS
     from dbos_support import NativeCase
     from openai import AsyncOpenAI
     from opentelemetry import trace
-    from sdk_model_support import install_inference
     from sqlalchemy import create_engine, text
     from sqlalchemy.engine import make_url
-    from test_python_workflow import gap
     from test_sdk_models import _reply
 
     from open_deep_research.observability.telemetry import (
         shutdown_telemetry,
         telemetry_enabled,
     )
-    from open_deep_research.runtime import business_agent
-    from open_deep_research.state import ResearchReview
+    from open_deep_research.state import ResearchResult
     from open_deep_research.web.durable import close_run_client
     from open_deep_research.web.executor import launch
+    from open_deep_research.workflow import manager
     from open_deep_research.workflow.dbos_config import settings
+    from open_deep_research.workflow.execution import stage_context
 
     url = make_url(os.environ["TEST_DBOS_DATABASE_URL"])
     if url.host not in {"127.0.0.1", "localhost"}:
@@ -115,55 +117,86 @@ def main():
         args.summary.parent.mkdir(parents=True, exist_ok=True)
         case = NativeCase(patch, args.summary.parent / (name + "-data"), "normal")
         case.cfg["configurable"].update(
+            research_model="openai:pr32-offline-model",
+            final_report_model="openai:pr32-offline-model",
+            tracing_enabled=True,
         )
         case.state["messages"][0].content += " PRIVATE_PROMPT_SENTINEL"
 
         @asynccontextmanager
-        async def model_context(*a, **k):
-            assert k["max_retries"] == 0
-            turn = 0
-
+        async def model_context(*_args, **_kwargs):
             async def respond(request):
-                nonlocal turn
-                turn += 1
                 body = json.loads(request.content)
-                role = (
-                    body["instructions"]
-                    .split("<Role>\n", 1)[1]
-                    .split("\n</Role>", 1)[0]
-                )
-                requests[role] += 1
-                context = trace.get_current_span().get_span_context()
-                assert context.is_valid
-                trace_ids.add(f"{context.trace_id:032x}")
-                producer = role in {"public_signal", "internal_knowledge"}
-                if turn == 1:
+                instructions = body["instructions"]
+                items = body["input"]
+                outputs = support.manager_outputs(items)
+                if instructions.startswith(manager.MANAGER_PROMPT):
+                    role = "manager"
+                    if not outputs:
+                        invocations[role] += 1
+                    if args.gap and outputs.keys() == {
+                        "public_signal-initial",
+                        "internal_knowledge-initial",
+                    }:
+                        result = support.research_calls(
+                            support.RESEARCH_ROLES, suffix="followup"
+                        )
+                    else:
+                        result = support.manager_turn(
+                            instructions,
+                            items,
+                            [
+                                SimpleNamespace(name=tool["name"])
+                                for tool in body.get("tools", [])
+                            ],
+                        )
+                elif instructions.startswith("Write the complete Markdown report"):
+                    role = "report_agent"
                     invocations[role] += 1
-                    if producer:
-                        wave = invocations[role]
+                    result = [
+                        assistant_message(
+                            support.FINAL_REPORT + "\nPRIVATE_RESPONSE_SENTINEL"
+                        )
+                    ]
+                else:
+                    role = instructions.split("<Role>\n", 1)[1].split("\n</Role>", 1)[0]
+                    if not outputs:
+                        invocations[role] += 1
                         gate, entered = barriers.setdefault(
-                            wave, (asyncio.Event(), set())
+                            invocations[role], (asyncio.Event(), set())
                         )
                         entered.add(role)
                         if len(entered) == 2:
                             gate.set()
                         await asyncio.wait_for(gate.wait(), 10)
-                await asyncio.sleep(0.25)
-                payload = _reply(
-                    "responses", turn if producer else 2, "pr32-offline-model"
-                )
-                if producer and turn == 1:
-                    payload["output"][0].update(
-                        name="web_search" if role == "public_signal" else "rag_search",
-                        call_id="lookup-" + role,
-                        arguments=json.dumps(
-                            {"query": "PRIVATE_TOOL_ARGS_SENTINEL-" + role}
-                        ),
-                    )
-                else:
-                    payload["output"][0]["content"][0]["text"] = (
-                        "PRIVATE_RESPONSE_SENTINEL " + role
-                    )
+                        lookup = (
+                            "web_search" if role == "public_signal" else "rag_search"
+                        )
+                        result = [
+                            function_call(
+                                lookup,
+                                {"query": "PRIVATE_TOOL_ARGS_SENTINEL-" + role},
+                                call_id="lookup-" + stage_context.get().stage_id[-16:],
+                            )
+                        ]
+                    else:
+                        result = [
+                            assistant_message(
+                                ResearchResult(
+                                    report="PRIVATE_RESPONSE_SENTINEL " + role,
+                                    findings=["Verified recall timing"],
+                                    evidence_gaps=[],
+                                ).model_dump_json()
+                            )
+                        ]
+                requests[role] += 1
+                context = trace.get_current_span().get_span_context()
+                assert context.is_valid
+                trace_ids.add(f"{context.trace_id:032x}")
+                payload = _reply("responses", 2, "pr32-offline-model")
+                payload["output"] = [
+                    item.model_dump(mode="json", exclude_none=True) for item in result
+                ]
                 payload["usage"].update(
                     input_tokens=10, output_tokens=4, total_tokens=14
                 )
@@ -184,17 +217,8 @@ def main():
                     model="pr32-offline-model", openai_client=client
                 )
 
-        patch.setattr(business_agent, "sdk_model", model_context)
-        def gaps(request):
-            if request.schema_name == "ResearchReview":
-                done = not args.gap or "Current research round: 2" in request.prompt
-                return ResearchReview(
-                    research_complete=done,
-                    next_tasks=[] if done else [gap("date"), gap("approval", "internal_knowledge")],
-                )
-
-        install_inference(patch, gaps)
-        launch("pr32-acceptance-" + uuid4().hex)
+        patch.setattr(manager, "sdk_model", model_context)
+        launch("manager-acceptance-" + uuid4().hex)
         assert telemetry_enabled()
         run = case.create()
         final = case.wait(
@@ -205,7 +229,7 @@ def main():
         assert final["status"] == "completed" and final["settlement"] == "settled"
         expected = 2 if args.gap else 1
         assert case.calls == {"public_signal": expected, "internal_knowledge": expected}
-        assert sum(requests.values()) == (10 if args.gap else 6)
+        assert sum(requests.values()) == (13 if args.gap else 8)
         assert len(trace_ids) == 1
         summary = {
             "run_id": run["run_id"],

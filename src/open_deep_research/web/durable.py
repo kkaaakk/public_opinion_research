@@ -9,6 +9,7 @@ from itertools import islice
 from uuid import uuid4
 
 from dbos import error as dbos_error
+from langchain_core.messages import convert_to_messages
 from sqlalchemy import bindparam, text
 
 from open_deep_research.budget import (
@@ -38,6 +39,7 @@ from open_deep_research.web.run_data import (
     digest,
     dumps,
     finalizer_id,
+    initial_budget,
     legacy_projection,
     loads,
     public_payload,
@@ -54,9 +56,10 @@ from open_deep_research.workflow.brief import (
 from open_deep_research.workflow.dbos_config import (
     ACTIVE,
     APP,
+    BUSINESS,
     CONTROL,
     FINALIZE,
-    RESUMABLE_VERSIONS,
+    MANAGER_JOURNAL_VERSIONS,
     SDK_VERSION,
     SETTLEMENT_GRACE_SECONDS,
     VERSION,
@@ -70,11 +73,13 @@ from open_deep_research.workflow.domain_schema import (
     require_matching_journals,
     verify_policy,
 )
-from open_deep_research.workflow.python_state import copy_state
 
 NATIVE_TERMINAL = {"SUCCESS", "ERROR", "CANCELLED", "MAX_RECOVERY_ATTEMPTS_EXCEEDED"}
 HUMAN_PHASES = {"awaiting_approval", "awaiting_clarification"}
-NATIVE_RESULT_VERSIONS = RESUMABLE_VERSIONS | {
+NATIVE_RESULT_VERSIONS = MANAGER_JOURNAL_VERSIONS | {
+    "por-resume-v1",
+    "por-role-recovery-v1",
+    "por-native-history-v1",
     "por-datasource-stage-v1",
     "por-call-ledger-v1",
     "por-agent-context-v1",
@@ -87,6 +92,8 @@ KNOWLEDGE_MAINTENANCE_LOCK = 7240432
 
 def validate_request(request):
     data = request["data"]
+    if data["version"] != VERSION:
+        raise RunConflict("This release cannot replay the Run journal; use the original release")
     try:
         effective = Configuration.from_runnable_config(data["config"]).model_dump(
             mode="json"
@@ -96,8 +103,7 @@ def validate_request(request):
             "Accepted configuration is no longer valid; drain using the original release"
         ) from exc
     if (
-        data["version"] not in RESUMABLE_VERSIONS
-        or data["sdk"] != SDK_VERSION
+        data["sdk"] != SDK_VERSION
         or installed_version("openai-agents") != SDK_VERSION
         or data["runtime"] != SDK_RUNTIME_VERSION
         or digest(effective) != data["configuration"]
@@ -123,7 +129,7 @@ def check_retry_target(db, req, target):
         text("""
         SELECT name FROM por_domain.operations
         WHERE run_id=:r AND workflow_id=:workflow AND outcome IS DISTINCT FROM 'not_executed'
-          AND apify_run_id IS NULL AND (step_id IS NULL OR step_id=:step)
+          AND (step_id IS NULL OR step_id>:step OR (step_id=:step AND apify_run_id IS NULL))
         LIMIT 1
         """),
         {
@@ -146,7 +152,7 @@ def check_retry_target(db, req, target):
             try:
                 require_physical_model_budget(
                     config,
-                    data["initial"].get("runtime", {}).get("budget", {}),
+                    initial_budget(data),
                     actual,
                     reserve_report=reserve_report,
                 )
@@ -286,7 +292,7 @@ class RunClient:
             )
         if self.client.list_workflows(
             application_name=APP,
-            name=["por.run", "por.plan", "por.research", "por.role"],
+            name="por.run",
             status=list(ACTIVE),
             load_input=False,
             load_output=False,
@@ -344,7 +350,7 @@ class RunClient:
         if not owner or len(owner) > 128 or not key or len(key) > 128:
             raise RunConflict("Owner and idempotency key are required")
         # Freeze one complete, non-sensitive business snapshot before admission.
-        # Every Executor, Agent and child Workflow re-reads this snapshot and
+        # Every Executor and Agent re-reads this snapshot and
         # never the mutable config.yaml or ambient environment.
         effective = effective_config(config)
         configuration = digest(effective)
@@ -384,13 +390,12 @@ class RunClient:
                 cfg["configurable"].update(
                     research_run_id=run_id, thread_id=session_id, user_id=owner
                 )
-                # Assign missing message identities before entering a Workflow.
-                state = copy_state(state, source=f"{run_id}:request")
                 data = {
                     "request": request,
                     "fingerprint": fingerprint,
                     "config": cfg,
-                    "initial": state,
+                    "messages": convert_to_messages(state.get("messages", [])),
+                    "initial_budget": state.get("runtime", {}).get("budget", {}),
                     "configuration": configuration,
                     "configuration_source": config_source or "",
                     "version": VERSION,
@@ -433,7 +438,7 @@ class RunClient:
                 with correlation(run_id=run_id), business_span("run_submit"):
                     for suffix, name, queue in [
                         (":events", "por.events", CONTROL),
-                        ("", "por.run", CONTROL),
+                        ("", "por.run", BUSINESS),
                         (":finalize", "por.finalize", FINALIZE),
                     ]:
                         self.client.enqueue_in_transaction(
@@ -444,6 +449,7 @@ class RunClient:
                                 "workflow_id": run_id + suffix,
                                 "app_version": VERSION,
                                 "authenticated_user": owner,
+                                **({"queue_partition_key": owner} if queue == BUSINESS else {}),
                                 **enqueue_context(),
                             },
                             run_id,
@@ -678,7 +684,7 @@ class RunClient:
             return bool(old and old.get("error", {}).get("unknown_outcome"))
         return any(
             error.get("unknown_outcome")
-            for error in stage_errors(self.client, workflow.workflow_id)
+            for error in stage_errors(self.client, workflow.workflow_id, workflow.app_version)
         )
 
     def _old_results(self, run_id, view):
@@ -730,7 +736,10 @@ class RunClient:
         run_id = req["id"]
         data = req["data"]
         version = data["version"]
-        legacy_settlement = native.app_version not in {VERSION, "por-role-recovery-v1"}
+        manager_journal = version in MANAGER_JOURNAL_VERSIONS
+        legacy_settlement = native.app_version not in MANAGER_JOURNAL_VERSIONS | {
+            "por-resume-v1", "por-role-recovery-v1"
+        }
         terminal = native.status in NATIVE_TERMINAL
         old = {}
         if version not in NATIVE_RESULT_VERSIONS:
@@ -746,7 +755,7 @@ class RunClient:
                 charges, pending_model, complete = model_bill(db, run_id)
                 tool_counts = tool_ledger(db, run_id)
                 open_effect, unknown = external_effects(db, run_id)
-                if legacy_settlement:
+                if legacy_settlement or (manager_journal and native.status == "CANCELLED"):
                     open_effect = bool(open_effect or pending_model)
             expired = (
                 terminal
@@ -759,7 +768,7 @@ class RunClient:
 
         applied = self._retry_receipt(run_id, generation)
         errors = (
-            stage_errors(self.client, run_id)
+            stage_errors(self.client, run_id, version)
             if version in NATIVE_RESULT_VERSIONS and terminal
             else [old["error"]]
             if old.get("error")
@@ -768,7 +777,12 @@ class RunClient:
         error = dict(next(iter(errors), {}))
         error.pop("unknown_outcome", None)
         error.pop("invalid_model_output", None)
+        error.pop("model_reserve", None)
         missing_checkpoint = any(err.get("unknown_outcome") for err in errors)
+        if manager_journal and native.status == "CANCELLED":
+            missing_checkpoint |= bool(self.client.get_event(
+                finalizer_id(run_id, generation), "unconfirmed_exit", 0
+            ))
         unconfirmed_effect = bool(unknown or open_effect)
         pending = open_effect and not (
             missing_checkpoint or (req["reconciliation"] and not generation) or expired
@@ -792,10 +806,10 @@ class RunClient:
                 status = "cancelling"
             elif applied.get("outcome") == "cancelled":
                 status = "cancelled"
-        interrupted = unknown if legacy_settlement else unconfirmed_effect
+        interrupted = unknown if manager_journal or legacy_settlement else unconfirmed_effect
         if terminal and interrupted and not pending:
             status = "interrupted"
-            error.setdefault("kind", "unconfirmed_effect")
+            error.setdefault("kind", "unconfirmed_effect" if unconfirmed_effect else "unconfirmed_exit")
         elif status == "failed":
             error.setdefault("kind", "execution_error")
         if error or unknown:
@@ -804,7 +818,7 @@ class RunClient:
             )
 
         view = (
-            stage_results(self.client, run_id)
+            stage_results(self.client, run_id, version)
             if version in NATIVE_RESULT_VERSIONS
             else self._old_results(run_id, old)
         )
@@ -813,7 +827,7 @@ class RunClient:
             if isinstance(outcome, dict):
                 view["report"] = outcome.get("report", {}).get("final", "")
         notes = view.pop("stage_usage")
-        initial_usage = data["initial"].get("runtime", {}).get("budget", {})
+        initial_usage = initial_budget(data)
         if version not in DOMAIN_LEDGER_VERSIONS:
             # Drained releases keep their historical projection, counters included.
             usage = merge_budget_usage(
@@ -903,6 +917,13 @@ class RunClient:
                     retry_reason = str(exc)
                 else:
                     retry_safe = True
+        if (
+            version in MANAGER_JOURNAL_VERSIONS
+            and req["cancel_requested"]
+            and result["status"] == "cancelled"
+            and not (same_generation and delivery.get("terminal"))
+        ):
+            result.update(status="cancelling", settlement="pending")
         if result["status"] == "running" and phase in HUMAN_PHASES:
             result["status"] = phase
         clarification = None
@@ -928,13 +949,16 @@ class RunClient:
             result,
             retry_safe=retry_safe,
             retry_reason=retry_reason,
-            approval_required=bool(config.get("allow_plan_feedback")),
+            approval_required=version in MANAGER_JOURNAL_VERSIONS or bool(config.get("allow_plan_feedback")),
             can_approve=can_approve,
             can_clarify=native.app_version == VERSION and clarification is not None,
             can_cancel=(native.app_version == VERSION or result["retry_requested"])
             and not req["cancel_requested"]
             and (native.status not in NATIVE_TERMINAL or result["retry_requested"]),
-            enabled_roles=config.get("enabled_business_agents") or [],
+            enabled_roles=[
+                *(config.get("enabled_business_agents") or []),
+                *(["report_agent"] if version == VERSION else []),
+            ],
             budget_limits={
                 name: config[name]
                 for name in (
@@ -949,7 +973,8 @@ class RunClient:
             },
             images=images,
             image_context=self.client.get_event(
-                run_id + ":planning:1", "query_image_context", 0
+                run_id if version in MANAGER_JOURNAL_VERSIONS else run_id + ":planning:1",
+                "query_image_context", 0,
             )
             if images
             else None,
@@ -995,7 +1020,7 @@ class RunClient:
             workflow_version=native.app_version or version,
             business_agent_runtime="openai_agents",
             sdk_version=SDK_VERSION,
-            runtime_version=SDK_RUNTIME_VERSION,
+            runtime_version=req["data"].get("runtime", SDK_RUNTIME_VERSION),
             phase=phase,
             configuration_source=req["data"].get("configuration_source", ""),
         )
@@ -1218,35 +1243,29 @@ class RunClient:
                     ),
                     {"id": run_id},
                 )
-                self.client.enqueue_in_transaction(
-                    db,
-                    {
-                        "workflow_name": "por.cancel",
-                        "queue_name": CONTROL,
-                        "workflow_id": run_id + ":cancel",
-                        "app_version": VERSION,
-                        "authenticated_user": owner,
-                    },
-                    run_id,
+                self.client.send_in_transaction(
+                    db, finalizer_id(run_id, generation), "cancel",
+                    topic="finalize", idempotency_key=f"{run_id}:cancel:{generation}",
                 )
         return self.get(run_id, owner)
 
     def _retry_plan(self, db, req, native, generation):
-        from open_deep_research.workflow.dbos_workflow import retry_targets
+        from open_deep_research.workflow.dbos_workflow import failure_target
 
         if req["cancel_requested"] or native.status == "CANCELLED":
             raise RunConflict("This Run was cancelled")
         if native.status != "ERROR":
             raise RunConflict("Recovery requires a failed DBOS Workflow")
         validate_request(req)
+        if native.app_version != VERSION:
+            raise RunConflict("This release cannot rewind the native journal")
         run_id = req["id"]
         if self._retry_pending(run_id, generation):
             raise RunConflict("A recovery request is already pending")
-        targets = retry_targets(run_id, native)
-        for target in targets:
-            check_retry_target(db, req, target)
+        target = failure_target(native)
+        check_retry_target(db, req, target)
         self._admit(db, req["owner"], req["session"], excluding=run_id)
-        return targets
+        return target
 
     def retry(self, run_id, owner, key, expected_version):
         if not isinstance(key, str) or not IDEMPOTENCY_KEY_PATTERN.fullmatch(key):
@@ -1271,7 +1290,7 @@ class RunClient:
                     raise RunConflict(
                         "Run state changed. Refresh before requesting recovery."
                     )
-                targets = self._retry_plan(db, req, native, generation)
+                target = self._retry_plan(db, req, native, generation)
                 generation += 1
                 db.execute(
                     text("""
@@ -1296,7 +1315,7 @@ class RunClient:
                     },
                     run_id,
                     generation,
-                    targets,
+                    target,
                 )
         return self.get(run_id, owner)
 

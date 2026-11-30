@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from langchain_core.messages import HumanMessage
 
-from open_deep_research.state import ResearchReview, ResearchTask
+from open_deep_research.state import ClarifyWithUser, Summary
 from open_deep_research.web.run_data import (
     RunJSON,
     dumps,
@@ -130,14 +130,8 @@ def test_terminal_relay_drains_prefix_and_delivers_one_done_per_generation(monke
     "value",
     [
         HumanMessage(content="hello"),
-        ResearchReview(research_complete=True),
-        ResearchTask(
-            task_id="t",
-            target_role="public_signal",
-            objective="o",
-            evidence_needed="e",
-            reason="r",
-        ),
+        ClarifyWithUser(need_clarification=True, question="What scope?", verification="Agreed"),
+        Summary(summary="Two observations", key_excerpts="A direct citation"),
     ],
 )
 def test_json_serializer_only_restores_known_domain_types(value):

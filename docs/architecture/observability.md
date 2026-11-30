@@ -47,26 +47,23 @@ active.
 ```text
 run_submit                                API; only for a newly accepted Run
 ├─ por.run                                native root Workflow
-│  ├─ por.plan                            native queue and planning Steps
-│  └─ por.research                        native queue
-│     ├─ por.role(public_signal) ── sdk_invocation
-│     ├─ por.role(internal_knowledge) ── sdk_invocation
-│     ├─ research_review ── additional Producer rounds, when scheduled
-│     ├─ risk_assessment ── por.llm
-│     ├─ response_strategy ── por.llm
-│     └─ report_generation ── por.llm
+│  ├─ Plan, image and approval steps
+│  ├─ sdk_invocation (Manager)
+│  │  ├─ por.manager_tool (public_signal) → SDK Runner
+│  │  ├─ por.manager_tool (internal_knowledge) → SDK Runner
+│  │  └─ por.manager_tool (report_agent) → SDK Runner
+│  └─ deliver_report
 ├─ por.events                             native durable event relay
 └─ por.finalize                           native terminal confirmation and retry
 ```
 
-`run_submit` measures intake. `por.run` measures execution. Producer workflows are siblings and can overlap.
+`run_submit` measures intake. `por.run` measures execution. Independent evidence calls can overlap within Manager's SDK turn.
 Within each invocation OpenInference creates SDK trace/Agent/LLM/Tool spans.
 `sdk_invocation` also covers exit settlement and failures after Runner exits.
-Other business spans are `rolling_compaction`, `research_review` and
-`report_generation`. Counts reuse Harness facts and effect receipts.
+Rolling compaction has a separate business span. Counts use Harness facts and effect receipts.
 Context/compaction tokens are estimates, not provider usage.
 
-Plan, Review, report, extraction, rewrite and compaction call SDK Model directly.
+Plan, extraction, rewrite and compaction call SDK Model directly. Manager and specialist requests run through their SDK Agent loops.
 Each admitted request produces one OpenInference SDK LLM span when tracing
 is enabled. Calls inside a role reuse its active SDK trace. Standalone phases
 use an SDK trace under the active business span. Structured retries create a
@@ -117,8 +114,7 @@ path prefix is preserved. Use TLS outside isolated localhost.
 Start the normal [API and Executor](dbos-deployment.md#local-setup). Create and
 approve a bounded research in the existing UI/CLI. In Langfuse find the session
 whose ID is the returned `run_id`, or filter trace metadata `run_id`. Expand
-`por.run`, plan/research, both Producer rows, Review and actual followup rounds,
-then Risk/Strategy and reporting. Unsampled Runs still have DBOS/Studio facts.
+`por.run`, planning, the Manager, individual evidence calls, report drafting and final audit. Unsampled Runs still have DBOS/Studio facts.
 
 Initialization occurs once per process before DBOS launch or in FastAPI lifespan,
 with no remote auth probe. Missing/invalid settings and initialization failures
@@ -184,8 +180,8 @@ auth or baggage is propagated. Retries/recovery emit fresh span identities under
 the persisted caller. A killed process cannot finish/export its in-flight spans.
 Unknown effects remain quarantined; completed tools are never replayed for traces.
 
-Current application and SDK Runtime versions are `por-native-history-v1` and
-`sdk-vertical-v1`. When a matching-version journal lacks the optional OTel carrier,
+Current application and SDK Runtime versions are `por-manager-v2` and
+`sdk-manager-v2`. When a matching-version journal lacks the optional OTel carrier,
 the Run ID still groups its observations. Earlier journals use their matching
 Executor for drain. [Deployment](dbos-deployment.md)
 

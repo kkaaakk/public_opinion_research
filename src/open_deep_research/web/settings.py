@@ -35,8 +35,8 @@ class Settings(BaseModel):
     allow_clarification: bool
     require_approval: bool
     tracing_enabled: bool
-    max_research_rounds: int
-    max_react_tool_calls: int
+    manager_max_turns: int
+    specialist_max_turns: int
     workflow_step_timeout_seconds: float
     new_run_rag_default: bool
     image_limits: ImageLimits
@@ -66,13 +66,13 @@ def settings_view(raw: Request) -> JSONResponse:
         search_api=summary["search_api"],
         retrieval_mode=summary["retrieval_mode"],
         rag_enabled=summary["rag_enabled"],
-        enabled_roles=summary["enabled_business_agents"],
+        enabled_roles=[*summary["enabled_business_agents"], "report_agent"],
         enabled_plugins=summary["enabled_plugins"],
         allow_clarification=summary["allow_clarification"],
-        require_approval=summary["allow_plan_feedback"],
+        require_approval=summary["require_approval"],
         tracing_enabled=summary["tracing_enabled"],
-        max_research_rounds=summary["max_research_rounds"],
-        max_react_tool_calls=summary["max_react_tool_calls"],
+        manager_max_turns=summary["manager_max_turns"],
+        specialist_max_turns=summary["specialist_max_turns"],
         workflow_step_timeout_seconds=summary["workflow_step_timeout_seconds"],
         new_run_rag_default=ResearchRequest.model_fields["rag_enabled"].default,
         image_limits=image_limits(config),

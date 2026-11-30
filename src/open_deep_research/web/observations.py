@@ -13,7 +13,9 @@ from open_deep_research.web.run_data import (
     role_deliverables,
     stage_budget,
 )
-from open_deep_research.workflow.python_state import ANALYSIS_ROLES
+from open_deep_research.workflow.dbos_config import MANAGER_JOURNAL_VERSIONS, VERSION
+
+_HISTORICAL_ANALYSIS_ROLES = ("risk_assessment", "response_strategy")
 
 
 def execution_view(
@@ -118,8 +120,11 @@ def execution_calls(store, run_id, version, offset, limit):
     ]
 
 
-def stage_errors(client, run_id):
+def stage_errors(client, run_id, version):
     """Read safe error summaries from failed native business workflows."""
+    if version in MANAGER_JOURNAL_VERSIONS:
+        error = client.get_event(run_id, "failure", 0)
+        return [error] if error else []
     failed = client.list_workflows(
         workflow_id_prefix=run_id + ":",
         status="ERROR",
@@ -136,8 +141,48 @@ def stage_errors(client, run_id):
     ]
 
 
-def stage_results(client, run_id):
-    """Extract public deliverables and progress from the workflows that own them."""
+def stage_results(client, run_id, version):
+    """Read the new Run and relay, or project retained native historical results."""
+    if version not in MANAGER_JOURNAL_VERSIONS:
+        return _historical_stage_results(client, run_id)
+    stages = client.get_event(run_id, "completed_stages", 0) or []
+    current = client.get_event(run_id, "current_stage", 0) or ""
+    relay = run_id + ":events"
+    delivery = client.get_event(relay, "delivery", 0) or {}
+    reports = []
+    for stage_id, offset in sorted(
+        delivery.get("role_reports", {}).items(), key=lambda item: item[1]
+    ):
+        frame = client.read_stream_offset(
+            relay, "events", offset - 1, timeout_seconds=0
+        )
+        reports.append(
+            dict(
+                role=frame["role"],
+                content=frame["content"],
+                stage_id=stage_id,
+                completed_at=frame["timestamp"],
+            )
+        )
+    usage = {}
+    for _, notes in stages:
+        usage = merge_budget_usage(usage, notes)
+    return {
+        "completed_steps": [
+            *(name for name, _ in stages),
+            *(f"{report['role']}_agent" for report in reports),
+            *(["research_review"] if delivery.get("review") else []),
+            *(["report_agent"] if version == VERSION and delivery.get("review") else []),
+        ],
+        "current_step": current,
+        "role_reports": reports,
+        "report": client.get_event(run_id, "report", 0) or "",
+        "stage_usage": usage,
+    }
+
+
+def _historical_stage_results(client, run_id):
+    """Read retired workflow results for history only."""
     completed, roles, active = [], [], []
     outputs = []
     other_stages = []
@@ -165,7 +210,7 @@ def stage_results(client, run_id):
         stages = client.get_event(workflow.workflow_id, "completed_stages", 0) or {}
         other_stages.extend(stages.items())
         if workflow.name == "por.research":
-            for role in ANALYSIS_ROLES:
+            for role in _HISTORICAL_ANALYSIS_ROLES:
                 result = client.get_event(workflow.workflow_id, f"analysis:{role}", 0)
                 if result is None:
                     continue

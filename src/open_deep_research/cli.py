@@ -183,8 +183,7 @@ def _submit(args) -> int:
     print(f"Idempotency-Key: {key}")
     print(f"Configuration: {config_path.name} ({'created' if created else 'existing'})")
     print(f"Next: por status {run['run_id']}")
-    if configuration.allow_plan_feedback:
-        print(f"Approval required: por approve {run['run_id']}")
+    print(f"Approval required: por approve {run['run_id']}")
     if configuration.allow_clarification:
         print(f"Clarification possible: por clarify {run['run_id']}")
     return 0
@@ -255,11 +254,17 @@ def _observation_counts(events):
 def _inspect(args) -> int:
     from open_deep_research.web.observations import execution_view
     from open_deep_research.web.run_data import read_request
+    from open_deep_research.workflow.dbos_config import VERSION
 
     client = _client()
     run = client.get(args.run_id, OWNER)
     request = read_request(args.run_id, OWNER)
-    configuration = Configuration.from_runnable_config(request["data"]["config"])
+    config = request["data"]["config"]
+    models = (
+        config_summary(Configuration.from_runnable_config(config))
+        if request["data"].get("version", VERSION) == VERSION
+        else {key: value for key, value in config["configurable"].items() if key.endswith("_model")}
+    )
     execution = execution_view(client, args.run_id, OWNER, "", 0, 100)
     events = client.read_events(args.run_id, OWNER, 0, 500)
     model_calls, tool_calls, tool_failures, failed_events = _observation_counts(events)
@@ -280,7 +285,7 @@ def _inspect(args) -> int:
         "error": run.get("error"),
         "retry_safe": run["retry_safe"],
         "state_version": run["state_version"],
-        "models": config_summary(configuration),
+        "models": models,
         "model_calls_observed": model_calls,
         "tool_calls": tool_calls,
         "tool_failures": tool_failures,
@@ -483,17 +488,16 @@ def _print_report(report: PreflightReport) -> None:
         print("Effective configuration:")
         for name in (
             "research_model",
-            "compression_model",
             "final_report_model",
             "summarization_model",
-            "max_research_rounds",
-            "max_react_tool_calls",
+            "manager_max_turns",
+            "specialist_max_turns",
             "search_api",
             "retrieval_mode",
             "rag_enabled",
             "enabled_business_agents",
             "enabled_plugins",
-            "allow_plan_feedback",
+            "require_approval",
             "allow_clarification",
             "budget_enabled",
             "max_model_calls",
