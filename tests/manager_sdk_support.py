@@ -89,8 +89,13 @@ def manager_turn(prompt, items, tools):
     if "draft" not in outputs:
         return [report_call()]
     report = json.loads(outputs["draft"])
+    if "read-draft" not in outputs:
+        return [function_call(
+            "get_research_result", {"result_id": report["result_id"], "section": "markdown"},
+            call_id="read-draft",
+        )]
     result = ManagerResult(
-        approved=True, report_id=report["id"], reason="The complete report is supported."
+        approved=True, report_id=report["result_id"], reason="The complete report is supported."
     )
     return [assistant_message(result.model_dump_json())]
 

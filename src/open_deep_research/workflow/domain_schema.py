@@ -217,6 +217,11 @@ def initialize_domain(*, migrate_legacy=False):
                 session text NOT NULL, value text NOT NULL, cancel_requested boolean NOT NULL DEFAULT false,
                 reconciliation text, UNIQUE(owner, request_key))""",
             "CREATE INDEX IF NOT EXISTS por_request_session ON por_domain.requests(session)",
+            """CREATE TABLE IF NOT EXISTS por_domain.agent_memory
+               (run_id text REFERENCES por_domain.requests(id) ON DELETE CASCADE,
+                role text, ref text, value jsonb NOT NULL,
+                updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (run_id, role, ref))""",
             """CREATE TABLE IF NOT EXISTS por_domain.request_images
                (run_id text REFERENCES por_domain.requests(id) ON DELETE CASCADE,
                 position int NOT NULL CHECK (position >= 0), media_type text NOT NULL,
@@ -247,6 +252,9 @@ def initialize_domain(*, migrate_legacy=False):
         ):
             db.exec_driver_sql(ddl)
         _upgrade_call_ledger(db)
+        db.exec_driver_sql(
+            "ALTER TABLE por_domain.tool_calls ADD COLUMN IF NOT EXISTS internal boolean NOT NULL DEFAULT false"
+        )
         db.exec_driver_sql(
             "ALTER TABLE por_domain.model_attempts ADD COLUMN IF NOT EXISTS reservation jsonb"
         )

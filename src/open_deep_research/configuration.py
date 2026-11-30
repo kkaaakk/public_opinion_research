@@ -111,6 +111,13 @@ class MCPConfig(BaseModel):
     )
     """Whether the MCP server requires authentication"""
 
+class AgentMemoryConfig(BaseModel):
+    """Per-Run settings for Agent memory."""
+    model_config = ConfigDict(extra="forbid")
+
+    session_enabled: bool = False
+
+
 # 集中声明研究系统的配置字段、默认值、校验规则与运行时读取方式。
 class Configuration(BaseModel):
     """Main configuration class for the Deep Research agent."""
@@ -157,6 +164,7 @@ class Configuration(BaseModel):
             }
         }
     )
+    memory: AgentMemoryConfig = Field(default_factory=AgentMemoryConfig)
     manager_max_turns: int = Field(default=10, gt=0, description="SDK turn limit for the Manager.")
     specialist_max_turns: int = Field(default=10, gt=0, description="SDK turn limit for each evidence specialist.")
     workflow_step_timeout_seconds: float | None = Field(

@@ -25,10 +25,13 @@ from open_deep_research.tools.registry import (
 )
 
 
-def research_assignment(state: RunState, role: str, task: str) -> str:
+def research_assignment(
+    state: RunState, role: str, task: str, *, references_only: bool = False
+) -> str:
     """Attach the approved Brief and bounded prior evidence for this specialist."""
     history = [
-        f"{artifact.id} — {artifact.task}\n{artifact.result.report}"
+        f"{artifact.id} — {artifact.task}"
+        + ("" if references_only else f"\n{artifact.result.report}")
         for artifact in reversed(tuple(state.research_results.values()))
         if artifact.role == role
     ]
@@ -39,6 +42,7 @@ def research_assignment(state: RunState, role: str, task: str) -> str:
         f"Approved Brief version {state.brief.version}:\n{state.brief.markdown}\n\n"
         f"Manager's current evidence assignment:\n{task}\n\n"
         f"Prior results from this specialist:\n{prior or 'None'}\n\n"
+        "Use get_research_result to read the full text of a prior result when needed. "
         "Return the Markdown report with evidence and citations, a findings list, "
         "and an evidence_gaps list. Cite only evidence available for this assignment."
     )
@@ -80,6 +84,7 @@ def _tool_catalog(tools: Iterable[BusinessTool]) -> list[dict[str, Any]]:
             "description": tool.description,
             "schema": tool.sdk_tool.params_json_schema,
             "effect": tool_effect(tool),
+            "internal": tool.internal,
         }
         for tool in sorted(tools, key=lambda tool: tool.name)
     ]
@@ -99,17 +104,17 @@ async def discover_role_tools(config, role, spec):
 
         async def discover():
             nonlocal tools
-            tools = await manager.discover()
+            tools = await manager.discover(include_memory=True)
             return _tool_catalog(tools)
 
         admitted = await DBOS.run_step_async(
             {"name": "por.manager_catalog", "preemptible": True}, discover
         )
         if tools is None:
-            tools = await manager.discover()
+            tools = await manager.discover(include_memory=True)
             validate_catalog(admitted, tools)
     else:
-        tools = await ToolManager(role, spec, config).discover()
+        tools = await ToolManager(role, spec, config).discover(include_memory=True)
     return tools
 
 

@@ -29,6 +29,7 @@ from open_deep_research.budget import (
 )
 from open_deep_research.configuration import Configuration
 from open_deep_research.mcp.domain_filter import get_tool_domain
+from open_deep_research.runtime.sdk_context import SpecialistSettlement
 from open_deep_research.tools import ToolNotExecuted, tool_result_text
 from open_deep_research.tools.registry import tool_effect
 from open_deep_research.web.run_data import digest
@@ -149,6 +150,7 @@ class ToolExecutor:
         self._effect_keys: dict[str, str] = {}
         self._pending_operations: set[str] = set()
         self._tool_calls: dict[str, asyncio.Future[Any]] = {}
+        self._internal_calls: dict[str, int] = {}
 
     async def invoke(
         self,
@@ -161,6 +163,9 @@ class ToolExecutor:
         """Share an SDK call result locally and checkpoint Manager tools."""
         harness = context.context.harness
         record = harness.start_tool(context)
+        declaration = self.tools.get(record.tool_name)
+        if declaration is not None and declaration.internal:
+            self._internal_calls.setdefault(record.tool_call_id, len(self._internal_calls))
         previous = self._tool_calls.get(record.tool_call_id)
         completion = None
         if previous is None:
@@ -241,7 +246,8 @@ class ToolExecutor:
         if not executed:
             call.harness.restore_tool(saved["record"])
             self.budget.add(saved["budget"])
-        return tool_result_text(saved["record"]["observation"])
+        record = saved["record"]
+        return record["model_output"] or tool_result_text(record["observation"])
 
     async def _perform(self, call: _Invocation) -> Any:
         """Admit, run and settle one call; never replayed by this function."""
@@ -260,8 +266,9 @@ class ToolExecutor:
                 raise asyncio.CancelledError()
             try:
                 self._authorize(record.tool_name)
-                if not self.coordination:
-                    cancellation = await self._admit(record)
+                internal = self.tools[record.tool_name].internal
+                if not self.coordination or internal:
+                    cancellation = await self._admit(record, internal=internal)
                     admitted = True
                     if cancellation is not None:
                         raise cancellation
@@ -308,6 +315,11 @@ class ToolExecutor:
                     error_type=type(exc).__name__,
                 )
                 return output
+            if isinstance(output, SpecialistSettlement):
+                record.model_output = output.model_output
+                record.session_ref = output.session_ref
+                harness.record_tool(call.context, "succeeded", output.artifact)
+                return output.model_output
             harness.record_tool(call.context, "succeeded", output)
             return output
         finally:
@@ -329,14 +341,18 @@ class ToolExecutor:
         self.budget.add(budget_usage_with_reason(reason))
         raise _ToolRejected(reason)
 
-    async def _admit(self, record: ObservedToolResult) -> asyncio.CancelledError | None:
+    async def _admit(
+        self, record: ObservedToolResult, *, internal: bool
+    ) -> asyncio.CancelledError | None:
         """Charge and record one logical call before its arguments are validated."""
         name = record.tool_name
         increment = budget_from_tool_calls([{"name": name}], self.tools)
         scope = stage_context.get()
         cancellation = None
+        if internal and self._internal_calls[record.tool_call_id] >= 32:
+            raise _ToolRejected("Too many memory tool calls in this Agent invocation.")
         if scope is None:
-            if not can_spend_tool_call(self.config, self.budget.projected(), increment):
+            if not internal and not can_spend_tool_call(self.config, self.budget.projected(), increment):
                 self._skip(name)
         else:
             # Every admitted call is recorded, whether or not budget enforcement
@@ -352,6 +368,7 @@ class ToolExecutor:
                     self.ledger_id(record.tool_call_id),
                     name,
                     increment["search_calls"] > 0,
+                    **({"internal": True} if internal else {}),
                 )
             except SQLAlchemyError as exc:
                 raise ExecutionControlError(
@@ -363,13 +380,15 @@ class ToolExecutor:
                 self._skip(name)
             if outcome == "duplicate":
                 return cancellation
-        self.budget.add(increment)
+        if not internal:
+            self.budget.add(increment)
         return cancellation
 
     def ledger_id(self, call_id: str) -> str:
         # Count each actual specialist attempt. SDK call IDs only deduplicate
         # callbacks within that attempt.
-        return digest((DBOS.workflow_id, self.attempt_id, call_id))
+        namespace = self.attempt_id or DBOS.step_id
+        return digest((DBOS.workflow_id, namespace, call_id))
 
     def operation_id(self, record: ObservedToolResult) -> str:
         # The outer Step survives replay, but inner SDK IDs may change. The

@@ -28,7 +28,7 @@ from open_deep_research.runtime.tool_executor import tool_usage
 from open_deep_research.workflow.dbos_config import native_client
 from open_deep_research.workflow.execution import stage_context
 
-SDK_RUNTIME_VERSION = "sdk-manager-v2"
+SDK_RUNTIME_VERSION = "sdk-manager-v3"
 
 
 class MeteredModel(Model):

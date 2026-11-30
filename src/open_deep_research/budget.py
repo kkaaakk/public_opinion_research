@@ -31,9 +31,9 @@ TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens")
 TOKEN_DETAIL_FIELDS = ("input_token_details", "output_token_details")
 BUDGET_LIST_FIELDS = ("budget_warnings", "degradation_reasons")
 SEARCH_TOOL_NAMES = {"web_search", "rag_search"}
-REPORT_AUDIT_RESERVE = 1
-MANAGER_REPORT_RESERVE = 2
-RESEARCH_RESERVE = 3
+REPORT_AUDIT_RESERVE = 2
+MANAGER_REPORT_RESERVE = 3
+RESEARCH_RESERVE = 4
 
 # Per-tool-call attribution for model calls executed *inside* a tool (e.g. per-URL
 # webpage summarization in ``tavily_search``).  Model attempts and provider tokens
@@ -141,7 +141,7 @@ def tool_ledger(db, run_id):
     calls, searches = db.execute(
         text(
             "SELECT count(*), count(*) FILTER (WHERE search) "
-            "FROM por_domain.tool_calls WHERE run_id=:r"
+            "FROM por_domain.tool_calls WHERE run_id=:r AND NOT internal"
         ),
         {"r": run_id},
     ).one()
@@ -871,11 +871,9 @@ def remaining_input_tokens(
         cfg = configurable
         manager_input = resolve_context_capacity(cfg.research_model, cfg.context_capacity_tokens)
         report_input = min(32768, resolve_context_capacity(cfg.final_report_model, cfg.context_capacity_tokens))
-        reserve = manager_input
+        reserve = (reserve_report - (reserve_report >= MANAGER_REPORT_RESERVE)) * manager_input
         if reserve_report >= MANAGER_REPORT_RESERVE:
             reserve += report_input
-        if reserve_report >= RESEARCH_RESERVE:
-            reserve += manager_input
     return max(0, configurable.max_input_tokens - normalize_budget_usage(usage)["input_tokens"] - reserve)
 
 
@@ -888,11 +886,9 @@ def remaining_output_tokens(
         return None
     reserve = 0
     if reserve_report:
-        reserve = configurable.research_model_max_tokens
+        reserve = (reserve_report - (reserve_report >= MANAGER_REPORT_RESERVE)) * configurable.research_model_max_tokens
         if reserve_report >= MANAGER_REPORT_RESERVE:
             reserve += configurable.final_report_model_max_tokens
-        if reserve_report >= RESEARCH_RESERVE:
-            reserve += configurable.research_model_max_tokens
     return max(0, configurable.max_output_tokens - normalize_budget_usage(usage)["output_tokens"] - reserve)
 
 

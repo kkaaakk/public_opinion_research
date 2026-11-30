@@ -414,7 +414,7 @@ def record_apify_run(run_id, operation_id, actor_run_id):
 
 
 def admit_tool_call(
-    configurable, run_id, workflow_id, executor_id, call_id, name, search
+    configurable, run_id, workflow_id, executor_id, call_id, name, search, *, internal=False
 ) -> ToolAdmission:
     """Admit and record one tool call against the Run-wide tool/search ceiling.
 
@@ -425,7 +425,7 @@ def admit_tool_call(
     attempt keeps its original charge. A new specialist attempt uses a new
     ledger namespace, so actual calls after Step re-entry are billed again.
     """
-    from open_deep_research.budget import can_spend_tool_call
+    from open_deep_research.budget import can_spend_tool_call, tool_ledger
 
     keys = {"r": run_id, "id": call_id}
     increment = {"tool_calls": 1, "search_calls": int(bool(search))}
@@ -436,22 +436,16 @@ def admit_tool_call(
             keys,
         ):
             return "duplicate"
-        calls, searches = db.execute(
-            text(
-                "SELECT count(*), count(*) FILTER (WHERE search) "
-                "FROM por_domain.tool_calls WHERE run_id=:r"
-            ),
-            {"r": run_id},
-        ).one()
-        usage = {"tool_calls": int(calls), "search_calls": int(searches)}
-        if not can_spend_tool_call(configurable, usage, increment):
+        if not internal and not can_spend_tool_call(
+            configurable, tool_ledger(db, run_id), increment
+        ):
             return "rejected"
         db.execute(
             text(
-                "INSERT INTO por_domain.tool_calls(run_id, id, name, search) "
-                "VALUES (:r, :id, :name, :search)"
+                "INSERT INTO por_domain.tool_calls(run_id, id, name, search, internal) "
+                "VALUES (:r, :id, :name, :search, :internal)"
             ),
-            dict(keys, name=name, search=increment["search_calls"] > 0),
+            dict(keys, name=name, search=bool(search) and not internal, internal=internal),
         )
         return "admitted"
 

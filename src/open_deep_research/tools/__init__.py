@@ -37,6 +37,7 @@ class BusinessTool:
     domain: str
     effect: ToolEffect = "protected"
     drain_on_cancel: bool = False
+    internal: bool = False
 
     @property
     def name(self) -> str:
@@ -53,6 +54,7 @@ def register_tool(
     domain: str,
     effect: ToolEffect = "protected",
     drain_on_cancel: bool = False,
+    internal: bool = False,
 ) -> BusinessTool:
     """Pair an SDK declaration with its domain, effect and cancel policy.
 
@@ -61,7 +63,7 @@ def register_tool(
     """
     # Match the catalog stored by existing por.manager_catalog steps.
     tool.params_json_schema.update(title=tool.name, description=tool.description)
-    return BusinessTool(tool, domain, effect, drain_on_cancel)
+    return BusinessTool(tool, domain, effect, drain_on_cancel, internal)
 
 
 def business_tool(
@@ -69,6 +71,7 @@ def business_tool(
     domain: str,
     effect: ToolEffect = "protected",
     drain_on_cancel: bool = False,
+    internal: bool = False,
     **sdk_options: Any,
 ) -> Callable[[Callable[..., Any]], BusinessTool]:
     """Declare one SDK tool whose body runs inside the shared ToolExecutor.
@@ -118,6 +121,7 @@ def business_tool(
             domain=domain,
             effect=effect,
             drain_on_cancel=drain_on_cancel or not iscoroutinefunction(function),
+            internal=internal,
         )
 
     return declare

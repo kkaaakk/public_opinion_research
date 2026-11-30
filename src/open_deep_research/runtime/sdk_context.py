@@ -46,6 +46,7 @@ from open_deep_research.observability.telemetry import (
     observed,
     telemetry_enabled,
 )
+from open_deep_research.runtime.agent_memory import JournalSession
 from open_deep_research.runtime.compaction import summarize_history
 from open_deep_research.web.run_data import digest
 from open_deep_research.workflow.execution import (
@@ -89,6 +90,15 @@ class ObservedToolResult:
     error_type: str | None = None
     operation_id: str | None = None
     effect_status: str | None = None
+    model_output: str | None = None
+    session_ref: str | None = None
+
+
+@dataclass(frozen=True)
+class SpecialistSettlement:
+    artifact: dict
+    model_output: str
+    session_ref: str | None
 
 
 @dataclass(frozen=True)
@@ -192,6 +202,10 @@ class SDKContextHooks(RunHooks[AgentContext]):
             for key in ("input_tokens", "output_tokens", "total_tokens")
         }
         started, harness._model_started_at = harness._model_started_at, None
+        harness.first_tool_calls.clear()
+        for item in response.output:
+            if item.type == "function_call":
+                harness.first_tool_calls.setdefault(item.name, item.call_id)
         if harness.config is not None and (items := response.to_input_items()):
             harness._response_starts.append(digest(items[0]))
         await harness._observe(
@@ -272,6 +286,11 @@ class SDKContextHarness:
         self.config = config
         self.runtime_config = runtime_config
         self.results: dict[str, ObservedToolResult] = {}
+        self.run_id = DBOS.workflow_id if stage_context.get() is not None else None
+        self.session: JournalSession | None = None
+        self.role_sessions: dict[str, list[str]] = {}
+        self.artifacts: dict[str, tuple[str, dict]] = {}
+        self.first_tool_calls: dict[str, str] = {}
         self.protected_tool_call_id: str | None = None
         self.model_turn = 0
         self.last_settlement: BatchSettlement | None = None
@@ -290,6 +309,19 @@ class SDKContextHarness:
         self._model_started_at: float | None = None
         self._agent_started_at: float | None = None
         self._tool_started_at: dict[str, float] = {}
+
+    async def load_session(self, parent: SDKContextHarness | None = None) -> None:
+        refs = []
+        if parent is not None:
+            self.artifacts = parent.artifacts
+            refs = parent.role_sessions.get(self.role, [])
+        if self.run_id is not None and self.config is not None and self.config.memory.session_enabled:
+            self.session = await JournalSession.load(self.run_id, self.role, refs)
+
+    async def save_session(self) -> str | None:
+        if self.session is not None:
+            return await self.session.save(self.task_id)
+        return None
 
     @property
     def context(self) -> AgentContext:
@@ -807,6 +839,7 @@ class SDKContextHarness:
             trace_include_sensitive_data=False,
         )
         runner = DBOSRunner if durable else Runner
+        await self.load_session()
         async with self.invocation():
             return await runner.run(
                 agent,
@@ -815,6 +848,7 @@ class SDKContextHarness:
                 hooks=CONTEXT_HOOKS,
                 run_config=config,
                 max_turns=max_turns,
+                session=self.session,
             )
 
     @asynccontextmanager

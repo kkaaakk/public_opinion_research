@@ -351,7 +351,7 @@ def test_explicit_tool_failure_status_is_retained(kind):
     ("limits", "initial_calls", "expected_calls"),
     [
         ({"max_model_calls": 5}, 5, 0),
-        ({"max_model_calls": 4}, 0, 1),
+        ({"max_model_calls": 5}, 0, 1),
         ({"max_input_tokens": TOKENS.input_tokens}, 0, 1),
     ],
     ids=["before-first-request", "final-report-reserve", "token-ceiling"],
