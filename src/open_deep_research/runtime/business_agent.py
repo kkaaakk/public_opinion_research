@@ -42,7 +42,8 @@ def research_assignment(
         f"Approved Brief version {state.brief.version}:\n{state.brief.markdown}\n\n"
         f"Manager's current evidence assignment:\n{task}\n\n"
         f"Prior results from this specialist:\n{prior or 'None'}\n\n"
-        "Use get_research_result to read the full text of a prior result when needed. "
+        "Read prior research with get_research_result and recover offloaded tool output "
+        "with get_tool_result. Use get_history for original messages and tool experience. "
         "Return the Markdown report with evidence and citations, a findings list, "
         "and an evidence_gaps list. Cite only evidence available for this assignment."
     )

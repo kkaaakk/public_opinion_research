@@ -6,7 +6,11 @@ from agents.tool_context import ToolContext
 from pydantic import BaseModel, ConfigDict, Field
 
 from open_deep_research.budget import estimate_text_tokens
-from open_deep_research.runtime.agent_memory import save_memory
+from open_deep_research.runtime.agent_memory import (
+    history_reference,
+    load_memory,
+    save_memory,
+)
 from open_deep_research.runtime.sdk_context import AgentContext
 from open_deep_research.runtime.tool_executor import _ToolRejected
 from open_deep_research.tools import business_tool
@@ -52,28 +56,50 @@ async def get_research_result(
         raise _ToolRejected("Result is unavailable for this Run and role.")
     _, artifact = entry
     if section == "markdown":
-        content = artifact["markdown"] if "markdown" in artifact else artifact["result"]["report"]
+        content = (
+            artifact["markdown"]
+            if "markdown" in artifact
+            else artifact["result"]["report"]
+        )
     else:
         content = dumps(artifact)
     if offset > len(content):
         raise _ToolRejected("Offset exceeds this result's length.")
-    return {"result_id": result_id, "section": section, **page(content, offset, RESULT_PAGE_CHARS)}
+    return {
+        "result_id": result_id,
+        "section": section,
+        **page(content, offset, RESULT_PAGE_CHARS),
+    }
 
 
 _RESEARCH_PROGRESS = (
-    "completed_research", "key_findings", "evidence_refs", "contradictions",
-    "uncertainties", "failed_attempts", "pending_tasks",
+    "completed_research",
+    "key_findings",
+    "evidence_refs",
+    "contradictions",
+    "uncertainties",
+    "failed_attempts",
+    "pending_tasks",
 )
 _PROGRESS_LIST_FIELDS = {
     "public_signal": _RESEARCH_PROGRESS,
     "internal_knowledge": _RESEARCH_PROGRESS,
     "manager": (
-        "completed_tasks", "result_refs", "coverage_gaps", "review_findings",
-        "decisions", "pending_tasks",
+        "completed_tasks",
+        "result_refs",
+        "coverage_gaps",
+        "review_findings",
+        "decisions",
+        "pending_tasks",
     ),
     "report_agent": (
-        "drafted_sections", "evidence_refs", "citation_checks", "risk_findings",
-        "response_actions", "open_checks", "revision_notes",
+        "drafted_sections",
+        "evidence_refs",
+        "citation_checks",
+        "risk_findings",
+        "response_actions",
+        "open_checks",
+        "revision_notes",
     ),
 }
 _PROGRESS_SCALAR_FIELDS = {
@@ -110,12 +136,16 @@ def progress_instructions(role: str) -> str:
 
 def patch_progress(role: str, current: dict, patch: ProgressPatch) -> dict:
     if patch.expected_version != current["version"]:
-        raise _ToolRejected(f"Progress version is {current['version']}. Read it before retrying.")
+        raise _ToolRejected(
+            f"Progress version is {current['version']}. Read it before retrying."
+        )
     lists = set(_PROGRESS_LIST_FIELDS[role])
     scalars = _PROGRESS_SCALAR_FIELDS.get(role, {"research_goal"})
     fields = list(patch.set) + list(patch.append) + patch.remove
     if not fields or len(set(fields)) != len(fields) or set(fields) - (lists | scalars):
-        raise _ToolRejected("Use one operation for each allowed field in a nonempty progress patch.")
+        raise _ToolRejected(
+            "Use one operation for each allowed field in a nonempty progress patch."
+        )
     progress = current["progress"].copy()
     for key in patch.remove:
         progress.pop(key, None)
@@ -129,15 +159,23 @@ def patch_progress(role: str, current: dict, patch: ProgressPatch) -> dict:
         progress[key] = list(dict.fromkeys([*progress.get(key, []), *values]))
     for value in progress.values():
         entries = value if isinstance(value, list) else [value]
-        if len(entries) > 16 or any(not entry.strip() or len(entry) > 400 for entry in entries):
-            raise _ToolRejected("Use at most 16 nonempty entries of up to 400 characters per field.")
+        if len(entries) > 16 or any(
+            not entry.strip() or len(entry) > 400 for entry in entries
+        ):
+            raise _ToolRejected(
+                "Use at most 16 nonempty entries of up to 400 characters per field."
+            )
     if estimate_text_tokens(dumps(progress)) > 1600:
-        raise _ToolRejected("Progress exceeds 1600 tokens. Keep the current facts and references.")
+        raise _ToolRejected(
+            "Progress exceeds 1600 tokens. Keep the current facts and references."
+        )
     return progress
 
 
 @business_tool(
-    domain="core", effect="read", internal=True,
+    domain="core",
+    effect="read",
+    internal=True,
     description_override="Read your role's current Research Progress document and version.",
 )
 async def get_research_progress(context: ToolContext[AgentContext]) -> dict:
@@ -145,17 +183,24 @@ async def get_research_progress(context: ToolContext[AgentContext]) -> dict:
 
 
 @business_tool(
-    domain="core", effect="idempotent", internal=True,
+    domain="core",
+    effect="idempotent",
+    internal=True,
     description_override=(
         "Apply one versioned patch to your role's progress. Set replaces fields, "
         "append adds unique list entries, and remove deletes fields."
     ),
 )
-async def update_research_progress(context: ToolContext[AgentContext], patch: ProgressPatch) -> dict:
+async def update_research_progress(
+    context: ToolContext[AgentContext], patch: ProgressPatch
+) -> dict:
     harness = context.context.harness
     if harness.run_id is None:
         raise _ToolRejected("Research Progress requires an owning Run.")
-    if harness.first_tool_calls.get(context.tool_name, context.tool_call_id) != context.tool_call_id:
+    if (
+        harness.first_tool_calls.get(context.tool_name, context.tool_call_id)
+        != context.tool_call_id
+    ):
         raise _ToolRejected("Submit one progress patch per model turn.")
     prior = harness.progress
     updated = patch_progress(harness.role, prior, patch)
@@ -163,9 +208,102 @@ async def update_research_progress(context: ToolContext[AgentContext], patch: Pr
         return prior
     # The parent Step and turn survive child Runner re-entry. Provider-generated
     # inner call IDs need not. The base ref fences changes after a divergent retry.
-    ref = "PROGRESS_" + digest((
-        harness.task_id, harness.model_turn, prior.get("progress_ref"), patch.model_dump(mode="json")
-    ))
-    checkpoint = {"version": prior["version"] + 1, "progress": updated, "progress_ref": ref}
+    ref = "PROGRESS_" + digest(
+        (
+            harness.task_id,
+            harness.model_turn,
+            prior.get("progress_ref"),
+            patch.model_dump(mode="json"),
+        )
+    )
+    checkpoint = {
+        "version": prior["version"] + 1,
+        "progress": updated,
+        "progress_ref": ref,
+    }
     await save_memory(harness.run_id, harness.role, ref, checkpoint)
     return checkpoint
+
+
+@business_tool(
+    domain="core",
+    effect="read",
+    internal=True,
+    description_override=(
+        "Inspect your role's original Session and active Runner history. Supply a position "
+        "or keyword for previews, or message_ref and offset for the original message."
+    ),
+)
+async def get_history(
+    context: ToolContext[AgentContext],
+    start: Offset = 0,
+    keyword: Annotated[str | None, Field(max_length=180)] = None,
+    message_ref: Reference | None = None,
+    offset: Offset = 0,
+    limit: Annotated[int, Field(ge=1, le=12)] = 6,
+) -> dict:
+    harness = context.context.harness
+    items = [*harness.raw_history, *harness.latest_response]
+    if message_ref:
+        for index, item in enumerate(items):
+            if message_ref == history_reference(index, item):
+                content = dumps(item)
+                if offset > len(content):
+                    raise _ToolRejected("Offset exceeds this message's length.")
+                return {
+                    "message_ref": message_ref,
+                    "position": index,
+                    **page(content, offset, 6000),
+                }
+        raise _ToolRejected("Message is unavailable for this Run and role.")
+
+    entries = []
+    next_start = None
+    for index in range(start, len(items)):
+        item = items[index]
+        content = dumps(item)
+        if keyword and keyword.casefold() not in content.casefold():
+            continue
+        if len(entries) == limit:
+            next_start = index
+            break
+        entries.append(
+            {
+                "position": index,
+                "message_ref": history_reference(index, item),
+                "type": item.get("type", item.get("role")),
+                "preview": content[:480],
+            }
+        )
+    return {"entries": entries, "next_start": next_start, "total_messages": len(items)}
+
+
+@business_tool(
+    domain="core",
+    effect="read",
+    internal=True,
+    description_override="Read an offloaded tool output in this role by result_ref and character offset.",
+)
+async def get_tool_result(
+    context: ToolContext[AgentContext],
+    result_ref: Reference,
+    offset: Offset = 0,
+    limit: Annotated[int, Field(ge=1, le=RESULT_PAGE_CHARS)] = 6000,
+) -> dict:
+    harness = context.context.harness
+    if harness.run_id is None or not result_ref.startswith("TOOL_"):
+        raise _ToolRejected("Tool result is unavailable for this Run and role.")
+    stored = (await load_memory(harness.run_id, harness.role, [result_ref])).get(
+        result_ref
+    )
+    if stored is None:
+        raise _ToolRejected("Tool result is unavailable for this Run and role.")
+    output = stored["output"]
+    if offset > len(output):
+        raise _ToolRejected("Offset exceeds this result's length.")
+    return {
+        "result_ref": result_ref,
+        "tool_name": stored["tool_name"],
+        "call_id": stored["call_id"],
+        **page(output, offset, limit),
+    }

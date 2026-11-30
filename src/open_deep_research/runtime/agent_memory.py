@@ -17,13 +17,17 @@ from open_deep_research.workflow.execution import ExecutionControlError, owned_i
 
 def _load(run_id: str, role: str, refs: list[str]) -> dict[str, Any]:
     with domain_engine().connect() as db:
-        return dict(db.execute(
-            text(
-                "SELECT ref, value FROM por_domain.agent_memory "
-                "WHERE run_id=:run AND role=:role AND ref IN :refs"
-            ).bindparams(bindparam("refs", expanding=True)),
-            dict(run=run_id, role=role, refs=refs),
-        ).tuples().all())
+        return dict(
+            db.execute(
+                text(
+                    "SELECT ref, value FROM por_domain.agent_memory "
+                    "WHERE run_id=:run AND role=:role AND ref IN :refs"
+                ).bindparams(bindparam("refs", expanding=True)),
+                dict(run=run_id, role=role, refs=refs),
+            )
+            .tuples()
+            .all()
+        )
 
 
 def _save(run_id: str, role: str, ref: str, value: Any) -> None:
@@ -38,12 +42,19 @@ def _save(run_id: str, role: str, ref: str, value: Any) -> None:
             {**keys, "value": dumps(value)},
         )
         if inserted.rowcount == 0:
-            previous = db.scalar(text(
-                "SELECT value FROM por_domain.agent_memory "
-                "WHERE run_id=:run AND role=:role AND ref=:ref"
-            ), keys)
+            previous = db.scalar(
+                text(
+                    "SELECT value FROM por_domain.agent_memory "
+                    "WHERE run_id=:run AND role=:role AND ref=:ref"
+                ),
+                keys,
+            )
             if previous != value:
                 raise ExecutionControlError("Conflicting Agent memory checkpoint")
+
+
+def history_reference(position: int, item: TResponseInputItem) -> str:
+    return "HISTORY_" + digest((position, item))[:32]
 
 
 async def load_memory(run_id: str, role: str, refs: list[str]) -> dict[str, Any]:
@@ -75,7 +86,9 @@ class JournalSession(SessionABC):
     The owning Step publishes the reference to the completed PostgreSQL batch.
     """
 
-    def __init__(self, run_id: str, role: str, batches: list[list[list[TResponseInputItem]]]):
+    def __init__(
+        self, run_id: str, role: str, batches: list[list[list[TResponseInputItem]]]
+    ):
         self.session_id = f"{run_id}:{role}"
         self.run_id = run_id
         self.role = role

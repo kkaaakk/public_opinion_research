@@ -14,6 +14,7 @@ import asyncio
 import copy
 import json
 import logging
+import re
 import time
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
@@ -31,11 +32,12 @@ from dbos import DBOS
 from dbos_openai_agents import DBOSRunner
 
 from open_deep_research.budget import (
+    ModelBudgetExceeded,
     budget_capture,
     budget_from_sdk_usage,
     capture_budget_usage,
-    context_pressure_ratio,
     estimate_text_tokens,
+    truncate_text_to_token_budget,
 )
 from open_deep_research.configuration import Configuration
 from open_deep_research.llm.context import resolve_context_capacity
@@ -46,9 +48,14 @@ from open_deep_research.observability.telemetry import (
     observed,
     telemetry_enabled,
 )
-from open_deep_research.runtime.agent_memory import JournalSession
+from open_deep_research.runtime.agent_memory import (
+    JournalSession,
+    history_reference,
+    load_memory,
+    save_memory,
+)
 from open_deep_research.runtime.compaction import summarize_history
-from open_deep_research.web.run_data import digest
+from open_deep_research.web.run_data import digest, dumps
 from open_deep_research.workflow.execution import (
     ExecutionControlError,
     is_cancellation,
@@ -69,6 +76,32 @@ ToolStatus = Literal["running", "succeeded", "failed", "cancelled", "unobserved"
 # ToolExecutor. Nothing ran, so there is no result and no external effect to
 # report; the call is terminal without being a tool failure.
 NOT_INVOKED = "NotInvoked"
+_SOURCE_URL = re.compile(r"https?://[^\s\]\"<>)]+", re.IGNORECASE)
+
+
+def _without_assignment(items):
+    start = 0
+    while start < len(items) and items[start].get("role") == "user":
+        start += 1
+    return items[start:]
+
+
+def _require_tool_pairs(items):
+    pending = set()
+    for item in items:
+        kind = item.get("type")
+        if kind == "function_call":
+            call_id = item.get("call_id")
+            if not call_id or call_id in pending:
+                raise SDKContextLimitExceeded("Model input has a duplicate or missing tool call ID")
+            pending.add(call_id)
+        elif kind == "function_call_output":
+            call_id = item.get("call_id")
+            if call_id not in pending:
+                raise SDKContextLimitExceeded("Model input has a tool result without its call")
+            pending.remove(call_id)
+    if pending:
+        raise SDKContextLimitExceeded("Model input has a tool call without its result")
 
 
 class SDKContextLimitExceeded(RuntimeError):
@@ -93,6 +126,7 @@ class ObservedToolResult:
     model_output: str | None = None
     session_ref: str | None = None
     progress: dict | None = None
+    summary: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +135,7 @@ class SpecialistSettlement:
     model_output: str
     session_ref: str | None
     progress: dict | None
+    summary: dict | None
 
 
 @dataclass(frozen=True)
@@ -208,8 +243,9 @@ class SDKContextHooks(RunHooks[AgentContext]):
         for item in response.output:
             if item.type == "function_call":
                 harness.first_tool_calls.setdefault(item.name, item.call_id)
-        if harness.config is not None and (items := response.to_input_items()):
-            harness._response_starts.append(digest(items[0]))
+        harness.latest_response = response.to_input_items()
+        if harness.config is not None and harness.latest_response:
+            harness._response_starts.append(digest(harness.latest_response[0]))
         await harness._observe(
             "model_completed",
             **({"usage": tokens} if any(tokens.values()) else {}),
@@ -300,12 +336,16 @@ class SDKContextHarness:
         self.model_turn = 0
         self.last_settlement: BatchSettlement | None = None
         self._response_starts: list[str] = []
-        self._compacted_turns: set[int] = set()
+        self.raw_history: list[TResponseInputItem] = []
+        self.latest_response: list[TResponseInputItem] = []
+        self.history_summary: dict | None = None
+        self.role_summaries: dict[str, dict] = {}
+        self._summary_failed_at: int | None = None
+        self._offloaded: dict[str, str] = {}
         # Call IDs whose tool body the executor has entered. A record outside
         # this set was observed by a hook only: no tool ran, so no result,
         # allowance or external effect can exist for it.
         self._executing: set[str] = set()
-        self.rolling_summary = ""
         self.estimated_input_tokens: int | None = None
         self.tool_executor: ToolExecutor | None = None
         self._started = False
@@ -321,6 +361,8 @@ class SDKContextHarness:
             self.artifacts = parent.artifacts
             refs = parent.role_sessions.get(self.role, [])
             self.progress = parent.role_progress.get(self.role, self.progress)
+            if self.config is not None and self.config.memory.session_enabled:
+                self.history_summary = parent.role_summaries.get(self.role)
         if self.run_id is not None and self.config is not None and self.config.memory.session_enabled:
             self.session = await JournalSession.load(self.run_id, self.role, refs)
 
@@ -366,32 +408,26 @@ class SDKContextHarness:
 
     async def durable_filter_model_input(self, data: CallModelData[Any]) -> ModelInputData:
         """Checkpoint the filtered window and summary costs for this turn."""
-        self.estimated_input_tokens = None
+        self.raw_history = data.model_data.input
+        self.latest_response = []
         self.sync_progress()
         try:
             with budget_capture() as usage:
                 async def prepare():
-                    scope = stage_context.get()
-                    if scope is not None and scope.name == "manager_research":
-                        # Summarization is optional work ahead of the actual
-                        # Manager turn. Preserve that turn's model allowance.
-                        scope.reserve_report += 1
                     try:
                         result = await self.filter_model_input(data)
                     except BaseException as exc:
                         exc.budget_usage = usage
                         raise
-                    finally:
-                        if scope is not None and scope.name == "manager_research":
-                            scope.reserve_report -= 1
                     return {
                         "model_input": (
                             None
                             if result is data.model_data
                             else {"input": result.input, "instructions": result.instructions}
                         ),
-                        "compacted_turns": sorted(self._compacted_turns),
-                        "rolling_summary": self.rolling_summary,
+                        "summary": self.history_summary,
+                        "summary_failed_at": self._summary_failed_at,
+                        "input_tokens": self.estimated_input_tokens,
                         "usage": usage,
                     }
 
@@ -402,8 +438,9 @@ class SDKContextHarness:
             capture_budget_usage(getattr(exc, "budget_usage", usage))
             raise
         capture_budget_usage(saved["usage"])
-        self._compacted_turns = set(saved["compacted_turns"])
-        self.rolling_summary = saved["rolling_summary"]
+        self.history_summary = saved["summary"]
+        self._summary_failed_at = saved["summary_failed_at"]
+        self.estimated_input_tokens = saved["input_tokens"]
         if saved["model_input"] is None:
             return data.model_data
         return ModelInputData(**saved["model_input"])
@@ -416,6 +453,8 @@ class SDKContextHarness:
     async def filter_model_input(data: CallModelData[AgentContext]) -> ModelInputData:
         """Apply the rolling summary to the model's copy of the SDK input."""
         harness = data.context.harness
+        harness.raw_history = data.model_data.input
+        harness.latest_response = []
         harness.sync_progress()
         return await harness._compact_history(data.model_data, data.agent)
 
@@ -582,182 +621,282 @@ class SDKContextHarness:
         return True
 
     def _estimate(self, data: ModelInputData, agent: Agent[Any]) -> int:
-        return estimate_text_tokens(
-            json.dumps(
-                {
-                    "instructions": data.instructions,
-                    "input": data.input,
-                    "tools": [tool.params_json_schema for tool in agent.tools],
-                },
-                ensure_ascii=False,
-                default=str,
-            )
-        )
-
-    @staticmethod
-    def _with_summary(
-        head: list[Any], units: list[Any], summary: str, instructions: Any
-    ) -> ModelInputData:
-        summary_items = (
-            [
-                {
-                    "role": "user",
-                    "content": "<SDK Rolling Summary>\n"
-                    + summary
-                    + "\n</SDK Rolling Summary>",
-                }
-            ]
-            if summary
-            else []
-        )
-        return ModelInputData(
-            input=[
-                *head,
-                *summary_items,
-                *(item for _, unit in units for item in unit),
+        output_type = getattr(agent, "output_type", None)
+        return estimate_text_tokens(dumps({
+            "instructions": data.instructions,
+            "input": data.input,
+            "tools": [
+                {"name": tool.name, "description": tool.description, "schema": tool.params_json_schema}
+                for tool in agent.tools
             ],
-            instructions=instructions,
-        )
+            "output_schema": output_type.model_json_schema()
+            if hasattr(output_type, "model_json_schema") else None,
+        }))
 
-    async def _compact_history(
-        self, data: ModelInputData, agent: Agent[Any]
-    ) -> ModelInputData:
-        config = self.config
-        if config is None:
+    def _history_spans(self, items):
+        """Map both SDK Session and current Runner turns onto the same input."""
+        spans = []
+        initial = self.session.initial if self.session else []
+        if initial and items[:len(initial)] != initial:
+            # The SDK can deduplicate or normalize supplied items. Without a
+            # verified prefix, no saved cursor is safe to apply.
+            return 0, len(items), []
+        offset = 0
+        if self.session is not None:
+            for batch in self.session.batches:
+                start = offset
+                offset += len(batch[0])
+                for turn in batch[1:]:
+                    offset += len(turn)
+                    spans.append((start, offset))
+                    start = offset
+
+        task_start = offset
+        head, local = self.history_units(items[task_start:])
+        task_end = task_start + len(head)
+        start, offset = task_start, task_end
+        for _, unit in local:
+            offset += len(unit)
+            spans.append((start, offset))
+            start = offset
+        return task_start, task_end, spans
+
+    def _render_input(self, data, task, preserve, offloaded, summary):
+        values = []
+        if self.config.memory.working_memory_enabled:
+            values.append(("Research Progress", dumps(self.progress)))
+        if summary:
+            values.append(("History Summary", summary["text"]))
+        memory = [
+            {"role": "user", "content": f"<{label}>\n{value}\n</{label}>"}
+            for label, value in values
+        ]
+        if not memory and not offloaded:
             return data
-        # Reapply the committed window to the SDK's original items on each turn.
-        head, units = self.history_units(data.input)
-        progress_enabled = config.memory.working_memory_enabled
-        if progress_enabled:
-            head = [
-                {"role": "user", "content": "<Research Progress>\n"
-                 + json.dumps(self.progress, ensure_ascii=False) + "\n</Research Progress>"},
-                *head,
-            ]
-        active = [
-            (turn, unit) for turn, unit in units if turn not in self._compacted_turns
-        ]
-        current = (
-            self._with_summary(head, active, self.rolling_summary, data.instructions)
-            if progress_enabled or (self.rolling_summary and units)
-            else data
-        )
-        model_ref = config.final_report_model if self.role == "report_agent" else config.research_model
-        capacity = resolve_context_capacity(model_ref, config.context_capacity_tokens)
-        before = self._estimate(current, agent)
-        self.estimated_input_tokens = before
-        threshold = config.context_compaction_threshold_ratio
-        if context_pressure_ratio(before, capacity) < threshold:
-            return current
-        recent = max(1, config.recent_raw_steps)
-        eligible = [
-            (turn, unit)
-            for turn, unit in active[:-recent]
-            if self.can_compact_unit(unit)
-            and not (
-                self.protected_tool_call_id
-                and any(item.get("call_id") == self.protected_tool_call_id for item in unit)
-            )
-        ]
-        # Metrics only: never log prompts, page text, tool output or credentials.
-        diagnostics = {
-            "estimated_input_tokens": before,
-            "context_capacity_tokens": capacity,
-            "compaction_threshold_ratio": threshold,
-            "recent_raw_steps": recent,
-            "eligible_compaction_units": len(eligible),
-        }
-        if not eligible:
-            LOGGER.warning(
-                "SDK context capacity exceeded: %s",
-                json.dumps(diagnostics, sort_keys=True),
-            )
-            annotate(**diagnostics)
-            raise SDKContextLimitExceeded(
-                "Current task, rolling summary or recent native steps exceed "
-                "context capacity; they cannot be safely discarded; diagnostics="
-                + json.dumps(diagnostics, sort_keys=True)
-            )
-        removed = {turn for turn, _ in eligible}
-        kept = [(turn, unit) for turn, unit in active if turn not in removed]
-        # Bound the summary request independently of the business context window.
-        # The complete original items and tool observations remain available.
-        history_text = json.dumps(
-            [item for _, unit in eligible for item in unit],
-            ensure_ascii=False,
-            default=str,
-        )
-        if len(history_text) > 30_000:
-            history_text = (
-                history_text[:15_000]
-                + "\n[Middle omitted from summary input; original transcript retained.]\n"
-                + history_text[-15_000:]
-            )
-        with business_span("rolling_compaction", estimated_tokens_before=before):
-            try:
-                summary, _ = await summarize_history(
-                    history_text,
-                    previous_summary=self.rolling_summary,
-                    task_context=json.dumps(head, ensure_ascii=False, default=str),
-                    model_name=config.rolling_compaction_model,
-                    config=self.runtime_config,
-                    max_tokens=config.rolling_compaction_model_max_tokens,
-                    max_retries=config.max_structured_output_retries,
-                )
-                if estimate_text_tokens(summary) > config.rolling_compaction_model_max_tokens:
-                    raise ValueError(
-                        "Rolling summary exceeds the configured output bound."
-                    )
-                candidate = self._with_summary(head, kept, summary, data.instructions)
-                after = self._estimate(candidate, agent)
+        until = summary["covered_history_until"] if summary else 0
+        task_start, task_end = task
+        items = [] if task_end else list(memory)
+        for index, item in enumerate(data.input):
+            if index >= until or task_start <= index < task_end or index in preserve:
+                items.append(offloaded.get(index, item))
+            if index + 1 == task_end:
+                items.extend(memory)
+        return ModelInputData(input=items, instructions=data.instructions)
+
+    async def _offload_results(self, items, spans, preserve):
+        replacements = {}
+        if self.run_id is None:
+            return replacements
+        for start, end in spans:
+            chunk = items[start:end]
+            if not self.can_compact_unit(_without_assignment(chunk)):
+                continue
+            calls = {item["call_id"]: item for item in chunk if item.get("type") == "function_call"}
+            for index, item in enumerate(chunk, start):
+                if item.get("type") != "function_call_output" or index in preserve:
+                    continue
+                call = calls[item["call_id"]]
+                tool = self.tool_executor.tools.get(call["name"]) if self.tool_executor else None
+                observation = self.results.get(call["call_id"])
+                output = item["output"]
                 if (
-                    after >= before
-                    or context_pressure_ratio(after, capacity) >= threshold
+                    not isinstance(output, str) or len(output) < 2400
+                    or (tool is not None and tool.internal)
+                    or output.startswith(("Error executing tool:", "Local RAG search failed:"))
+                    or (observation is not None and observation.status != "succeeded")
                 ):
-                    raise ValueError(
-                        "Rolling compaction cannot fit the protected request or did not reduce it."
+                    continue
+                ref = "TOOL_" + digest((call, output))
+                preview = self._offloaded.get(ref)
+                if preview is None:
+                    await save_memory(self.run_id, self.role, ref, {
+                        "tool_name": call["name"], "call_id": call["call_id"], "output": output,
+                    })
+                    urls = list(dict.fromkeys(_SOURCE_URL.findall(output)[:8]))
+                    preview = dumps({
+                        "result_ref": ref,
+                        "tool_name": call["name"],
+                        "status": "succeeded",
+                        "preview": output[:480],
+                        "source_urls": [url[:384] for url in urls[:4]],
+                        "offloaded": True,
+                    })
+                    self._offloaded[ref] = preview
+                replacements[index] = {**item, "output": preview}
+        return replacements
+
+    def _summary_batch(self, items, spans, offloaded, start, allowance):
+        through = start
+        chunks = []
+        for lo, hi in spans:
+            if lo != through or not self.can_compact_unit(_without_assignment(items[lo:hi])):
+                break
+            references = [offloaded[i]["output"] for i in range(lo, hi) if i in offloaded]
+            block = {
+                "history_ref": history_reference(lo, items[lo]),
+                "items": items[lo:hi],
+                "tool_result_references": references,
+            }
+            raw = dumps(block)
+            estimate = estimate_text_tokens(raw) + 8
+            if estimate > allowance and not chunks and references:
+                block["items"] = [offloaded.get(i, items[i]) for i in range(lo, hi)]
+                raw = dumps(block)
+                estimate = estimate_text_tokens(raw) + 8
+            if estimate > allowance:
+                break
+            chunks.append(raw)
+            allowance -= estimate
+            through = hi
+        return through, "\n".join(chunks)
+
+    async def _roll_summary(self, items, start, end, compactable, task_text, progress, previous):
+        config = self.config
+        prior_text = previous["text"] if previous else ""
+        anchor = digest(items[:end])
+        ref = "SUMMARY_" + digest((self.task_id, start, anchor, previous, progress, task_text))
+        if self.run_id is not None:
+            existing = (await load_memory(self.run_id, self.role, [ref])).get(ref)
+            if existing is not None:
+                capture_budget_usage(existing["usage"])
+                return existing["summary"]
+        scope = stage_context.get()
+        # The summary cannot consume the next business model's allowance.
+        if scope is not None:
+            scope.reserve_report += 1
+        try:
+            summary, usage = await summarize_history(
+                compactable,
+                previous_summary=prior_text,
+                task_context=task_text,
+                model_name=config.rolling_compaction_model,
+                config=self.runtime_config,
+                max_tokens=config.rolling_compaction_model_max_tokens,
+                progress_text=progress,
+            )
+        finally:
+            if scope is not None:
+                scope.reserve_report -= 1
+        if estimate_text_tokens(summary) > config.rolling_compaction_model_max_tokens:
+            raise ValueError("Rolling summary exceeds the configured output bound")
+        checkpoint = {
+            "text": summary,
+            "version": previous["version"] + 1 if previous else 1,
+            "covered_history_until": end,
+            "prefix_digest": anchor,
+        }
+        if self.run_id is not None:
+            # The slice also retains history from an invocation interrupted
+            # before its final Session batch is committed.
+            await save_memory(self.run_id, self.role, ref, {
+                "summary": checkpoint, "usage": usage, "raw_slice": items[start:end],
+            })
+        return checkpoint
+
+    async def _compact_history(self, data: ModelInputData, agent: Agent[Any]) -> ModelInputData:
+        cfg = self.config
+        if cfg is None:
+            return data
+        items = data.input
+        policy = cfg.memory
+        task_start, task_end, spans = self._history_spans(items)
+        task = (task_start, task_end)
+        previous = self.history_summary
+        covered = previous["covered_history_until"] if previous else 0
+        if covered and (
+            covered not in {end for _, end in spans}
+            or digest(items[:covered]) != previous["prefix_digest"]
+        ):
+            # No verified cursor means no omission from this request.
+            previous, covered = None, 0
+            self.history_summary = None
+
+        old = spans[:-policy.recent_model_turns]
+        preserve = {
+            index
+            for lo, hi in old
+            if self.protected_tool_call_id and any(
+                item.get("call_id") == self.protected_tool_call_id for item in items[lo:hi]
+            )
+            for index in range(lo, hi)
+        }
+        current = self._render_input(data, task, preserve, {}, previous)
+        before = self._estimate(current, agent)
+        model_ref = cfg.final_report_model if self.role == "report_agent" else cfg.research_model
+        capacity = resolve_context_capacity(model_ref, cfg.context_capacity_tokens)
+        output = getattr(getattr(agent, "model_settings", None), "max_tokens", None) or 0
+        scope = stage_context.get()
+        if scope is not None and scope.max_model_output_tokens is not None:
+            output = scope.max_model_output_tokens
+        hard_limit = capacity - output - 128
+        soft_limit = int(hard_limit * policy.compact_threshold)
+        offloaded = {}
+        eligible = [(lo, hi) for lo, hi in old if lo >= covered]
+        if policy.compression_enabled and before >= hard_limit * policy.offload_threshold:
+            offloaded = await self._offload_results(items, eligible, preserve)
+            current = self._render_input(data, task, preserve, offloaded, previous)
+
+        estimated = self._estimate(current, agent)
+        if policy.compression_enabled and estimated >= soft_limit and eligible:
+            task_text, _ = truncate_text_to_token_budget(dumps(items[task_start:task_end]), 1500)
+            progress = dumps(self.progress) if policy.working_memory_enabled else ""
+            summary_capacity = resolve_context_capacity(cfg.rolling_compaction_model)
+            minimum = self._render_input(data, task, preserve, offloaded, {
+                "text": "", "covered_history_until": eligible[-1][1],
+            })
+            if self._estimate(minimum, agent) <= hard_limit:
+                while estimated >= soft_limit and self._summary_failed_at != covered:
+                    allowance = (
+                        summary_capacity - cfg.rolling_compaction_model_max_tokens - 1024
+                        - estimate_text_tokens(task_text + progress + (previous["text"] if previous else ""))
                     )
-            except Exception as exc:
-                if is_execution_control_failure(exc):
-                    raise
-                await self._observe(
-                    "harness",
-                    stage="rolling_compact",
-                    status="failed",
-                    error_type=type(exc).__name__,
-                    **diagnostics,
-                )
-                LOGGER.warning(
-                    "SDK rolling compaction failed safely: %s",
-                    json.dumps(diagnostics, sort_keys=True),
-                )
-                # Keep the bounded reason fixed; never copy arbitrary provider
-                # messages or prompt content into the archived failure.
-                detail = (
-                    "candidate cannot fit or did not reduce the protected request"
-                    if isinstance(exc, ValueError)
-                    else type(exc).__name__
-                )
-                raise SDKContextLimitExceeded(
-                    "Rolling compaction failed safely: "
-                    f"{detail}; original history retained; diagnostics="
-                    + json.dumps(diagnostics, sort_keys=True)
-                ) from exc
-            annotate(
-                estimated_tokens_after=after,
-                removed_turns=len(removed),
-                **diagnostics,
+                    end, compactable = self._summary_batch(
+                        items, [(lo, hi) for lo, hi in eligible if lo >= covered],
+                        offloaded, covered, allowance,
+                    )
+                    if not compactable:
+                        break
+                    try:
+                        with business_span("rolling_compaction", estimated_tokens_before=estimated):
+                            checkpoint = await self._roll_summary(
+                                items, covered, end, compactable, task_text, progress, previous
+                            )
+                        candidate = self._render_input(data, task, preserve, offloaded, checkpoint)
+                        after = self._estimate(candidate, agent)
+                        if after >= estimated:
+                            raise ValueError("Summary did not reduce the context window")
+                    except Exception as exc:
+                        if not isinstance(exc, ModelBudgetExceeded) and is_execution_control_failure(exc):
+                            raise
+                        self._summary_failed_at = covered
+                        await self._observe("harness", stage="rolling_compact", status="failed",
+                                            error_type=type(exc).__name__)
+                        LOGGER.warning("SDK rolling compaction failed safely (%s)", type(exc).__name__)
+                        break
+                    current, estimated, covered, previous = candidate, after, end, checkpoint
+                    self.history_summary = checkpoint
+                    await self._observe(
+                        "harness", stage="rolling_compact", status="completed",
+                        summary_version=checkpoint["version"], covered_history_until=end,
+                        estimated_input_tokens_before=before, estimated_input_tokens_after=estimated,
+                    )
+
+        self.estimated_input_tokens = estimated
+        if offloaded:
+            await self._observe("harness", stage="offload_results", status="completed",
+                                offloaded_results=len(offloaded))
+        if estimated > hard_limit:
+            diagnostics = {
+                "estimated_input_tokens": estimated, "context_capacity_tokens": capacity,
+                "reserved_output_tokens": output, "compact_threshold": policy.compact_threshold,
+                "recent_model_turns": policy.recent_model_turns, "eligible_compaction_units": len(eligible),
+            }
+            raise SDKContextLimitExceeded(
+                "Model input cannot fit safely. Its required history cannot be safely discarded. "
+                "Original history retained; diagnostics=" + dumps(diagnostics)
             )
-            self._compacted_turns.update(removed)
-            self.rolling_summary = summary
-            self.estimated_input_tokens = after
-            await self._observe(
-                "harness",
-                stage="rolling_compact",
-                status="completed",
-                removed_turns=len(removed),
-            )
-            return candidate
+        _require_tool_pairs(current.input)
+        return current
 
     async def settle(self, reason: str) -> BatchSettlement:
         """Drain observed tools without replaying any business tool.

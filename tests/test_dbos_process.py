@@ -118,7 +118,7 @@ def plan_prompts(directory):
 
 def configuration(directory):
     return config(
-        recent_raw_steps=0,
+        memory={"recent_model_turns": 1},
         allow_clarification=True,
         research_model="openai:fixture-review",
         max_structured_output_retries=1,

@@ -117,6 +117,16 @@ class AgentMemoryConfig(BaseModel):
 
     session_enabled: bool = False
     working_memory_enabled: bool = False
+    compression_enabled: bool = True
+    offload_threshold: float = Field(default=0.60, gt=0, lt=1)
+    compact_threshold: float = Field(default=0.80, gt=0, lt=1)
+    recent_model_turns: int = Field(default=3, ge=1)
+
+    @model_validator(mode="after")
+    def validate_thresholds(self) -> "AgentMemoryConfig":
+        if self.offload_threshold >= self.compact_threshold:
+            raise ValueError("offload_threshold must be below compact_threshold.")
+        return self
 
 
 # 集中声明研究系统的配置字段、默认值、校验规则与运行时读取方式。
@@ -183,30 +193,8 @@ class Configuration(BaseModel):
             }
         },
     )
-    rolling_compaction_model_max_tokens: int = Field(default=2048, optional=True)
-    context_compaction_threshold_ratio: float = Field(
-        default=0.75,
-        metadata={
-            "x_oap_ui_config": {
-                "type": "number",
-                "default": 0.75,
-                "min": 0.70,
-                "max": 0.80,
-                "description": "Soft model-context threshold for rolling compaction; never a research stop condition.",
-            }
-        },
-    )
-    context_capacity_tokens: Optional[int] = Field(default=None, optional=True)
-    recent_raw_steps: int = Field(
-        default=3,
-        metadata={
-            "x_oap_ui_config": {
-                "type": "number",
-                "default": 3,
-                "description": "Newest complete agent steps kept raw during compaction.",
-            }
-        },
-    )
+    rolling_compaction_model_max_tokens: int = Field(default=2048, gt=0)
+    context_capacity_tokens: int | None = Field(default=None, gt=0)
     # 业务场景配置：企业背景、启用角色与品牌监测范围。
     business_scenario: str = Field(
         default="public_opinion_risk",
@@ -1123,16 +1111,6 @@ class Configuration(BaseModel):
     def validate_rag_chunk_settings(self) -> "Configuration":
         """Validate local RAG chunking and budget settings."""
         _apply_rag_path_compatibility(self)
-        if not 0.70 <= self.context_compaction_threshold_ratio <= 0.80:
-            raise ValueError("context_compaction_threshold_ratio must be between 0.70 and 0.80.")
-        for field_name in ("rolling_compaction_model_max_tokens", "recent_raw_steps"):
-            if getattr(self, field_name) < 0:
-                raise ValueError(f"{field_name} must be greater than or equal to 0.")
-        if (
-            self.context_capacity_tokens is not None
-            and self.context_capacity_tokens <= 0
-        ):
-            raise ValueError("context_capacity_tokens must be greater than 0 when set.")
         if self.max_structured_output_retries < 1:
             raise ValueError("max_structured_output_retries must be at least 1.")
         if self.max_content_length <= 0:

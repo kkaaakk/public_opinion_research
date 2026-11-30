@@ -207,6 +207,7 @@ def specialist_tool(
         return SpecialistSettlement(
             artifact, output, await harness.save_session(),
             harness.progress if config.memory.working_memory_enabled else None,
+            harness.history_summary if harness.session is not None else None,
         )
 
     return register_tool(

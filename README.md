@@ -203,9 +203,13 @@ rag_multimodal_enabled: true
 rag_query_rewrite_enabled: true
 ```
 
+### Run 内记忆
+
+正式和 smoke 配置共用 `memory` 下的 Session、Research Progress 与压缩设置。Manager 调度补研时，专业角色从本 Run 已提交的 Session 继承自己的历史。Manager 默认收到证据或报告摘要及引用，可以按需查阅完整正文。上下文达到阈值后，较早的大结果先保留原文引用，再按完整模型轮次滚动摘要。 [记忆与执行架构](docs/architecture/agent-loop.md#run-内记忆与上下文)
+
 ### 预算和 SDK 轮次
 
-取证预算保留 Manager 派工、报告生成和终稿审核的模型额度。每次报告调用使用一轮 SDK 推理。
+取证预算保留 Manager 派工、报告生成、候选查阅和终稿批准的模型额度。报告角色可以按需用工具查回完整产物和维护自己的进度。
 
 ```yaml
 budget_enabled: true

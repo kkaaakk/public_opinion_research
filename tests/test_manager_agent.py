@@ -360,7 +360,7 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
         async def web_search(context: ToolContext, query: str) -> str:
             contexts[query] = context.context
             if query == "left":
-                context.context.harness.rolling_summary = "left-only marker"
+                context.context.harness._offloaded["left-only"] = "left-only marker"
             if query in {"left", "right"}:
                 if {"left", "right", "company"} <= contexts.keys():
                     parallel_started.set()
@@ -386,7 +386,7 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
             data = call["input"]
             rendered = f"{prompt} {data}"
             if ref == "openai:report":
-                assert [tool.name for tool in call["tools"]] == ["get_research_result"]
+                assert {tool.name for tool in call["tools"]} == {"get_research_result", "get_history", "get_tool_result"}
                 assert all(text in rendered for text in ("Edited Brief", "timeline report", "company report", "Reach is unverified.", "risk assessment", "response strategy"))
                 report_calls += 1
                 if report_calls == 2:
@@ -424,7 +424,7 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
                 )
             outputs = _outputs(data)
             if prompt.startswith(manager.MANAGER_PROMPT):
-                assert {tool.name for tool in call["tools"]} == {"public_signal", "internal_knowledge", "report_agent", "get_research_result"}
+                assert {tool.name for tool in call["tools"]} == {"public_signal", "internal_knowledge", "report_agent", "get_research_result", "get_history", "get_tool_result"}
                 assert call["output_schema"].name() == "ManagerResult"
                 if not outputs:
                     return [
@@ -475,7 +475,7 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
             if outputs:
                 return _evidence(task)
             name = "rag_search" if task == "company" else "web_search"
-            assert [tool.name for tool in call["tools"]] == [name, "get_research_result"]
+            assert {tool.name for tool in call["tools"]} == {name, "get_research_result", "get_history", "get_tool_result"}
             return [_call(name, "shared-inner-id", {"query": task})]
 
         _install_model(monkeypatch, infer)
@@ -557,8 +557,8 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
         assert left is not right and left.tool_executor is not right.tool_executor
         assert left.tool_executor.budget is right.tool_executor.budget
         assert (
-            left.harness.rolling_summary == "left-only marker"
-            and not right.harness.rolling_summary
+            left.harness._offloaded["left-only"] == "left-only marker"
+            and not right.harness._offloaded
         )
         assert (
             left.harness.last_settlement.succeeded

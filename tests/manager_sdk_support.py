@@ -259,7 +259,7 @@ def install_sdk(
     monkeypatch.setattr(manager, "discover_role_tools", tools)
     install_inference(monkeypatch, respond)
     cfg = config(
-        recent_raw_steps=0,
+        memory={"recent_model_turns": 1},
         allow_clarification=True,
         research_model="openai:fixture-review",
         max_structured_output_retries=1,
@@ -271,7 +271,7 @@ def install_sdk(
     if mode == "rolling":
         cfg["configurable"].update(
             context_capacity_tokens=22_000,
-            recent_raw_steps=1,
+            memory={"recent_model_turns": 1},
             max_model_calls=500,
             manager_max_turns=40,
             specialist_max_turns=40,

@@ -1,6 +1,6 @@
 # DBOS 部署、数据库和恢复
 
-当前应用版本为 `por-manager-v2`，由 `workflow/dbos_config.py:VERSION` 固定，并同时用于入队与 Executor 配置。SDK Runtime 版本为 `sdk-manager-v2`。新环境使用 `--initialize-only`，旧环境先盘点并排空。 [执行架构](agent-loop.md) · [可靠性验收](../audits/dbos-architecture-closeout.md#故障验收清单)
+当前应用版本为 `por-manager-v3`，由 `workflow/dbos_config.py:VERSION` 固定，并同时用于入队与 Executor 配置。SDK Runtime 版本为 `sdk-manager-v3`。新环境使用 `--initialize-only`，旧环境先盘点并排空。 [执行架构](agent-loop.md) · [可靠性验收](../audits/dbos-architecture-closeout.md#故障验收清单)
 
 ## Local setup
 
@@ -13,7 +13,7 @@ $env:DBOS_DATABASE_URL = 'postgresql+psycopg://por_execution:local-dbos-developm
 .venv/Scripts/python.exe -m open_deep_research.web.executor --initialize-only
 ```
 
-初始化账号需有 schema 安装权限。命令先使用 DBOS 公共 `DBOS.migrate(..., schema="por_dbos")`，再安装 `por_domain` 表和共享策略。已有部署升级到 Web 工作台时，先用同一数据库执行一次 `--initialize-only` 安装 `por_domain.request_images`。将接收研究任务的 Executor 更新到本次代码后，再开放新 Web 的图片提交。已有请求和 DBOS 应用版本继续使用。常规数据库角色需访问两个 schema 及其表、序列和原生队列所需对象。Compose 项目名和 `por-integration=dbos-phase4` 标签也供隔离停启夹具定位。
+初始化账号需有 schema 安装权限。命令先使用 DBOS 公共 `DBOS.migrate(..., schema="por_dbos")`，再安装 `por_domain` 表和共享策略。已有部署排空后，用同一数据库执行 `--initialize-only` 安装 Agent 记忆表并升级工具账本。将接收研究任务的 Executor 更新到本次代码后，再开放新 Web 的图片提交。已有请求和 DBOS 应用版本继续使用。常规数据库角色需访问两个 schema 及其表、序列和原生队列所需对象。Compose 项目名和 `por-integration=dbos-phase4` 标签也供隔离停启夹具定位。
 
 在独立终端运行 Executor；CLI 是主要准入入口，Web 是可选入口。每个进程提供同一逻辑数据库的 `DBOS_DATABASE_URL`。业务设置只来自仓库根目录的 `config.yaml`（`por smoke` 使用 `config.smoke.yaml`）；`.env` 只提供凭据和部署连接。Executor 为每个 Run 读取其冻结快照，不重新读取修改后的配置文件。Langfuse/OTel 默认由 `config.yaml` 的 `tracing_enabled` 决定；它是进程级初始化，`POR_TRACING_ENABLED` 不再覆盖业务配置。正式 Run 与 smoke Run 共用一个 Executor 时共享该进程级追踪状态，逐 Run 快照不会重新初始化追踪。 [业务配置](../../README.md) · [可观测性配置](observability.md)
 
@@ -60,7 +60,7 @@ PostgreSQL/DBOS。Web 准入可接受本次 Run 的 RAG 开关，模型、预算
 
 ## 数据库设计
 
-业务表由 `workflow/domain_schema.py:initialize_domain` 建立。`value`、`usage` 中承载 JSON 的字段使用应用的 `RunJSON` 序列化约定，具体 SQL 类型为 `text`。
+业务表由 `workflow/domain_schema.py:initialize_domain` 建立。`value`、`usage` 中承载 JSON 的字段使用应用的 `RunJSON` 序列化约定。记忆表使用 JSONB，其余现有 JSON 值字段沿用 `text`。
 
 | PostgreSQL 业务表 | 关键字段 | 职责 |
 | --- | --- | --- |
@@ -68,8 +68,9 @@ PostgreSQL/DBOS。Web 准入可接受本次 Run 的 RAG 开关，模型、预算
 | `por_domain.policy` | `id=1`、`value` | 共享并发、容量和期限设置，启动及首次取得 RunClient 时校验。 |
 | `por_domain.retries` | `(run_id, key)` 主键，`version`、`generation`，`(run_id, generation)` 唯一 | `version` 绑定用户看到的状态游标并对应一个携带原生目标的 Finalizer。应用结果由 DBOS `retry_applied` Event 记录。 |
 | `por_domain.model_attempts` | `(run_id, id)` 主键，`stage_id`、可空 `usage` | 一次真实模型请求一条记录，是本 Run 模型调用次数与 Token 用量的唯一权威。准入时插入且 `usage` 为 `NULL`（未结算）；结算后写入实际用量，供应商未报告时带 `usage_complete=false`。`id` 由 Stage、DBOS Step 与尝试序号派生，重放命中同一身份。 |
-| `por_domain.tool_calls` | `(run_id, id)` 主键，`name`、`search`、`status` | 一次经准入的工具调用一条记录，是工具次数与搜索次数的唯一权威。只要在正式 Run 中准入就写入，预算开关只决定是否检查上限。`id` 包含 Run、专业调用实际尝试以及 SDK call ID。已提交 Manager Tool 的重放不生成新记录，未提交 Step 重执行产生新的真实计费。`status` 为 `admitted`，结算后写 `returned`、`failed` 或 `cancelled`，任何结果都不返还额度。 |
+| `por_domain.tool_calls` | `(run_id, id)` 主键，`name`、`search`、`internal`、`status` | 一次经准入的工具调用一条记录，是工具次数与搜索次数的唯一权威。只要在正式 Run 中准入就写入，预算开关只决定是否检查上限。`id` 包含 Run、专业调用实际尝试以及 SDK call ID。已提交 Manager Tool 的重放不生成新记录，未提交 Step 重执行产生新的真实计费。`status` 为 `admitted`，结算后写 `returned`、`failed` 或 `cancelled`，任何外部调用结果都不返还额度。内部记忆调用单独计数。 |
 | `por_domain.operations` | `(run_id, id)` 主键，`tool_call_id`、`name`、`fingerprint`、`executor_id`、可空 `outcome` | 保护需核对的外部副作用，`(run_id, tool_call_id)` 外键指向 `tool_calls`。准入时 outcome 为 `NULL`，后续写 `returned`、`unknown` 或 `not_executed`。本轮之前的历史行保留空的 `tool_call_id`。 |
+| `por_domain.agent_memory` | `(run_id, role, ref)` 主键，`value` 为 JSONB，记录 `updated_at` | 存放版本化的角色进度、Session 批次、摘要和原始工具结果。当前记忆由已提交的 Journal 引用决定。 |
 
 | 其他存储 | 所有权与可读内容 |
 | --- | --- |
@@ -88,12 +89,12 @@ PostgreSQL/DBOS。Web 准入可接受本次 Run 的 RAG 开关，模型、预算
 
 ## 应用版本切换
 
-`por-manager-v2` 只执行同版本 journal。`por-manager-v1`、`por-resume-v1`、`por-role-recovery-v1`、`por-native-history-v1` 及其前代都需要匹配发行版完成控制、恢复和终态交付。终态历史可以继续通过 Run API 读取。旧版本的角色 Workflow、原生结果与 Stream 仍属于历史记录。
+`por-manager-v3` 只执行同版本 journal。`por-manager-v2`、`por-manager-v1`、`por-resume-v1`、`por-role-recovery-v1`、`por-native-history-v1` 及其前代都需要匹配发行版完成控制、恢复和终态交付。终态历史可以继续通过 Run API 读取。旧版本的角色 Workflow、原生结果与 Stream 仍属于历史记录。
 
 1. 停止旧版新 Run 准入，保留旧 API 和 Executor。用其版本处理排队、研究、澄清、审批以及已接受的重试与取消。历史 Run 的回执有疑问时，在匹配版本核对。
 2. 以 `--migration-check` 盘点根、子 Workflow、Finalizer 和 relay。已经交付失败终态并决定停止恢复的旧 relay 可在保留 Stream 后，用匹配版 DBOSClient 对该 relay 做原生取消。完成后确认进程退出，并备份同一时点的 `por_dbos` 与 `por_domain`。
-3. 启动同版本的新 Executor/API。模式检查会拒绝不兼容的未结束 Workflow。此切换沿用现有业务 schema。此前仍有 `units` 的历史部署按已有归档迁移处理。 [业务 schema 迁移](../audits/dbos-domain-simplification.md)
-4. 回滚时先停止新准入，再由匹配 `por-manager-v2` 的 Executor 处理本版已接纳的 Run。旧版只恢复匹配其版本的 journal，切换后的记录随同对应环境保留。
+3. 启动同版本的新 Executor/API。模式检查会拒绝不兼容的未结束 Workflow。初始化升级沿用 `por_domain` schema，增补记忆表和内部工具分类列。此前仍有 `units` 的历史部署按已有归档迁移处理。 [业务 schema 迁移](../audits/dbos-domain-simplification.md)
+4. 回滚时先停止新准入，再由匹配 `por-manager-v3` 的 Executor 处理本版已接纳的 Run。旧版只恢复匹配其版本的 journal，切换后的记录随同对应环境保留。
 
 旧终态 Run 的版本、报告、交付前缀和领域账本都保留。用户不能在新版本重开旧 journal。需要重新研究时以新请求和新键接纳。Executor 恢复中应继续使用原版本与原 Executor ID，只有确认旧进程停止后才复用 ID。
 
@@ -128,9 +129,9 @@ uv run por inspect $runId --json
 uv run por report $runId --output .tmp/manager-acceptance.md
 ~~~
 
-Smoke 使用 `config.smoke.yaml`、Tavily、Public Signal 和 Report Agent。Manager 按证据决定补研，研究配置关闭 RAG 和插件。配置预算为 96 次模型、20 次工具、10 次搜索，输入和输出上限为 800,000 和 80,000 tokens，保留派工、报告和最终审核额度。页面摘要会消耗模型预算，使用窄主题控制成本。需要验证内部知识、并行取证和社媒时，在独立的正式验收环境使用 `config.yaml`，准备相应本地索引、插件和凭据。正式验收时核对引用、风险评估、响应方案、Review 的证据版本和最终审核的报告 ID。
+Smoke 使用 `config.smoke.yaml`、Tavily、Public Signal 和 Report Agent。Manager 按证据决定补研，研究配置关闭 RAG 和插件。配置预算为 48 次模型、8 次外部工具、3 次搜索，输入和输出上限为 800,000 和 100,000 tokens，保留派工、报告、候选查阅和最终批准额度。页面摘要会消耗模型预算，使用窄主题控制成本。需要验证内部知识、并行取证和社媒时，在独立的正式验收环境使用 `config.yaml`，准备相应本地索引、插件和凭据。正式验收时核对引用、风险评估、响应方案、Review 的证据版本和最终审核的报告 ID。
 
-部署自定义 YAML 时改用 `manager_max_turns` 和 `specialist_max_turns`，移除固定补研轮次和原单次报告预留开关。`enabled_business_agents` 只列取证角色。Report Agent 固定装配。
+部署自定义 YAML 时改用 `manager_max_turns` 和 `specialist_max_turns`，移除固定补研轮次和原单次报告预留开关。将旧的 `context_compaction_threshold_ratio` 和 `recent_raw_steps` 替换为 `memory.compact_threshold` 和 `memory.recent_model_turns`。`enabled_business_agents` 只列取证角色。Report Agent 固定装配。
 
 有只读数据库访问的验收者可核对根 Workflow 持久化的审核事实。输出只包含审核决定和证据版本。
 

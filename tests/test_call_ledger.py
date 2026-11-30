@@ -100,6 +100,7 @@ def test_admission_records_a_call_when_budget_checks_are_off(monkeypatch):
         "id": "call-1",
         "name": "web_search",
         "search": True,
+        "internal": False,
     }
 
 

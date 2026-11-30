@@ -63,7 +63,13 @@ def test_formal_and_smoke_configs_share_one_schema_and_all_fields():
     ]
     assert smoke.rag_enabled is False
     assert smoke.retrieval_mode.value == "web_only"
-    assert smoke.manager_max_turns == 8
+    assert smoke.manager_max_turns == 10
+    assert smoke.memory == formal.memory
+    assert smoke.memory.session_enabled and smoke.memory.working_memory_enabled
+    assert smoke.memory.offload_threshold == 0.60
+    assert smoke.memory.compact_threshold == 0.80
+    assert smoke.memory.recent_model_turns == 3
+    assert frozen_config(smoke)["configurable"]["memory"] == smoke.memory.model_dump()
     assert smoke.specialist_max_turns == 10
     assert "allow_plan_feedback" not in smoke.model_fields
     assert smoke.allow_clarification is False
@@ -537,7 +543,9 @@ def test_cli_smoke_reads_smoke_config(monkeypatch, ready_preflight):
     assert cli.main(["smoke", "brand risk"]) == 0
     assert seen and seen[0].name == "config.smoke.yaml"
     assert client.created[0][3]["configurable"]["rag_enabled"] is False
-    assert client.created[0][3]["configurable"]["max_model_calls"] == 96
+    frozen = client.created[0][3]["configurable"]
+    assert frozen["max_model_calls"] == 48 and frozen["max_search_calls"] == 3
+    assert frozen["memory"] == load_configuration(SMOKE_CONFIG_FILE).memory.model_dump()
 
 
 def test_cli_run_and_smoke_do_not_modify_global_configuration(

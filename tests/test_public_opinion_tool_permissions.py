@@ -59,6 +59,9 @@ def _patch_tool_source(monkeypatch, tools) -> None:
     )
 
 
+_MEMORY_READS = {"get_history", "get_research_result", "get_tool_result"}
+
+
 # 验证公众信号角色仅取得核心、联网和社交工具。
 def test_public_signal_gets_only_core_web_and_social_tools(monkeypatch) -> None:
     """Public Signal cannot inherit database, Feishu, document, or RAG tools."""
@@ -84,7 +87,8 @@ def test_public_signal_gets_only_core_web_and_social_tools(monkeypatch) -> None:
         "load_skill",
         "web_search",
         "social_search",
-    }
+    } | _MEMORY_READS
+    assert all(tool.internal and tool.domain == "core" for tool in filtered if tool.name in _MEMORY_READS)
     assert "db_query" not in _names(filtered)
     assert "feishu_send" not in _names(filtered)
     assert "document_convert" not in _names(filtered)
@@ -108,7 +112,7 @@ def test_internal_knowledge_gets_only_core_and_rag(monkeypatch) -> None:
         _discover(_config(), "internal_knowledge")
     )
 
-    assert _names(filtered) == {"load_skill", "rag_search"}
+    assert _names(filtered) == {"load_skill", "rag_search"} | _MEMORY_READS
 
 
 @pytest.mark.parametrize("role", ["risk_assessment", "response_strategy"])
@@ -134,7 +138,7 @@ def test_unknown_domain_is_denied_for_every_business_agent(
 
     filtered = asyncio.run(_discover(_config(), role))
 
-    assert _names(filtered) == {"load_skill"}
+    assert _names(filtered) == {"load_skill"} | _MEMORY_READS
 
 
 # 验证缺少领域标签的工具默认不可用。
@@ -154,7 +158,7 @@ def test_unlabeled_tool_is_denied_by_default(monkeypatch) -> None:
         _discover(_config(), "internal_knowledge")
     )
 
-    assert _names(filtered) == {"load_skill"}
+    assert _names(filtered) == {"load_skill"} | _MEMORY_READS
 
 
 # 验证仅有 MCP 来源标记不会自动授予公众信号权限。
@@ -177,7 +181,7 @@ def test_mcp_source_does_not_grant_public_signal_authorization(monkeypatch) -> N
     assert _names(filtered) == {
         "load_skill",
         "social_media_mcp_search",
-    }
+    } | _MEMORY_READS
 
 
 # 验证各角色显式声明允许领域。

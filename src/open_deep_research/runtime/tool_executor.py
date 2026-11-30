@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 from uuid import uuid4
 
 from agents import FunctionTool
-from agents.exceptions import MCPToolCancellationError
+from agents.exceptions import MCPToolCancellationError, ModelBehaviorError
 from agents.tool_context import ToolContext
 from dbos import DBOS
 from dbos import error as dbos_error
@@ -258,6 +258,7 @@ class ToolExecutor:
         # close its record as never executed even if this coroutine is killed.
         harness.mark_executing(record.tool_call_id)
         admitted = False
+        internal = False
         try:
             if harness.closing:
                 harness.record_tool(
@@ -298,14 +299,24 @@ class ToolExecutor:
                     if self.coordination and control is not None and control is not exc:
                         raise control from None
                     raise
+                invalid_memory_input = internal and isinstance(exc, ModelBehaviorError)
                 if not isinstance(exc, Exception) or (
                     self.coordination and not isinstance(exc, _ToolRejected)
+                    and not invalid_memory_input
                 ):
                     harness.record_tool(
                         call.context, "failed", None, error_type=type(exc).__name__
                     )
                     raise
-                output = f"Error executing tool: {exc}"
+                if invalid_memory_input:
+                    output = (
+                        f"Error executing tool: invalid {record.tool_name} arguments. "
+                        "Use the declared argument schema."
+                    )
+                    if record.tool_name == "update_research_progress":
+                        output += " Put the current integer expected_version inside the patch object."
+                else:
+                    output = f"Error executing tool: {exc}"
                 harness.record_tool(
                     call.context,
                     "cancelled"
@@ -319,6 +330,7 @@ class ToolExecutor:
                 record.model_output = output.model_output
                 record.session_ref = output.session_ref
                 record.progress = output.progress
+                record.summary = output.summary
                 harness.record_tool(call.context, "succeeded", output.artifact)
                 return output.model_output
             harness.record_tool(call.context, "succeeded", output)
@@ -343,7 +355,7 @@ class ToolExecutor:
         raise _ToolRejected(reason)
 
     async def _admit(
-        self, record: ObservedToolResult, *, internal: bool
+        self, record: ObservedToolResult, *, internal: bool = False
     ) -> asyncio.CancelledError | None:
         """Charge and record one logical call before its arguments are validated."""
         name = record.tool_name
@@ -562,6 +574,7 @@ class ToolExecutor:
             "tool_call_id": call_id,
             "invocation_id": record.sdk_run_id,
             "operation_id": operation_id,
+            **({"internal": True} if tool is not None and tool.internal else {}),
         }
         if actor_run_id is not None:
             metadata["reason"] = "Reading the original Apify Actor run"

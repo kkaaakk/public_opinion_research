@@ -467,11 +467,11 @@ def test_context_pressure_ratio_boundaries():
 
 # 验证上下文压缩阈值范围合法。
 def test_configuration_validates_pressure_ordering():
-    configurable = Configuration(context_compaction_threshold_ratio=0.75)
-    assert configurable.context_compaction_threshold_ratio == 0.75
+    configurable = Configuration(memory={"compact_threshold": 0.75})
+    assert configurable.memory.compact_threshold == 0.75
 
     with pytest.raises(ValueError):
-        Configuration(context_compaction_threshold_ratio=0.95)
+        Configuration(memory={"offload_threshold": 0.8, "compact_threshold": 0.75})
 
 
 # 验证只有启用预算管理时才向报告追加消耗摘要。

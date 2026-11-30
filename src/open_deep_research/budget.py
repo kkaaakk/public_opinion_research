@@ -384,7 +384,7 @@ def model_budget_admission(
             projected = merge_budget_usage(projected, active_capture)
         projected = merge_budget_usage(projected, prior_attempts)
         if is_over_model_budget(configurable, projected) or not can_spend_model_call(
-            configurable, projected, reserve_report=RESEARCH_RESERVE
+            configurable, projected, reserve_report=MANAGER_REPORT_RESERVE
         ):
             raise ModelBudgetExceeded(
                 "Nested model budget exhausted; final report reserve retained."
@@ -620,10 +620,11 @@ def budget_from_tool_calls(
 ) -> dict[str, Any]:
     """Create a budget payload for executed tool calls."""
     usage = empty_budget_usage()
-    usage["tool_calls"] = len(tool_calls)
-    usage["search_calls"] = sum(
-        1 for tool_call in tool_calls if is_search_tool_call(tool_call, tools_by_name)
-    )
+    for call in tool_calls:
+        declaration = (tools_by_name or {}).get(call.get("name"))
+        if not getattr(declaration, "internal", False):
+            usage["tool_calls"] += 1
+            usage["search_calls"] += is_search_tool_call(call, tools_by_name)
     return usage
 
 

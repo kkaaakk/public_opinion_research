@@ -187,13 +187,13 @@ def _compact_sdk(harness, data, agent):
 def test_high_context_pressure_triggers_compaction(monkeypatch):
     install_sequence(monkeypatch, {"rolling_summary": "compacted history"})
     harness, data, agent = _sdk_compaction(
-        Configuration(context_capacity_tokens=1800, recent_raw_steps=1)
+        Configuration(context_capacity_tokens=1800, memory={"recent_model_turns": 1})
     )
     compacted, budget = _compact_sdk(harness, data, agent)
     assert budget["model_calls"] == 1
     assert len(compacted.input) == 4
     assert compacted.input[0] == data.input[0]
-    assert harness._compacted_turns == {0, 1, 2}
+    assert harness.history_summary["covered_history_until"] == 7
 
 
 def test_low_context_pressure_skips_compaction(monkeypatch):
@@ -204,7 +204,7 @@ def test_low_context_pressure_skips_compaction(monkeypatch):
     compacted, budget = _compact_sdk(harness, data, agent)
     assert compacted.input == data.input
     assert budget == empty_budget_usage()
-    assert harness._compacted_turns == set()
+    assert harness.history_summary is None
 
 
 def test_system_prompt_is_part_of_context_pressure(monkeypatch):
@@ -218,7 +218,7 @@ def test_system_prompt_is_part_of_context_pressure(monkeypatch):
     # Protected instructions cannot be discarded just to send an oversized call.
     with pytest.raises(SDKContextLimitExceeded, match="cannot fit"):
         _compact_sdk(harness, data, agent)
-    assert harness._compacted_turns == set()
+    assert harness.history_summary is None
 
 
 def test_tools_are_part_of_context_pressure(monkeypatch):
@@ -244,21 +244,18 @@ def test_tools_are_part_of_context_pressure(monkeypatch):
     )
     with pytest.raises(SDKContextLimitExceeded, match="cannot fit"):
         _compact_sdk(harness, data, agent)
-    assert harness._compacted_turns == set()
+    assert harness.history_summary is None
 
 
 def test_pressure_estimation_uses_the_same_message_structure_as_the_call():
-    import json
-
     from open_deep_research.budget import estimate_text_tokens
+    from open_deep_research.web.run_data import dumps
 
     harness, data, agent = _sdk_compaction(
         Configuration(context_capacity_tokens=1_000_000)
     )
-    actual = json.dumps(
-        {"instructions": data.instructions, "input": data.input, "tools": []},
-        ensure_ascii=False,
-        default=str,
+    actual = dumps(
+        {"instructions": data.instructions, "input": data.input, "tools": [], "output_schema": None},
     )
     assert harness._estimate(data, agent) == estimate_text_tokens(actual)
     compacted, budget = _compact_sdk(harness, data, agent)
