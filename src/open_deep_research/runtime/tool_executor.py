@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 from uuid import uuid4
 
 from agents import FunctionTool
-from agents.exceptions import MCPToolCancellationError
+from agents.exceptions import MCPToolCancellationError, ModelBehaviorError
 from agents.tool_context import ToolContext
 from dbos import DBOS
 from dbos import error as dbos_error
@@ -29,6 +29,7 @@ from open_deep_research.budget import (
 )
 from open_deep_research.configuration import Configuration
 from open_deep_research.mcp.domain_filter import get_tool_domain
+from open_deep_research.runtime.sdk_context import SpecialistSettlement
 from open_deep_research.tools import ToolNotExecuted, tool_result_text
 from open_deep_research.tools.registry import tool_effect
 from open_deep_research.web.run_data import digest
@@ -149,6 +150,7 @@ class ToolExecutor:
         self._effect_keys: dict[str, str] = {}
         self._pending_operations: set[str] = set()
         self._tool_calls: dict[str, asyncio.Future[Any]] = {}
+        self._internal_calls: dict[str, int] = {}
 
     async def invoke(
         self,
@@ -161,6 +163,9 @@ class ToolExecutor:
         """Share an SDK call result locally and checkpoint Manager tools."""
         harness = context.context.harness
         record = harness.start_tool(context)
+        declaration = self.tools.get(record.tool_name)
+        if declaration is not None and declaration.internal:
+            self._internal_calls.setdefault(record.tool_call_id, len(self._internal_calls))
         previous = self._tool_calls.get(record.tool_call_id)
         completion = None
         if previous is None:
@@ -241,7 +246,8 @@ class ToolExecutor:
         if not executed:
             call.harness.restore_tool(saved["record"])
             self.budget.add(saved["budget"])
-        return tool_result_text(saved["record"]["observation"])
+        record = saved["record"]
+        return record["model_output"] or tool_result_text(record["observation"])
 
     async def _perform(self, call: _Invocation) -> Any:
         """Admit, run and settle one call; never replayed by this function."""
@@ -252,6 +258,7 @@ class ToolExecutor:
         # close its record as never executed even if this coroutine is killed.
         harness.mark_executing(record.tool_call_id)
         admitted = False
+        internal = False
         try:
             if harness.closing:
                 harness.record_tool(
@@ -260,8 +267,9 @@ class ToolExecutor:
                 raise asyncio.CancelledError()
             try:
                 self._authorize(record.tool_name)
-                if not self.coordination:
-                    cancellation = await self._admit(record)
+                internal = self.tools[record.tool_name].internal
+                if not self.coordination or internal:
+                    cancellation = await self._admit(record, internal=internal)
                     admitted = True
                     if cancellation is not None:
                         raise cancellation
@@ -291,14 +299,24 @@ class ToolExecutor:
                     if self.coordination and control is not None and control is not exc:
                         raise control from None
                     raise
+                invalid_memory_input = internal and isinstance(exc, ModelBehaviorError)
                 if not isinstance(exc, Exception) or (
                     self.coordination and not isinstance(exc, _ToolRejected)
+                    and not invalid_memory_input
                 ):
                     harness.record_tool(
                         call.context, "failed", None, error_type=type(exc).__name__
                     )
                     raise
-                output = f"Error executing tool: {exc}"
+                if invalid_memory_input:
+                    output = (
+                        f"Error executing tool: invalid {record.tool_name} arguments. "
+                        "Use the declared argument schema."
+                    )
+                    if record.tool_name == "update_research_progress":
+                        output += " Put the current integer expected_version inside the patch object."
+                else:
+                    output = f"Error executing tool: {exc}"
                 harness.record_tool(
                     call.context,
                     "cancelled"
@@ -308,6 +326,13 @@ class ToolExecutor:
                     error_type=type(exc).__name__,
                 )
                 return output
+            if isinstance(output, SpecialistSettlement):
+                record.model_output = output.model_output
+                record.session_ref = output.session_ref
+                record.progress = output.progress
+                record.summary = output.summary
+                harness.record_tool(call.context, "succeeded", output.artifact)
+                return output.model_output
             harness.record_tool(call.context, "succeeded", output)
             return output
         finally:
@@ -329,14 +354,18 @@ class ToolExecutor:
         self.budget.add(budget_usage_with_reason(reason))
         raise _ToolRejected(reason)
 
-    async def _admit(self, record: ObservedToolResult) -> asyncio.CancelledError | None:
+    async def _admit(
+        self, record: ObservedToolResult, *, internal: bool = False
+    ) -> asyncio.CancelledError | None:
         """Charge and record one logical call before its arguments are validated."""
         name = record.tool_name
         increment = budget_from_tool_calls([{"name": name}], self.tools)
         scope = stage_context.get()
         cancellation = None
+        if internal and self._internal_calls[record.tool_call_id] >= 32:
+            raise _ToolRejected("Too many memory tool calls in this Agent invocation.")
         if scope is None:
-            if not can_spend_tool_call(self.config, self.budget.projected(), increment):
+            if not internal and not can_spend_tool_call(self.config, self.budget.projected(), increment):
                 self._skip(name)
         else:
             # Every admitted call is recorded, whether or not budget enforcement
@@ -352,6 +381,7 @@ class ToolExecutor:
                     self.ledger_id(record.tool_call_id),
                     name,
                     increment["search_calls"] > 0,
+                    **({"internal": True} if internal else {}),
                 )
             except SQLAlchemyError as exc:
                 raise ExecutionControlError(
@@ -363,13 +393,15 @@ class ToolExecutor:
                 self._skip(name)
             if outcome == "duplicate":
                 return cancellation
-        self.budget.add(increment)
+        if not internal:
+            self.budget.add(increment)
         return cancellation
 
     def ledger_id(self, call_id: str) -> str:
         # Count each actual specialist attempt. SDK call IDs only deduplicate
         # callbacks within that attempt.
-        return digest((DBOS.workflow_id, self.attempt_id, call_id))
+        namespace = self.attempt_id or DBOS.step_id
+        return digest((DBOS.workflow_id, namespace, call_id))
 
     def operation_id(self, record: ObservedToolResult) -> str:
         # The outer Step survives replay, but inner SDK IDs may change. The
@@ -542,6 +574,7 @@ class ToolExecutor:
             "tool_call_id": call_id,
             "invocation_id": record.sdk_run_id,
             "operation_id": operation_id,
+            **({"internal": True} if tool is not None and tool.internal else {}),
         }
         if actor_run_id is not None:
             metadata["reason"] = "Reading the original Apify Actor run"

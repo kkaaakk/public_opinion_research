@@ -67,7 +67,7 @@ class ToolManager:
         self.spec = spec
         self.config = config
 
-    async def discover(self) -> list[BusinessTool]:
+    async def discover(self, *, include_memory: bool = False) -> list[BusinessTool]:
         """Collect local tools, global MCP and plugin tools, then filter by role.
 
         This is the one admission boundary: every tool is proven to be an SDK
@@ -79,6 +79,8 @@ class ToolManager:
         """
         configurable = Configuration.from_runnable_config(self.config)
         all_tools = _declared(await get_all_tools(self.config))
+        if include_memory:
+            all_tools.extend(self.memory_tools(configurable))
         local_tool_names = {tool.name for tool in all_tools}
         plugin_tools, _role_plugins = await load_plugin_tools(
             self.config,
@@ -112,6 +114,21 @@ class ToolManager:
         )
         self._require_enabled(configurable, selected)
         return selected
+
+    @staticmethod
+    def memory_tools(configurable: Configuration) -> list[BusinessTool]:
+        from open_deep_research.tools.memory import (
+            get_history,
+            get_research_progress,
+            get_research_result,
+            get_tool_result,
+            update_research_progress,
+        )
+
+        tools = [get_research_result, get_history, get_tool_result]
+        if configurable.memory.working_memory_enabled:
+            tools.extend([get_research_progress, update_research_progress])
+        return tools
 
     @staticmethod
     def bind(tools: Iterable[BusinessTool]) -> list[FunctionTool]:

@@ -31,9 +31,9 @@ TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens")
 TOKEN_DETAIL_FIELDS = ("input_token_details", "output_token_details")
 BUDGET_LIST_FIELDS = ("budget_warnings", "degradation_reasons")
 SEARCH_TOOL_NAMES = {"web_search", "rag_search"}
-REPORT_AUDIT_RESERVE = 1
-MANAGER_REPORT_RESERVE = 2
-RESEARCH_RESERVE = 3
+REPORT_AUDIT_RESERVE = 2
+MANAGER_REPORT_RESERVE = 3
+RESEARCH_RESERVE = 4
 
 # Per-tool-call attribution for model calls executed *inside* a tool (e.g. per-URL
 # webpage summarization in ``tavily_search``).  Model attempts and provider tokens
@@ -141,7 +141,7 @@ def tool_ledger(db, run_id):
     calls, searches = db.execute(
         text(
             "SELECT count(*), count(*) FILTER (WHERE search) "
-            "FROM por_domain.tool_calls WHERE run_id=:r"
+            "FROM por_domain.tool_calls WHERE run_id=:r AND NOT internal"
         ),
         {"r": run_id},
     ).one()
@@ -384,7 +384,7 @@ def model_budget_admission(
             projected = merge_budget_usage(projected, active_capture)
         projected = merge_budget_usage(projected, prior_attempts)
         if is_over_model_budget(configurable, projected) or not can_spend_model_call(
-            configurable, projected, reserve_report=RESEARCH_RESERVE
+            configurable, projected, reserve_report=MANAGER_REPORT_RESERVE
         ):
             raise ModelBudgetExceeded(
                 "Nested model budget exhausted; final report reserve retained."
@@ -620,10 +620,11 @@ def budget_from_tool_calls(
 ) -> dict[str, Any]:
     """Create a budget payload for executed tool calls."""
     usage = empty_budget_usage()
-    usage["tool_calls"] = len(tool_calls)
-    usage["search_calls"] = sum(
-        1 for tool_call in tool_calls if is_search_tool_call(tool_call, tools_by_name)
-    )
+    for call in tool_calls:
+        declaration = (tools_by_name or {}).get(call.get("name"))
+        if not getattr(declaration, "internal", False):
+            usage["tool_calls"] += 1
+            usage["search_calls"] += is_search_tool_call(call, tools_by_name)
     return usage
 
 
@@ -871,11 +872,9 @@ def remaining_input_tokens(
         cfg = configurable
         manager_input = resolve_context_capacity(cfg.research_model, cfg.context_capacity_tokens)
         report_input = min(32768, resolve_context_capacity(cfg.final_report_model, cfg.context_capacity_tokens))
-        reserve = manager_input
+        reserve = (reserve_report - (reserve_report >= MANAGER_REPORT_RESERVE)) * manager_input
         if reserve_report >= MANAGER_REPORT_RESERVE:
             reserve += report_input
-        if reserve_report >= RESEARCH_RESERVE:
-            reserve += manager_input
     return max(0, configurable.max_input_tokens - normalize_budget_usage(usage)["input_tokens"] - reserve)
 
 
@@ -888,11 +887,9 @@ def remaining_output_tokens(
         return None
     reserve = 0
     if reserve_report:
-        reserve = configurable.research_model_max_tokens
+        reserve = (reserve_report - (reserve_report >= MANAGER_REPORT_RESERVE)) * configurable.research_model_max_tokens
         if reserve_report >= MANAGER_REPORT_RESERVE:
             reserve += configurable.final_report_model_max_tokens
-        if reserve_report >= RESEARCH_RESERVE:
-            reserve += configurable.research_model_max_tokens
     return max(0, configurable.max_output_tokens - normalize_budget_usage(usage)["output_tokens"] - reserve)
 
 

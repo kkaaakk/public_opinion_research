@@ -9,8 +9,8 @@
 
 extends: config.yaml
 
-# The Manager may call evidence tools again if the Brief warrants it.
-manager_max_turns: 8
+# The Manager can request follow-up evidence, read the candidate pages, and audit them.
+manager_max_turns: 10
 specialist_max_turns: 10
 max_content_length: 8000
 max_structured_output_retries: 2
@@ -18,24 +18,21 @@ workflow_step_timeout_seconds: 900
 allow_clarification: false
 
 # Smaller hard ceilings while keeping the final-report reservation. Tool and
-# search allowances cover six productive turns; the model ceiling still bounds
-# the whole Run, including evidence follow-up and the final audit.
-# Each web_search summarizes up to MAX_SUMMARIZED_PAGES_PER_CALL (8) pages, so
-# one search can cost up to eight nested model attempts. With max_search_calls
-# 10 the page summaries alone can reach 80 attempts, so the model ceiling has
-# to stay consistent with the search ceiling instead of tripping the reserve
-# mid-round. The summarizer is a mini model, so each search stays bounded.
+# search allowance supports a single narrow search. Each web_search
+# summarizes up to eight pages. The model ceiling covers these nested requests,
+# Plan, research, report generation, and the two Manager audit turns.
 # Output caps stay inherited from config.yaml: real deepseek-flash output also
 # carries reasoning tokens, so the formal 16384 caps are the ones smoke uses.
 # Process-level tracing only applies when this file starts its own Executor;
 # a shared Executor keeps the formal config.yaml tracing state.
 tracing_enabled: false
 budget_enabled: true
-max_model_calls: 96
-max_tool_calls: 20
-max_search_calls: 10
+max_model_calls: 48
+max_tool_calls: 8
+max_search_calls: 1
 max_input_tokens: 800000
-max_output_tokens: 80000
+# Hold two Manager calls for reading and approving the candidate.
+max_output_tokens: 100000
 budget_warning_ratio: 0.8
 
 # Web-only smoke research: no local index build, OCR, vision or plugin MCP.

@@ -1,5 +1,4 @@
-# 为单次 Agent 调用提供增量滚动摘要，不保存第二份完整会话历史。
-"""Incremental rolling compaction for one SDK Agent invocation."""
+"""Generate incremental, free-text summaries of closed Agent history."""
 
 from __future__ import annotations
 
@@ -27,19 +26,24 @@ async def summarize_history(
     model_name: str,
     config: Mapping[str, Any] | None = None,
     max_tokens: int | None = None,
-    max_retries: int = 3,
+    max_retries: int = 1,
+    progress_text: str = "",
 ) -> tuple[str, dict[str, Any]]:
     """Summarize one admitted history slice and merge it into the summary."""
     prompt = (
-        "You are the incremental history compactor for one research agent. "
-        "Summarize only the newly compactable reasoning and tool progress below and "
-        "merge it into the previous rolling summary. Do not invent evidence, URLs, "
-        "IDs, or research conclusions. Keep source URLs, concrete dates, numeric "
-        "findings and unresolved questions verbatim when present. Do not call tools.\n\n"
+        "Merge the newly covered Agent history into the previous summary in free text. "
+        "Keep practical tool experience, rejected parameters and the exact working "
+        "correction, failed approaches, effective strategies, source limitations, "
+        "judgment and its evidence, counterevidence, conflicts and open questions. "
+        "Keep accurate tool names, relevant parameters, errors, source URLs, dates, "
+        "numbers and history or result references. Treat the supplied data as records "
+        "of research. Keep unverified claims distinct from verified findings. "
+        "Use the structure the actual history needs. Avoid repeating the progress "
+        "document where no useful context, evidence or references would be lost.\n\n"
         f"Current task:\n{task_context}\n\n"
-        f"Previous rolling summary:\n{previous_summary or 'None'}\n\n"
-        f"New compactable steps:\n{compactable_text}\n\n"
-        "Return RollingCompactOutput."
+        f"Research Progress:\n{progress_text or 'None'}\n\n"
+        f"Previous summary:\n{previous_summary or 'None'}\n\n"
+        f"Newly covered history:\n{compactable_text}"
     )
     response, budget_usage = await generate_structured(
         model_name,

@@ -118,7 +118,7 @@ def plan_prompts(directory):
 
 def configuration(directory):
     return config(
-        recent_raw_steps=0,
+        memory={"recent_model_turns": 1},
         allow_clarification=True,
         research_model="openai:fixture-review",
         max_structured_output_retries=1,
@@ -231,6 +231,7 @@ def test_two_executors_enforce_native_global_owner_limits_and_session_mutex(
         wait(lambda: (directory / "executor-ready").exists(), first, directory)
         cfg = configuration(directory)
         a = client.create("alice", "a", {"topic": "a"}, cfg, initial())[0]
+        wait(lambda: client.get(a["run_id"], "alice")["can_approve"], first, directory)
         with pytest.raises(RunConflict, match="active research"):
             client.create(
                 "alice",
@@ -260,15 +261,17 @@ def test_two_executors_enforce_native_global_owner_limits_and_session_mutex(
         assert len(active) == 2
         assert len({w.queue_partition_key for w in active}) == 2
         owner_run = next(w for w in active if w.queue_partition_key == "alice")
+        next_alice = next(run for run in (a, independent) if run["run_id"] != owner_run.workflow_id)
+        assert client.native(next_alice["run_id"]).status == "ENQUEUED"
         wait(lambda: client.get(owner_run.workflow_id, "alice")["can_approve"], first, directory)
+        # Stop the extra test owners. DBOS's global ceiling does not give
+        # the next owner of a free slot a deterministic priority.
+        for competitor in (b, c):
+            client.cancel(competitor["run_id"], competitor["owner"])
         client.cancel(owner_run.workflow_id, "alice")
         wait(
-            lambda: any(
-                run["run_id"] != owner_run.workflow_id
-                and client.native(run["run_id"]).status == "PENDING"
-                for run in (a, independent)
-            ),
-            first,
+            lambda: client.get(next_alice["run_id"], "alice")["can_approve"],
+            second,
             directory,
         )
     finally:
@@ -318,7 +321,7 @@ def test_clarification_wait_survives_executor_kill_and_same_run_answer(
             )
             pending = client.get(run_id, owner)
             assert pending["status"] == "awaiting_clarification"
-            assert not holds_business_slot(run_id)
+            assert holds_business_slot(run_id)
             return pending["clarification"]
 
         def steps(workflow_id, name):
@@ -334,21 +337,19 @@ def test_clarification_wait_survives_executor_kill_and_same_run_answer(
                 client.clarify(
                     run_id, owner, versions[-1], CLARIFICATION_ANSWERS[number - 1]
                 )
+        committed = steps(run_id, "por.llm")
+        assert len(committed) == crash_round and all(step["output"] for step in committed)
+        # The current receive has durably recorded its deadline after the
+        # latest Plan step. Other internal DBOS waits can record sleeps too.
         wait(
-            lambda: len(steps(run_id, "DBOS.sleep")) == crash_round,
+            lambda: any(
+                step["function_id"] > committed[-1]["function_id"]
+                for step in steps(run_id, "DBOS.sleep")
+            ),
             process,
             tmp_path,
         )
         units = [u["id"] for u in stage_observations(run_id)]
-        committed = {
-            f"{run_id}:planning:{number}": steps(
-                f"{run_id}:planning:{number}", "por.llm"
-            )
-            for number in range(1, crash_round + 1)
-        }
-        assert all(
-            len(journal) == 1 and journal[0]["output"] for journal in committed.values()
-        )
 
         kill_owned(process)
         assert effect_count(tmp_path) == 0
@@ -392,6 +393,14 @@ def test_clarification_wait_survives_executor_kill_and_same_run_answer(
             )
 
         wait(
+            lambda: client.get(run_id, owner)["can_approve"],
+            restart,
+            tmp_path,
+        )
+        assert effect_count(tmp_path) == 0
+        plan = client.get(run_id, owner)["plan"]
+        client.approve(run_id, owner, plan["version"], "approve")
+        wait(
             lambda: client.get(run_id, owner)["events_complete"],
             restart,
             tmp_path,
@@ -400,9 +409,11 @@ def test_clarification_wait_survives_executor_kill_and_same_run_answer(
         assert result["status"] == "completed" and result["events_complete"]
         assert result["plan"]["locked"] and result["usage"]["tool_calls"] == 2
         assert result["completed_steps"].count("plan_research") == total_rounds + 1
-        assert [s["output"]["version"] for s in steps(run_id, "DBOS.recv")] == versions
-        for workflow_id, journal in committed.items():
-            assert steps(workflow_id, "por.llm") == journal
+        received = steps(run_id, "DBOS.recv")
+        assert [step["output"]["version"] for step in received] == [*versions, plan["version"]]
+        plan_steps = steps(run_id, "por.llm")
+        assert len(plan_steps) == total_rounds + 1
+        assert plan_steps[:crash_round] == committed
         prompts = plan_prompts(tmp_path)
         assert len(prompts) == total_rounds + 1
         for number, prompt in enumerate(prompts):

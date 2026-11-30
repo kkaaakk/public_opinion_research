@@ -212,7 +212,7 @@ def test_model_admission_caps_the_physical_output_and_keeps_delivery_headroom(mo
     scope = _scope()
     scope.reserve_report = budget.RESEARCH_RESERVE
     scope.config = Configuration(
-        budget_enabled=True, max_model_calls=10, max_input_tokens=1024, max_output_tokens=200,
+        budget_enabled=True, max_model_calls=10, max_input_tokens=1024, max_output_tokens=240,
         context_capacity_tokens=100, research_model_max_tokens=40, final_report_model_max_tokens=60,
     )
     actual = {"model_calls": 1, "input_tokens": 500, "output_tokens": 20}
@@ -220,12 +220,12 @@ def test_model_admission_caps_the_physical_output_and_keeps_delivery_headroom(mo
     with pytest.raises(budget.DeliveryReserveReached):
         budget.start_model_attempt(
             scope, "workflow", "executor", "over-budget",
-            {"input_tokens": 500, "output_tokens": 70}, estimated_input_tokens=225,
+            {"input_tokens": 500, "output_tokens": 70}, estimated_input_tokens=125,
         )
     assert not engine.transactions[-1].executions
     identity, cap = budget.start_model_attempt(
         scope, "workflow", "executor", "admitted",
-        {"input_tokens": 500, "output_tokens": 70}, estimated_input_tokens=224,
+        {"input_tokens": 500, "output_tokens": 70}, estimated_input_tokens=124,
     )
     assert identity == "admitted" and cap == 40
     statements = engine.transactions[-1].executions

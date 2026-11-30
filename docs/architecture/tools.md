@@ -184,7 +184,7 @@ class MCPConfig(BaseModel):
 
 1. Manager 的 SDK `Agent.as_tool()` 回调在 `por.manager_tool` Step 内启动独立的专业 Context 与 Executor。SDK 的原生 Runner 管理子模型、业务工具并行、参数和输出。
 2. `ToolExecutor.invoke` 复检领域，原子登记预算，委托 SDK 验参。`execute` 在真正调用受保护工具前取得 Operation，结算实际结果。相同 SDK 调用 ID 在单次尝试内去重。
-3. Manager Tool Step 提交时保留结构化输出及预算增量。重放时恢复结果与 State，不运行子 Hooks 或调用供应商。子工具和子模型没有独立检查点。
+3. Manager Tool Step 提交时保留结构化输出、模型可见的摘要引用、角色记忆引用及预算增量。重放时恢复结果与 State，不运行子 Hooks 或调用供应商。子工具和子模型没有独立检查点。
 4. 未提交的专业 Step 重新推理并按实际尝试记账。外部身份含根 Run、Manager Step、工具名、规范参数和同参数的出现序号。序号区分合法重复请求，实际尝试 ID 区分账单。对已有 Apify 回执执行只读查询，直到核对完才允许发出不同的保护操作。
 5. 已确认未发出的 Operation 可以重新认领。旧返回无可再查询结果、或外部效果仍未知且无回执时停止。应用保存原始回执用于核对。 [恢复边界](dbos-deployment.md#故障恢复和用户重试)
 
@@ -192,7 +192,7 @@ SDK 取消可以早于业务收尾。Context Harness 关闭新准入，等待已
 
 ## 7. Budget Guard 对工具的影响
 
-`ToolExecutor` 和 `budget.py` 共用 `max_tool_calls` 和 `max_search_calls`。正式 Run 中每一次准入的工具调用都会写入 `por_domain.tool_calls`，预算开关只决定是否检查上限，不决定是否记账。已接纳的并发工具在首次等待前占用额度，超限调用会得到配对错误。重复调用和已提交的 Step 各自复用原结果，已记账增量随恢复回执在当前调用中重建一次。 `web_search` 与 `rag_search` 计入检索配额。受保护工具另外写入 `por_domain.operations`，并通过 `tool_call_id` 外键归属到发起它的工具调用。推理模型和报告预留沿用各自的预算规则。
+`ToolExecutor` 和 `budget.py` 共用 `max_tool_calls` 和 `max_search_calls`。正式 Run 中每一次准入的工具调用都会写入 `por_domain.tool_calls`，预算开关只决定是否检查上限，不决定是否记账。已接纳的并发工具在首次等待前占用额度，超限调用会得到配对错误。重复调用和已提交的 Step 各自复用原结果，已记账增量随恢复回执在当前调用中重建一次。 `web_search` 与 `rag_search` 计入检索配额。受保护工具另外写入 `por_domain.operations`，并通过 `tool_call_id` 外键归属到发起它的工具调用。记忆工具以 `internal=true` 登记，保留计数并受每次 Agent 调用的数量限制。摘要模型通过同一物理账本准入，另为下一次业务模型调用保留额度。
 
 ## 8. 工具提示词
 

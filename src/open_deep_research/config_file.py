@@ -156,6 +156,7 @@ def config_summary(configuration: Configuration) -> dict[str, Any]:
         "enabled_business_agents": list(configuration.enabled_business_agents or []),
         "enabled_plugins": list(configuration.enabled_plugins or []),
         "manager_max_turns": configuration.manager_max_turns,
+        "memory": configuration.memory.model_dump(mode="json"),
         "specialist_max_turns": configuration.specialist_max_turns,
         "search_api": configuration.search_api.value,
         "retrieval_mode": configuration.retrieval_mode.value,

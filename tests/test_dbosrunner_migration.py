@@ -244,17 +244,27 @@ def test_drained_domain_run_keeps_its_model_and_operation_receipts(pg_database):
         client.client.cancel_workflow(run_id + suffix)
     with domain_engine().begin() as db:
         data = read_request(run_id, db=db)["data"] | {"version": "dbos-domain-v1"}
+        # A historical request and its authoritative native version must agree.
+        updated = db.execute(
+            text("UPDATE por_dbos.workflow_status SET application_version=:version WHERE workflow_uuid=:run"),
+            {"run": run_id, "version": data["version"]},
+        )
+        assert updated.rowcount == 1
         db.execute(
             text("UPDATE por_domain.requests SET value=:value WHERE id=:run"),
             {"run": run_id, "value": dumps(data)},
         )
         db.execute(
-            text("INSERT INTO por_domain.model_attempts VALUES (:run,'m','s',:usage)"),
+            text(
+                "INSERT INTO por_domain.model_attempts (run_id,id,stage_id,usage) "
+                "VALUES (:run,'m','s',:usage)"
+            ),
             {"run": run_id, "usage": dumps({"model_calls": 1, "input_tokens": 19})},
         )
         db.execute(
             text(
-                "INSERT INTO por_domain.operations VALUES (:run,'o','external','fingerprint','old','unknown')"
+                "INSERT INTO por_domain.operations (run_id,id,name,fingerprint,executor_id,outcome) "
+                "VALUES (:run,'o','external','fingerprint','old','unknown')"
             ),
             {"run": run_id},
         )
@@ -268,7 +278,7 @@ def test_drained_domain_run_keeps_its_model_and_operation_receipts(pg_database):
     assert not result["retry_safe"]
 
 
-def test_fresh_schema_contains_only_request_control_and_effect_billing_tables(
+def test_fresh_schema_contains_request_control_memory_and_effect_billing_tables(
     pg_database,
 ):
     from sqlalchemy import text
@@ -286,8 +296,13 @@ def test_fresh_schema_contains_only_request_control_and_effect_billing_tables(
             "operations",
             "model_attempts",
             "tool_calls",
-            "history",
+            "request_images",
+            "agent_memory",
         }
+        assert db.scalar(text(
+            "SELECT data_type FROM information_schema.columns "
+            "WHERE table_schema='por_domain' AND table_name='agent_memory' AND column_name='value'"
+        )) == "jsonb"
         for table, forbidden in {
             "operations": {"unit", "usage", "admission_permit"},
             "requests": {"occupied", "released"},

@@ -12,6 +12,8 @@ from dbos import DBOS
 from dbos import error as dbos_error
 
 from open_deep_research.budget import (
+    MANAGER_REPORT_RESERVE,
+    DeliveryReserveReached,
     admit_model_call,
     estimate_text_tokens,
     merge_budget_usage,
@@ -28,7 +30,7 @@ from open_deep_research.runtime.tool_executor import tool_usage
 from open_deep_research.workflow.dbos_config import native_client
 from open_deep_research.workflow.execution import stage_context
 
-SDK_RUNTIME_VERSION = "sdk-manager-v2"
+SDK_RUNTIME_VERSION = "sdk-manager-v3"
 
 
 class MeteredModel(Model):
@@ -104,39 +106,54 @@ class MeteredModel(Model):
                 **kwargs,
             )
 
-        attempt = token = None
-        if scope is not None:
-            estimated_input = 0
-            if scope.config.max_input_tokens is not None:
-                estimated_input = estimate_text_tokens(
-                    json.dumps(
-                        [
-                            system_instructions,
-                            input,
-                            [
-                                tool.params_json_schema
-                                for tool in tools
-                                if isinstance(tool, FunctionTool)
-                            ],
-                        ],
-                        ensure_ascii=False,
-                        default=str,
-                    )
+        def estimate_input():
+            if scope is None or scope.config.max_input_tokens is None:
+                return 0
+            return estimate_text_tokens(
+                json.dumps(
+                    [system_instructions, input, [
+                        tool.params_json_schema for tool in tools if isinstance(tool, FunctionTool)
+                    ]],
+                    ensure_ascii=False,
+                    default=str,
                 )
+            )
+
+        async def metered_request():
+            return await metered_model_response(
+                self.model_ref or (scope.config.research_model if scope else self.model_name),
+                request,
+                max_output_tokens=max_tokens,
+            )
+
+        attempt = token = None
+        optional_report_tools = bool(scope is not None and scope.name == "report_agent" and tools)
+        if scope is not None:
             attempt = replace(
                 scope,
-                estimated_model_input_tokens=estimated_input,
+                estimated_model_input_tokens=estimate_input(),
                 max_model_output_tokens=max_tokens,
+                reserve_report=MANAGER_REPORT_RESERVE if optional_report_tools else scope.reserve_report,
             )
             token = stage_context.set(attempt)
         try:
             admit_model_call({})
-            response, usage, completion = await metered_model_response(
-                self.model_ref
-                or (scope.config.research_model if scope else self.model_name),
-                request,
-                max_output_tokens=max_tokens,
-            )
+            try:
+                response, usage, completion = await metered_request()
+            except DeliveryReserveReached as exc:
+                if not optional_report_tools or getattr(exc, "budget_usage", None) is not None:
+                    raise
+                # Admission denied the optional tool turn before any paid
+                # request. Use the held drafting turn with the Report evidence.
+                tools = []
+                model_settings = replace(model_settings, tool_choice=None, parallel_tool_calls=None)
+                system_instructions = (
+                    (system_instructions or "") + "\nProduce the complete Markdown report now "
+                    "from the assignment and any evidence already available."
+                )
+                attempt.reserve_report = scope.reserve_report
+                attempt.estimated_model_input_tokens = estimate_input()
+                response, usage, completion = await metered_request()
         except ModelOutputError as exc:
             raise ModelInvocationError(
                 type(exc).__name__, budget_usage=exc.budget_usage

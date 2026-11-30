@@ -146,8 +146,9 @@ def _check_models(report: PreflightReport, configuration: Configuration) -> None
         "research_model": configuration.research_model,
         "final_report_model": configuration.final_report_model,
         "summarization_model": configuration.summarization_model,
-        "rolling_compaction_model": configuration.rolling_compaction_model,
     }
+    if configuration.memory.compression_enabled:
+        routes["rolling_compaction_model"] = configuration.rolling_compaction_model
     if configuration.rag_vision_enabled or configuration.rag_query_image_enabled:
         routes["rag_vision_model"] = configuration.rag_vision_model
     if configuration.rag_query_rewrite_enabled and rag_requested(configuration):

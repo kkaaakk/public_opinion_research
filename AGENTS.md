@@ -12,8 +12,8 @@ The root validates and delivers the approved report. Read [the migration audit](
 [the execution architecture](docs/architecture/agent-loop.md) and
 [deployment](docs/architecture/dbos-deployment.md) before changing those boundaries.
 
-The application version is `por-manager-v2` and SDK Runtime is `sdk-manager-v2`.
-Older journals, including `por-manager-v1`, require their matching release to drain
+The application version is `por-manager-v3` and SDK Runtime is `sdk-manager-v3`.
+Older journals, including `por-manager-v2`, require their matching release to drain
 or recover. Existing historical records remain available through read-only
 projections. The DBOS journal and native status own execution. Only the durable
 Finalizer may apply an authorized rewind, once per failure generation. Business
@@ -31,8 +31,11 @@ execution. Do not introduce parallel executors or extra child checkpoints.
 
 RunState carries the approved Brief, evidence by SDK call ID, the versioned
 Review, current report and final approval. Only the Manager accepts checked
-artifacts from committed Steps. SDK history and compaction remain invocation-local.
-The physical ledgers own budget and the root handles the pre-approval transcript. Unknown
+artifacts from committed Steps. The SDK assembles a role Session from committed
+batches. Research Progress, History Summary and offloaded tool results use the
+same Run-scoped domain table. The context hook checkpoints each Manager model
+window. The physical ledgers own budget and the root handles the pre-approval
+transcript. Unknown
 model aliases use the configurable 32,768-token application window. RAG owns
 its indexing and retrieval. Runtime selectors validate and discard the former
 `python`/`dbos` and `openai_agents` aliases, with retired engines rejected.

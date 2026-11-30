@@ -3,11 +3,13 @@
 import threading
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from open_deep_research import budget
 from open_deep_research.runtime import tool_executor
 from open_deep_research.workflow import execution
+from open_deep_research.workflow.dbos_config import domain_engine, native_client
 
 pytestmark = pytest.mark.integration
 
@@ -50,8 +52,25 @@ def test_finished_receipt_retries_control_only(
     run = case.create()
     done = case.wait(run, lambda r: r["events_complete"])
     assert injected and done["status"] == "completed", done["error"]
-    assert done["usage"]["model_calls"] == 16 and done["usage"]["total_tokens"] == 199
-    assert sum(len(m.calls) for m in case.models) == 4
+    # Mandatory report paging adds one 14-token Manager SDK response.
+    assert done["usage"]["model_calls"] == 17 and done["usage"]["total_tokens"] == 213
+    with domain_engine().connect() as db:
+        physical = db.execute(
+            text("SELECT stage_id, usage FROM por_domain.model_attempts WHERE run_id=:r"),
+            {"r": run["run_id"]},
+        ).all()
+    initial = case.state["runtime"]["budget"]["model_calls"]
+    assert initial == 7
+    assert len(physical) == done["usage"]["model_calls"] - initial
+    assert all(row.usage is not None for row in physical)
+    assert sum("_agent:" in row.stage_id and "report_agent:" not in row.stage_id for row in physical) == 4
+    pages = [
+        step["output"]["record"]
+        for step in native_client().list_workflow_steps(run["run_id"])
+        if step["function_name"] == "por.manager_tool"
+        and step["output"]["record"]["tool_name"] == "get_research_result"
+    ]
+    assert len(pages) == 1 and pages[0]["args"]["section"] == "markdown"
     assert case.calls == {"public_signal": 1, "internal_knowledge": 1}
     events = case.client.read_events(run["run_id"], "alice", 0, 1000)
     returned = [
@@ -61,7 +80,9 @@ def test_finished_receipt_retries_control_only(
         and e.get("event") == "tool"
         and e.get("status") == "returned"
     ]
-    assert len(returned) == 2
+    assert sorted(event["name"] for event in returned) == [
+        "get_research_result", "rag_search", "web_search",
+    ]
     original(*injected[0])
     with pytest.raises(execution.ExecutionControlError, match="[Cc]onflicting|match"):
         original(
@@ -93,7 +114,7 @@ def test_failed_generations_keep_the_final_report_reservation(native_case, monke
         await generate_text("openai:invalid-plan", "brief")
 
     monkeypatch.setattr(engine.intake, "plan_research", invalid_plan)
-    case.cfg["configurable"].update(max_model_calls=12)
+    case.cfg["configurable"].update(max_model_calls=13)
     run = case.create()
 
     def observed(generation):
@@ -130,7 +151,7 @@ def test_parallel_models_share_run_limit_and_final_report_reservation(native_cas
     from open_deep_research.llm.generation import generate_text
 
     case = native_case
-    case.cfg["configurable"].update(max_model_calls=11)
+    case.cfg["configurable"].update(max_model_calls=12)
     run = case.create(approval=True)
     paused = case.wait(run, lambda r: r["status"] == "awaiting_approval")
     assert paused["usage"]["model_calls"] == 8
@@ -171,7 +192,11 @@ def test_parallel_models_share_run_limit_and_final_report_reservation(native_cas
     assert sorted(h.get_result() for h in handles) == [False, True]
     assert invoked == [budget.MANAGER_REPORT_RESERVE]
     assert DBOS.start_workflow(inference, budget.REPORT_AUDIT_RESERVE).get_result()
+    assert DBOS.start_workflow(inference, budget.REPORT_AUDIT_RESERVE - 1).get_result()
     assert DBOS.start_workflow(inference, 0).get_result()
     assert not DBOS.start_workflow(inference, 0).get_result()
-    assert invoked == [budget.MANAGER_REPORT_RESERVE, budget.REPORT_AUDIT_RESERVE, 0]
-    assert case.client.get(run["run_id"], "alice")["usage"]["model_calls"] == 11
+    assert invoked == [
+        budget.MANAGER_REPORT_RESERVE, budget.REPORT_AUDIT_RESERVE,
+        budget.REPORT_AUDIT_RESERVE - 1, 0,
+    ]
+    assert case.client.get(run["run_id"], "alice")["usage"]["model_calls"] == 12

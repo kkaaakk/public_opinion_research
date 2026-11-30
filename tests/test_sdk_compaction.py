@@ -31,7 +31,7 @@ def _harness(*, capacity=None, recent=1):
     config = Configuration(
         research_model="openai:fixture",
         context_capacity_tokens=capacity,
-        recent_raw_steps=recent,
+        memory={"recent_model_turns": recent},
     )
     return SDKContextHarness(
         role="public_signal",
@@ -110,8 +110,7 @@ def test_compaction_is_skipped_below_the_threshold():
         CallModelData(model_data=data, agent=agent, context=harness.context)
     ))
     assert result is data
-    assert harness.rolling_summary == ""
-    assert harness._compacted_turns == set()
+    assert harness.history_summary is None
 
 
 def test_compaction_summarizes_older_turns_and_keeps_recent_raw(monkeypatch):
@@ -119,7 +118,7 @@ def test_compaction_summarizes_older_turns_and_keeps_recent_raw(monkeypatch):
     harness.config = Configuration(
         research_model="openai:fixture",
         context_capacity_tokens=4000,
-        recent_raw_steps=1,
+        memory={"recent_model_turns": 1},
     )
 
     async def summarize(*_args, **_kwargs):
@@ -134,8 +133,8 @@ def test_compaction_summarizes_older_turns_and_keeps_recent_raw(monkeypatch):
     # Newest complete unit stays raw; older calls are compacted away.
     assert any("call-2" in text for text in texts)
     assert not any("call-0" in text or "call-1" in text for text in texts)
-    assert harness._compacted_turns == {0, 1}
-    assert harness.rolling_summary == "older research summarized"
+    assert harness.history_summary["covered_history_until"] == 7
+    assert harness.history_summary["text"] == "older research summarized"
 
 
 def test_compaction_preserves_call_and_output_pairing(monkeypatch):
@@ -143,7 +142,7 @@ def test_compaction_preserves_call_and_output_pairing(monkeypatch):
     harness.config = Configuration(
         research_model="openai:fixture",
         context_capacity_tokens=4000,
-        recent_raw_steps=1,
+        memory={"recent_model_turns": 1},
     )
 
     async def summarize(*_args, **_kwargs):
@@ -169,12 +168,12 @@ def test_compaction_keeps_the_current_candidate_available_for_audit(monkeypatch)
     harness.config = Configuration(
         research_model="openai:fixture",
         context_capacity_tokens=int(harness._estimate(data, agent) / 0.9),
-        recent_raw_steps=1,
+        memory={"recent_model_turns": 1},
     )
     harness.protected_tool_call_id = "call-0"
 
     async def summarize(history, **_kwargs):
-        assert "call-1" in history and "call-0" not in history
+        assert "call-1" in history and "call-0" in history
         return "Older evidence summarized.", {}
 
     monkeypatch.setattr(sdk_context, "summarize_history", summarize)
@@ -191,7 +190,7 @@ def test_compaction_failure_keeps_original_history_and_raises(monkeypatch, caplo
     harness.config = Configuration(
         research_model="openai:fixture",
         context_capacity_tokens=4000,
-        recent_raw_steps=1,
+        memory={"recent_model_turns": 1},
     )
 
     async def summarize(*_args, **_kwargs):
@@ -200,12 +199,49 @@ def test_compaction_failure_keeps_original_history_and_raises(monkeypatch, caplo
     monkeypatch.setattr(sdk_context, "summarize_history", summarize)
     agent = SimpleNamespace(tools=[])
     original = json.dumps(data.input)
-    with pytest.raises(SDKContextLimitExceeded, match="original history retained"):
+    with pytest.raises(SDKContextLimitExceeded, match="Original history retained"):
         asyncio.run(harness._compact_history(data, agent))
-    assert harness.rolling_summary == ""
-    assert harness._compacted_turns == set()
+    assert harness.history_summary is None
     assert json.dumps(data.input) == original
     assert "SDK rolling compaction failed safely" in caplog.text
+
+
+def test_compaction_retries_only_after_the_failed_slice_grows(monkeypatch):
+    harness, data = _input()
+    agent = SimpleNamespace(tools=[])
+    harness.config = Configuration(
+        research_model="openai:fixture",
+        context_capacity_tokens=int(harness._estimate(data, agent) * 1.3),
+        memory={"recent_model_turns": 1, "offload_threshold": 0.4, "compact_threshold": 0.6},
+    )
+    attempts = []
+
+    async def summarize(history, **_kwargs):
+        attempts.append(history)
+        if len(attempts) == 1:
+            raise RuntimeError("temporary summary outage")
+        return "Earlier evidence and call parameters retained.", {}
+
+    monkeypatch.setattr(sdk_context, "summarize_history", summarize)
+
+    async def scenario():
+        assert (await harness._compact_history(data, agent)).input == data.input
+        assert (await harness._compact_history(data, agent)).input == data.input
+        assert len(attempts) == 1
+        assert harness.history_summary is None
+
+        recent = _unit(3, "new evidence " * 200)
+        harness._response_starts.append(digest(recent[0]))
+        raw = [*data.input, *recent]
+        extended = ModelInputData(input=raw, instructions=data.instructions)
+        result = await harness._compact_history(extended, agent)
+        assert len(attempts) == 2
+        assert "call-2" in attempts[1] and "call-2" not in attempts[0]
+        assert sum("<History Summary>" in str(item.get("content")) for item in result.input) == 1
+        assert result.input[-3:] == recent
+        assert extended.input == raw
+
+    asyncio.run(scenario())
 
 
 def test_compaction_rejects_summary_that_is_not_smaller(monkeypatch):
@@ -213,9 +249,9 @@ def test_compaction_rejects_summary_that_is_not_smaller(monkeypatch):
     harness.config = Configuration(
         research_model="openai:fixture",
         context_capacity_tokens=4000,
-        recent_raw_steps=1,
+        memory={"recent_model_turns": 1},
     )
-    huge = "x" * 4000
+    huge = "detail " * 2400
 
     async def summarize(*_args, **_kwargs):
         return huge, {}
@@ -231,7 +267,7 @@ def test_history_without_complete_units_raises_instead_of_dropping():
     harness.config = Configuration(
         research_model="openai:fixture",
         context_capacity_tokens=200,
-        recent_raw_steps=1,
+        memory={"recent_model_turns": 1},
     )
     data = ModelInputData(
         input=[
@@ -272,7 +308,7 @@ def test_context_limit_diagnostics_contain_only_bounded_metrics():
     harness.config = Configuration(
         research_model="openai:fixture",
         context_capacity_tokens=200,
-        recent_raw_steps=1,
+        memory={"recent_model_turns": 1},
     )
     data = ModelInputData(
         input=[
@@ -291,14 +327,15 @@ def test_context_limit_diagnostics_contain_only_bounded_metrics():
     assert set(diagnostics) == {
         "estimated_input_tokens",
         "context_capacity_tokens",
-        "compaction_threshold_ratio",
-        "recent_raw_steps",
+        "reserved_output_tokens",
+        "compact_threshold",
+        "recent_model_turns",
         "eligible_compaction_units",
     }
     assert diagnostics["estimated_input_tokens"] > 0
     assert diagnostics["context_capacity_tokens"] == 200
-    assert diagnostics["compaction_threshold_ratio"] == 0.75
-    assert diagnostics["recent_raw_steps"] == 1
+    assert diagnostics["compact_threshold"] == 0.80
+    assert diagnostics["recent_model_turns"] == 1
     assert diagnostics["eligible_compaction_units"] == 0
 
     assert "private analysis" not in message
@@ -325,7 +362,7 @@ def test_context_step_replays_the_window_and_summary_usage(monkeypatch, summary)
         if isinstance(payload, SDKContextLimitExceeded):
             raise payload
         assert set(payload) == {
-            "model_input", "compacted_turns", "rolling_summary", "usage"
+            "model_input", "summary", "summary_failed_at", "input_tokens", "usage"
         }
         return payload
 
@@ -342,12 +379,12 @@ def test_context_step_replays_the_window_and_summary_usage(monkeypatch, summary)
                 assert result.input[-3:] == original.input[-3:]
                 assert len(result.input) == 5
                 assert summary in result.input[1]["content"]
-                assert harness._compacted_turns == {0, 1}
+                assert harness.history_summary["covered_history_until"] == 7
             else:
-                with pytest.raises(SDKContextLimitExceeded, match="original history retained"):
+                with pytest.raises(SDKContextLimitExceeded, match="Original history retained"):
                     asyncio.run(harness.durable_filter_model_input(data))
-                assert not harness._compacted_turns
-        assert harness.rolling_summary == summary
+                assert harness.history_summary is None
+        assert (harness.history_summary["text"] if harness.history_summary else "") == summary
         assert usage["model_calls"] == 1
         assert usage["total_tokens"] == 8
         assert len(requests) == 1

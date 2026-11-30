@@ -84,6 +84,7 @@ async def producer():
         from sdk_model_support import Reply, install_inference
         from test_sdk_runtime import _runtime
 
+        from open_deep_research.budget import ModelBudgetExceeded
         from open_deep_research.configuration import Configuration
         from open_deep_research.llm.generation import generate_text
         from open_deep_research.runtime.sdk_context import SDKContextHarness
@@ -91,7 +92,7 @@ async def producer():
         original = SDKContextHarness.filter_model_input
 
         async def context_calls(self, data):
-            result = await original(self, data)
+            result = await original(data)
             for _ in range(2):
                 witness("context-model")
                 await generate_text("openai:fixture", "context")
@@ -99,25 +100,30 @@ async def producer():
 
         patch = pytest.MonkeyPatch()
         install_inference(patch, lambda request: Reply("context", 1, 1))
-        SDKContextHarness.filter_model_input = context_calls
+        patch.setattr(SDKContextHarness, "filter_model_input", context_calls)
         try:
             runtime = _runtime(
                 config=Configuration(
-                    budget_enabled=True, max_model_calls=5
+                    budget_enabled=True, max_model_calls=7
                 ),
                 initial_budget={"model_calls": 2},
                 model=ScriptedModel([[assistant_message("must not execute")]]),
                 tools=[],
             )
-            result = await runtime.run("bounded research")
+            with pytest.raises(ModelBudgetExceeded) as denied:
+                await runtime.run("bounded research")
+            expected = (
+                "ModelBudgetExceeded" if (directory / "released").exists()
+                else "Nested model budget exhausted; final report reserve retained."
+            )
+            assert str(denied.value) == expected
             assert not runtime.model.calls
             await gate("budget")
             return {
-                "model_calls": result.budget["model_calls"],
+                "model_calls": runtime.budget.delta["model_calls"],
                 "settled": runtime.harness.last_settlement.succeeded,
             }
         finally:
-            SDKContextHarness.filter_model_input = original
             patch.undo()
     result = await DBOSRunner.run(
         Agent(name="producer", model=Producer(), tools=[read]),

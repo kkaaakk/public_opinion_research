@@ -25,6 +25,7 @@ from open_deep_research.runtime.sdk_context import (
     CONTEXT_HOOKS,
     AgentContext,
     SDKContextHarness,
+    SpecialistSettlement,
 )
 from open_deep_research.runtime.tool_executor import ToolExecutor, _ToolRejected
 from open_deep_research.state import (
@@ -84,22 +85,24 @@ def specialist_tool(
     """Wrap native structured input and full output in the existing Tool Step."""
     catalog = {tool.name: tool for tool in declarations}
     is_report = role == "report_agent"
-    native = agent.as_tool(
-        role,
-        description,
-        parameters=parameters,
-        input_builder=lambda _: "Complete the assignment supplied for this call.",
-        custom_output_extractor=_final_output,
-        is_enabled=enabled,
-        failure_error_function=None,
-        max_turns=1 if is_report else config.specialist_max_turns,
-        run_config=RunConfig(
-            call_model_input_filter=SDKContextHarness.filter_model_input,
-            tracing_disabled=not telemetry_enabled(),
-            trace_include_sensitive_data=False,
-        ),
-        hooks=CONTEXT_HOOKS,
-    )
+    def native_tool(*, session=None, assignment_text=None, extract=_final_output):
+        return agent.as_tool(
+            role,
+            description,
+            parameters=parameters,
+            input_builder=lambda _: assignment_text or "Complete the assignment supplied for this call.",
+            custom_output_extractor=extract,
+            is_enabled=enabled,
+            failure_error_function=None,
+            max_turns=config.specialist_max_turns,
+            run_config=RunConfig(
+                call_model_input_filter=SDKContextHarness.filter_model_input,
+                tracing_disabled=not telemetry_enabled(),
+                trace_include_sensitive_data=False,
+            ),
+            hooks=CONTEXT_HOOKS,
+            session=session,
+        )
 
     async def invoke(context: ToolContext[AgentContext], arguments: str):
         if not enabled:
@@ -110,6 +113,9 @@ def specialist_tool(
             raise _ToolRejected(f"Invalid structured arguments for {role}.") from None
 
         parent = context.context
+        if ((config.memory.session_enabled or config.memory.working_memory_enabled)
+                and parent.harness.first_tool_calls.get(role, context.tool_call_id) != context.tool_call_id):
+            raise _ToolRejected(f"Combine same-turn assignments into one call to {role}.")
         budget = parent.tool_executor.budget
         prompt_error = None
         try:
@@ -142,7 +148,16 @@ def specialist_tool(
             )
             child_scope.max_model_output_tokens = output_limit
         token = stage_context.set(child_scope)
-        output = rejection = None
+        output = rejection = artifact = None
+
+        async def extract(result):
+            nonlocal artifact
+            complete = await _final_output(result)
+            artifact, receipt = _artifact_receipt(
+                role, parent.harness.task_id, context.tool_call_id, review, params,
+                complete, harness, catalog,
+            )
+            return receipt
         with budget_capture() as usage:
             try:
                 async with (
@@ -150,13 +165,21 @@ def specialist_tool(
                     harness.invocation(),
                 ):
                     await executor.confirm_operations(allow_lookup=True)
+                    await harness.load_session(parent.harness)
+                    native = native_tool(
+                        session=harness.session,
+                        assignment_text=instruction if harness.session is not None else None,
+                        extract=extract,
+                    )
                     output = await native.on_invoke_tool(context, arguments)
                 await executor.confirm_operations()
             except Exception as exc:
                 control = persisted_control_error(exc)
                 if child_scope is not None and child_scope.unsettled:
                     raise
-                if isinstance(control, DeliveryReserveReached):
+                if isinstance(exc, _ToolRejected):
+                    rejection = str(exc)
+                elif isinstance(control, DeliveryReserveReached):
                     rejection = str(control)
                 elif control is None and isinstance(
                     exc, (ModelOutputError, ModelBehaviorError, MaxTurnsExceeded)
@@ -178,55 +201,64 @@ def specialist_tool(
 
         if rejection is not None:
             raise _ToolRejected(rejection)
-        if not isinstance(output, str) or not output.strip():
+        if artifact is None or not isinstance(output, str):
             raise _ToolRejected(f"{role} did not complete.")
-        identity = context.tool_call_id
-        if is_report:
-            # A failed candidate can be revised by the Manager in a later turn.
-            from open_deep_research.workflow.reporting import validate_report
-
-            try:
-                validate_report(output)
-            except ModelOutputError as exc:
-                raise _ToolRejected(str(exc)) from None
-            assert isinstance(review, ReviewedResearch)
-            return ReportArtifact(
-                id=stable_id(
-                    "REPORT",
-                    parent.harness.task_id,
-                    identity,
-                    review.model_dump_json(),
-                    output,
-                ),
-                markdown=output,
-                review=review,
-            ).model_dump(mode="json")
-
-        evidence = any(
-            item.status == "succeeded"
-            and item.tool_name in catalog
-            and _has_evidence(
-                item.tool_name,
-                get_tool_domain(catalog[item.tool_name]),
-                item.observation,
-            )
-            for item in harness.results.values()
+        harness.sync_progress()
+        return SpecialistSettlement(
+            artifact, output, await harness.save_session(),
+            harness.progress if config.memory.working_memory_enabled else None,
+            harness.history_summary if harness.session is not None else None,
         )
-        result = ResearchResult.model_validate_json(output)
-        return ResearchArtifact(
-            id=stable_id(
-                "RESEARCH",
-                parent.harness.task_id,
-                identity,
-                result.model_dump_json(),
-                evidence,
-            ),
-            role=role,
-            task=params.task.strip(),
-            result=result,
-            evidence_collected=evidence,
-        ).model_dump(mode="json")
 
     return register_tool(
-        replace(native, on_invoke_tool=invoke), domain="core", effect="read"
+        replace(native_tool(), on_invoke_tool=invoke), domain="core", effect="read"
     )
+
+
+def _artifact_receipt(role, task_id, call_id, review, params, output, harness, catalog):
+    from open_deep_research.tools import tool_result_text
+    from open_deep_research.tools.memory import RESULT_PAGE_CHARS
+
+    if role == "report_agent":
+        from open_deep_research.workflow.reporting import validate_report
+
+        try:
+            validate_report(output)
+        except ModelOutputError as exc:
+            raise _ToolRejected(str(exc)) from None
+        assert isinstance(review, ReviewedResearch)
+        report = ReportArtifact(
+            id=stable_id("REPORT", task_id, call_id, review.model_dump_json(), output),
+            markdown=output,
+            review=review,
+        )
+        return report.model_dump(mode="json"), tool_result_text({
+            "result_id": report.id,
+            "research_version": review.research_version,
+            "summary": next((line.lstrip("# ").strip()[:300] for line in output.splitlines() if line.strip()), ""),
+            "total_chars": len(output),
+            "page_chars": RESULT_PAGE_CHARS,
+        })
+
+    evidence_calls = sum(
+        item.status == "succeeded"
+        and item.tool_name in catalog
+        and _has_evidence(item.tool_name, get_tool_domain(catalog[item.tool_name]), item.observation)
+        for item in harness.results.values()
+    )
+    result = ResearchResult.model_validate_json(output)
+    evidence = evidence_calls > 0
+    artifact = ResearchArtifact(
+        id=stable_id("RESEARCH", task_id, call_id, result.model_dump_json(), evidence),
+        role=role,
+        task=params.task.strip(),
+        result=result,
+        evidence_collected=evidence,
+    )
+    return artifact.model_dump(mode="json"), tool_result_text({
+        "result_id": artifact.id,
+        "summary": [finding[:360] for finding in result.findings[:6]],
+        "evidence_collected": evidence,
+        "evidence_tool_calls": evidence_calls,
+        "coverage_gaps": [gap[:300] for gap in result.evidence_gaps[:6]],
+    })
