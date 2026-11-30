@@ -110,8 +110,13 @@ async def producer():
                 model=ScriptedModel([[assistant_message("must not execute")]]),
                 tools=[],
             )
-            with pytest.raises(ModelBudgetExceeded, match="Nested model budget exhausted"):
+            with pytest.raises(ModelBudgetExceeded) as denied:
                 await runtime.run("bounded research")
+            expected = (
+                "ModelBudgetExceeded" if (directory / "released").exists()
+                else "Nested model budget exhausted; final report reserve retained."
+            )
+            assert str(denied.value) == expected
             assert not runtime.model.calls
             await gate("budget")
             return {

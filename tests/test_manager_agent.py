@@ -636,6 +636,7 @@ def test_manager_can_deliver_using_its_reserved_final_calls(journal, domain_fact
         prompt = call.get("system_instructions") or ""
         if ref == "openai:report":
             assert len(models) == 6
+            assert not call["tools"] and "Produce the complete Markdown report now" in prompt
             return REPORT
         if "You prepare enterprise public-opinion research" in str(call["input"]):
             return json.dumps({"action": "ready", "questions": [], "brief_md": BRIEF})

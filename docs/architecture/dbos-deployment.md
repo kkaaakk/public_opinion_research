@@ -129,7 +129,7 @@ uv run por inspect $runId --json
 uv run por report $runId --output .tmp/manager-acceptance.md
 ~~~
 
-Smoke 使用 `config.smoke.yaml`、Tavily、Public Signal 和 Report Agent。Manager 按证据决定补研，研究配置关闭 RAG 和插件。配置预算为 48 次模型、8 次外部工具、3 次搜索，输入和输出上限为 800,000 和 100,000 tokens，保留派工、报告、候选查阅和最终批准额度。页面摘要会消耗模型预算，使用窄主题控制成本。需要验证内部知识、并行取证和社媒时，在独立的正式验收环境使用 `config.yaml`，准备相应本地索引、插件和凭据。正式验收时核对引用、风险评估、响应方案、Review 的证据版本和最终审核的报告 ID。
+Smoke 使用 `config.smoke.yaml`、Tavily、Public Signal 和 Report Agent。Manager 按证据决定补研，研究配置关闭 RAG 和插件。配置预算为 48 次模型、8 次外部工具、1 次搜索，输入和输出上限为 800,000 和 100,000 tokens，保留派工、报告、候选查阅和最终批准额度。页面摘要会消耗模型预算，使用窄主题控制成本。需要验证内部知识、并行取证和社媒时，在独立的正式验收环境使用 `config.yaml`，准备相应本地索引、插件和凭据。正式验收时核对引用、风险评估、响应方案、Review 的证据版本和最终审核的报告 ID。
 
 部署自定义 YAML 时改用 `manager_max_turns` 和 `specialist_max_turns`，移除固定补研轮次和原单次报告预留开关。将旧的 `context_compaction_threshold_ratio` 和 `recent_raw_steps` 替换为 `memory.compact_threshold` 和 `memory.recent_model_turns`。`enabled_business_agents` 只列取证角色。Report Agent 固定装配。
 

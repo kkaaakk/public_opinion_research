@@ -18,7 +18,7 @@ workflow_step_timeout_seconds: 900
 allow_clarification: false
 
 # Smaller hard ceilings while keeping the final-report reservation. Tool and
-# search allowances support a narrow search and focused follow-up. Each web_search
+# search allowance supports a single narrow search. Each web_search
 # summarizes up to eight pages. The model ceiling covers these nested requests,
 # Plan, research, report generation, and the two Manager audit turns.
 # Output caps stay inherited from config.yaml: real deepseek-flash output also
@@ -29,7 +29,7 @@ tracing_enabled: false
 budget_enabled: true
 max_model_calls: 48
 max_tool_calls: 8
-max_search_calls: 3
+max_search_calls: 1
 max_input_tokens: 800000
 # Hold two Manager calls for reading and approving the candidate.
 max_output_tokens: 100000

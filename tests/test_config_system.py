@@ -544,7 +544,7 @@ def test_cli_smoke_reads_smoke_config(monkeypatch, ready_preflight):
     assert seen and seen[0].name == "config.smoke.yaml"
     assert client.created[0][3]["configurable"]["rag_enabled"] is False
     frozen = client.created[0][3]["configurable"]
-    assert frozen["max_model_calls"] == 48 and frozen["max_search_calls"] == 3
+    assert frozen["max_model_calls"] == 48 and frozen["max_search_calls"] == 1
     assert frozen["memory"] == load_configuration(SMOKE_CONFIG_FILE).memory.model_dump()
 
 

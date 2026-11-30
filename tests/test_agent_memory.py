@@ -176,7 +176,7 @@ def test_level_one_recovers_exact_pg_output_and_preserves_errors_and_recent_turn
 
 @pytest.mark.integration
 def test_research_progress_compaction_followup_report_and_native_replay(
-    native_case, monkeypatch
+    native_case, monkeypatch, record_property
 ):
     from test_manager_agent import (
         BRIEF,
@@ -532,6 +532,27 @@ def test_research_progress_compaction_followup_report_and_native_replay(
     assert asyncio.run(replay()) == final
     assert snapshot() == original
     assert tool_requests == {"AA": 1, "CN-SH": 2}
+
+    record_property(
+        "memory_acceptance",
+        json.dumps(
+            {
+                "model_calls": done["usage"]["model_calls"],
+                "input_tokens": done["usage"]["input_tokens"],
+                "output_tokens": done["usage"]["output_tokens"],
+                "summary_calls": len(summaries),
+                "external_tool_calls": done["usage"]["tool_calls"],
+                "internal_tool_calls": sum(internal for _, internal, _ in original[2]),
+                "estimated_manager_input_peak": max(
+                    window["input_tokens"] for window in committed_inputs
+                ),
+                "session_batches": sum(
+                    ref.startswith("SESSION_") for _, ref, _ in original[0]
+                ),
+                "rewind_new_model_calls": 0,
+            }
+        ),
+    )
 
 
 @pytest.mark.integration

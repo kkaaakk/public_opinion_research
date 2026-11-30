@@ -71,4 +71,4 @@ Research Progress 由模型用版本化 Patch 维护。Context Harness 在每次
 
 恢复在 SDK 中重放已提交模型及专业 Step，再从同一接收路径重建业务成果和审核。未提交的专业 Step 从子 Runner 的第一轮重新执行，起点只包含此前已提交的角色记忆。已写入且匹配原始范围的摘要可以复用。新产生的物理消耗据实入账，现有 Apify Actor Run ID 用于原次调用的只读查回，无法核实的受保护效果停止执行。人工恢复由 Finalizer 在同一根 Run ID 上应用授权切点，保留 journal 前缀。 [工具及回执策略](tools.md) · [版本与恢复](dbos-deployment.md#应用版本切换)
 
-Manager 通过 SDK 的 `manager_max_turns` 限制模型轮次。取证和报告调用均受 `specialist_max_turns` 限制。专业协调调用和内部记忆工具分别记录，内部工具不占用外部工具和检索额度。Manager、专业 Agent 及工具内实际模型请求都走同一个物理账本。开启预算时，取证为 Manager 派工、报告生成、候选查阅和最终批准保留模型调用与 Token 余量。已审核报告通过原生 Event 交付，后续查询读取同一结果。
+Manager 通过 SDK 的 `manager_max_turns` 限制模型轮次。取证和报告调用均受 `specialist_max_turns` 限制。专业协调调用和内部记忆工具分别记录，内部工具不占用外部工具和检索额度。Manager、专业 Agent 及工具内实际模型请求都走同一个物理账本。开启预算时，取证为 Manager 派工、报告生成、候选查阅和最终批准保留模型调用与 Token 余量。报告 Agent 带工具推理时先保护正文生成所需额度。原子准入拒绝工具轮次时，SDK Model 在保留的生成轮次中使用已有证据输出正文。已审核报告通过原生 Event 交付，后续查询读取同一结果。
