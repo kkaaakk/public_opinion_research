@@ -6,6 +6,8 @@ import pytest
 from sqlalchemy import text
 
 from open_deep_research.runtime.agent_memory import JournalSession
+from open_deep_research.runtime.tool_executor import _ToolRejected
+from open_deep_research.tools.memory import ProgressPatch, patch_progress
 from open_deep_research.workflow.dbos_config import domain_engine
 from open_deep_research.workflow.execution import ExecutionControlError
 
@@ -35,3 +37,25 @@ def test_session_only_loads_selected_commits_and_preserves_raw_batches(pg_databa
             with pytest.raises(ExecutionControlError, match="missing"):
                 await JournalSession.load(run_id, role, [ref])
     asyncio.run(scenario())
+
+
+def test_progress_patch_replaces_appends_removes_and_checks_role_and_version():
+    current = {
+        "version": 2,
+        "progress": {"key_findings": ["wrong date"], "evidence_refs": ["source-a"],
+                     "uncertainties": ["source pending"]},
+    }
+    patch = ProgressPatch(
+        expected_version=2,
+        set={"key_findings": ["verified date"]},
+        append={"evidence_refs": ["source-a", "source-b"]},
+        remove=["uncertainties"],
+    )
+    assert patch_progress("public_signal", current, patch) == {
+        "key_findings": ["verified date"], "evidence_refs": ["source-a", "source-b"],
+    }
+    assert current["progress"]["key_findings"] == ["wrong date"]
+    with pytest.raises(_ToolRejected, match="allowed field"):
+        patch_progress("report_agent", current, patch)
+    with pytest.raises(_ToolRejected, match="version is 3"):
+        patch_progress("public_signal", {**current, "version": 3}, patch)

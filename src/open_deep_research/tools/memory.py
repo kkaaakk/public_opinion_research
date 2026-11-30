@@ -3,12 +3,14 @@
 from typing import Annotated, Literal
 
 from agents.tool_context import ToolContext
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
+from open_deep_research.budget import estimate_text_tokens
+from open_deep_research.runtime.agent_memory import save_memory
 from open_deep_research.runtime.sdk_context import AgentContext
 from open_deep_research.runtime.tool_executor import _ToolRejected
 from open_deep_research.tools import business_tool
-from open_deep_research.web.run_data import dumps
+from open_deep_research.web.run_data import digest, dumps
 
 RESULT_PAGE_CHARS = 12_000
 Offset = Annotated[int, Field(ge=0)]
@@ -56,3 +58,114 @@ async def get_research_result(
     if offset > len(content):
         raise _ToolRejected("Offset exceeds this result's length.")
     return {"result_id": result_id, "section": section, **page(content, offset, RESULT_PAGE_CHARS)}
+
+
+_RESEARCH_PROGRESS = (
+    "completed_research", "key_findings", "evidence_refs", "contradictions",
+    "uncertainties", "failed_attempts", "pending_tasks",
+)
+_PROGRESS_LIST_FIELDS = {
+    "public_signal": _RESEARCH_PROGRESS,
+    "internal_knowledge": _RESEARCH_PROGRESS,
+    "manager": (
+        "completed_tasks", "result_refs", "coverage_gaps", "review_findings",
+        "decisions", "pending_tasks",
+    ),
+    "report_agent": (
+        "drafted_sections", "evidence_refs", "citation_checks", "risk_findings",
+        "response_actions", "open_checks", "revision_notes",
+    ),
+}
+_PROGRESS_SCALAR_FIELDS = {
+    "manager": {"research_goal", "candidate_report_ref"},
+    "report_agent": {"report_goal"},
+}
+
+
+class ProgressPatch(BaseModel):
+    """Replace fields, append distinct list entries, or remove fields."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    expected_version: int = Field(ge=0)
+    set: dict[str, str | list[str]] = Field(default_factory=dict)
+    append: dict[str, list[str]] = Field(default_factory=dict)
+    remove: list[str] = Field(default_factory=list)
+
+
+def progress_instructions(role: str) -> str:
+    scalar = _PROGRESS_SCALAR_FIELDS.get(role, {"research_goal"})
+    return (
+        "\n\nMaintain your role's Research Progress with update_research_progress. "
+        "Use the current version from the progress view or get_research_progress. "
+        "Submit one patch per model turn. Use set to replace or correct a field, append "
+        "to add distinct list entries, and remove to delete a field. Update after a "
+        "major assignment, a key finding or contradiction, a failed direction, a "
+        "change of plan, and before finishing when there is new progress to record. "
+        "Keep stable evidence and artifact IDs. Record uncertainty as uncertainty. "
+        "Batch related changes and keep entries short. "
+        f"Text fields are {', '.join(sorted(scalar))}. "
+        f"List fields are {', '.join(_PROGRESS_LIST_FIELDS[role])}."
+    )
+
+
+def patch_progress(role: str, current: dict, patch: ProgressPatch) -> dict:
+    if patch.expected_version != current["version"]:
+        raise _ToolRejected(f"Progress version is {current['version']}. Read it before retrying.")
+    lists = set(_PROGRESS_LIST_FIELDS[role])
+    scalars = _PROGRESS_SCALAR_FIELDS.get(role, {"research_goal"})
+    fields = list(patch.set) + list(patch.append) + patch.remove
+    if not fields or len(set(fields)) != len(fields) or set(fields) - (lists | scalars):
+        raise _ToolRejected("Use one operation for each allowed field in a nonempty progress patch.")
+    progress = current["progress"].copy()
+    for key in patch.remove:
+        progress.pop(key, None)
+    for key, value in patch.set.items():
+        if isinstance(value, list) != (key in lists):
+            raise _ToolRejected(f"Use the declared progress field type for {key}.")
+        progress[key] = value
+    for key, values in patch.append.items():
+        if key not in lists:
+            raise _ToolRejected(f"Append requires a list field, got {key}.")
+        progress[key] = list(dict.fromkeys([*progress.get(key, []), *values]))
+    for value in progress.values():
+        entries = value if isinstance(value, list) else [value]
+        if len(entries) > 16 or any(not entry.strip() or len(entry) > 400 for entry in entries):
+            raise _ToolRejected("Use at most 16 nonempty entries of up to 400 characters per field.")
+    if estimate_text_tokens(dumps(progress)) > 1600:
+        raise _ToolRejected("Progress exceeds 1600 tokens. Keep the current facts and references.")
+    return progress
+
+
+@business_tool(
+    domain="core", effect="read", internal=True,
+    description_override="Read your role's current Research Progress document and version.",
+)
+async def get_research_progress(context: ToolContext[AgentContext]) -> dict:
+    return context.context.harness.progress
+
+
+@business_tool(
+    domain="core", effect="idempotent", internal=True,
+    description_override=(
+        "Apply one versioned patch to your role's progress. Set replaces fields, "
+        "append adds unique list entries, and remove deletes fields."
+    ),
+)
+async def update_research_progress(context: ToolContext[AgentContext], patch: ProgressPatch) -> dict:
+    harness = context.context.harness
+    if harness.run_id is None:
+        raise _ToolRejected("Research Progress requires an owning Run.")
+    if harness.first_tool_calls.get(context.tool_name, context.tool_call_id) != context.tool_call_id:
+        raise _ToolRejected("Submit one progress patch per model turn.")
+    prior = harness.progress
+    updated = patch_progress(harness.role, prior, patch)
+    if updated == prior["progress"]:
+        return prior
+    # The parent Step and turn survive child Runner re-entry. Provider-generated
+    # inner call IDs need not. The base ref fences changes after a divergent retry.
+    ref = "PROGRESS_" + digest((
+        harness.task_id, harness.model_turn, prior.get("progress_ref"), patch.model_dump(mode="json")
+    ))
+    checkpoint = {"version": prior["version"] + 1, "progress": updated, "progress_ref": ref}
+    await save_memory(harness.run_id, harness.role, ref, checkpoint)
+    return checkpoint

@@ -113,7 +113,7 @@ def specialist_tool(
             raise _ToolRejected(f"Invalid structured arguments for {role}.") from None
 
         parent = context.context
-        if (config.memory.session_enabled
+        if ((config.memory.session_enabled or config.memory.working_memory_enabled)
                 and parent.harness.first_tool_calls.get(role, context.tool_call_id) != context.tool_call_id):
             raise _ToolRejected(f"Combine same-turn assignments into one call to {role}.")
         budget = parent.tool_executor.budget
@@ -203,7 +203,11 @@ def specialist_tool(
             raise _ToolRejected(rejection)
         if artifact is None or not isinstance(output, str):
             raise _ToolRejected(f"{role} did not complete.")
-        return SpecialistSettlement(artifact, output, await harness.save_session())
+        harness.sync_progress()
+        return SpecialistSettlement(
+            artifact, output, await harness.save_session(),
+            harness.progress if config.memory.working_memory_enabled else None,
+        )
 
     return register_tool(
         replace(native_tool(), on_invoke_tool=invoke), domain="core", effect="read"

@@ -47,6 +47,7 @@ from open_deep_research.state import (
     RunState,
 )
 from open_deep_research.tools.manager import ToolManager
+from open_deep_research.tools.memory import progress_instructions
 from open_deep_research.workflow.dbos_config import domain_engine
 from open_deep_research.workflow.dbos_workflow import stage_scope
 from open_deep_research.workflow.execution import (
@@ -170,6 +171,8 @@ class _ManagerResearch:
             self._accepted_calls.add(identity)
             if call.session_ref:
                 harness.role_sessions.setdefault(call.tool_name, []).append(call.session_ref)
+            if call.progress is not None:
+                harness.role_progress[call.tool_name] = call.progress
             if call.tool_name == REPORT_AGENT:
                 report = ReportArtifact.model_validate(call.observation)
                 if (
@@ -258,8 +261,9 @@ class _ManagerResearch:
         research_calls_left = remaining_model_calls(
             self.options, self.budget.projected(), reserve_report=RESEARCH_RESERVE
         )
+        memory = progress_instructions("manager") if self.options.memory.working_memory_enabled else ""
         return (
-            f"{MANAGER_PROMPT}\n"
+            f"{MANAGER_PROMPT}{memory}\n"
             f"Enabled evidence specialists: {', '.join(sorted(self.enabled)) or 'none'}.\n"
             f"Accepted evidence results: {', '.join(accepted) or 'none'}.\n"
             f"Model calls outside the delivery reserve: {research_calls_left if research_calls_left is not None else 'unlimited'}.\n"
@@ -413,7 +417,10 @@ def _read_candidate(harness, report):
 
 
 def _specialist_instructions(prompt, context, _agent):
-    if context.context.harness.session is not None:
+    harness = context.context.harness
+    if harness.config.memory.working_memory_enabled:
+        prompt += progress_instructions(harness.role)
+    if harness.session is not None:
         return prompt
     return f"{prompt}\n\n<Assignment>\n{context.context.assignment}\n</Assignment>"
 

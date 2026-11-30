@@ -117,9 +117,16 @@ class ToolManager:
 
     @staticmethod
     def memory_tools(configurable: Configuration) -> list[BusinessTool]:
-        from open_deep_research.tools.memory import get_research_result
+        from open_deep_research.tools.memory import (
+            get_research_progress,
+            get_research_result,
+            update_research_progress,
+        )
 
-        return [get_research_result]
+        tools = [get_research_result]
+        if configurable.memory.working_memory_enabled:
+            tools.extend([get_research_progress, update_research_progress])
+        return tools
 
     @staticmethod
     def bind(tools: Iterable[BusinessTool]) -> list[FunctionTool]:

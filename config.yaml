@@ -16,6 +16,7 @@ allow_clarification: true
 search_api: tavily
 memory:
   session_enabled: true
+  working_memory_enabled: true
 manager_max_turns: 10
 specialist_max_turns: 10
 workflow_step_timeout_seconds: 1800

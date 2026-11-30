@@ -116,6 +116,7 @@ class AgentMemoryConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     session_enabled: bool = False
+    working_memory_enabled: bool = False
 
 
 # 集中声明研究系统的配置字段、默认值、校验规则与运行时读取方式。

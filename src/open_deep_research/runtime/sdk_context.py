@@ -92,6 +92,7 @@ class ObservedToolResult:
     effect_status: str | None = None
     model_output: str | None = None
     session_ref: str | None = None
+    progress: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -99,6 +100,7 @@ class SpecialistSettlement:
     artifact: dict
     model_output: str
     session_ref: str | None
+    progress: dict | None
 
 
 @dataclass(frozen=True)
@@ -289,6 +291,9 @@ class SDKContextHarness:
         self.run_id = DBOS.workflow_id if stage_context.get() is not None else None
         self.session: JournalSession | None = None
         self.role_sessions: dict[str, list[str]] = {}
+        self.role_progress: dict[str, dict] = {}
+        self.progress: dict = {"version": 0, "progress": {}}
+        self._progress_calls: set[str] = set()
         self.artifacts: dict[str, tuple[str, dict]] = {}
         self.first_tool_calls: dict[str, str] = {}
         self.protected_tool_call_id: str | None = None
@@ -315,8 +320,19 @@ class SDKContextHarness:
         if parent is not None:
             self.artifacts = parent.artifacts
             refs = parent.role_sessions.get(self.role, [])
+            self.progress = parent.role_progress.get(self.role, self.progress)
         if self.run_id is not None and self.config is not None and self.config.memory.session_enabled:
             self.session = await JournalSession.load(self.run_id, self.role, refs)
+
+    def sync_progress(self) -> None:
+        for call in self.results.values():
+            if (
+                call.tool_name == "update_research_progress"
+                and call.status == "succeeded"
+                and call.tool_call_id not in self._progress_calls
+            ):
+                self._progress_calls.add(call.tool_call_id)
+                self.progress = json.loads(call.observation)
 
     async def save_session(self) -> str | None:
         if self.session is not None:
@@ -351,6 +367,7 @@ class SDKContextHarness:
     async def durable_filter_model_input(self, data: CallModelData[Any]) -> ModelInputData:
         """Checkpoint the filtered window and summary costs for this turn."""
         self.estimated_input_tokens = None
+        self.sync_progress()
         try:
             with budget_capture() as usage:
                 async def prepare():
@@ -398,7 +415,9 @@ class SDKContextHarness:
     @staticmethod
     async def filter_model_input(data: CallModelData[AgentContext]) -> ModelInputData:
         """Apply the rolling summary to the model's copy of the SDK input."""
-        return await data.context.harness._compact_history(data.model_data, data.agent)
+        harness = data.context.harness
+        harness.sync_progress()
+        return await harness._compact_history(data.model_data, data.agent)
 
     @property
     def closing(self) -> bool:
@@ -608,12 +627,19 @@ class SDKContextHarness:
             return data
         # Reapply the committed window to the SDK's original items on each turn.
         head, units = self.history_units(data.input)
+        progress_enabled = config.memory.working_memory_enabled
+        if progress_enabled:
+            head = [
+                {"role": "user", "content": "<Research Progress>\n"
+                 + json.dumps(self.progress, ensure_ascii=False) + "\n</Research Progress>"},
+                *head,
+            ]
         active = [
             (turn, unit) for turn, unit in units if turn not in self._compacted_turns
         ]
         current = (
             self._with_summary(head, active, self.rolling_summary, data.instructions)
-            if self.rolling_summary and units
+            if progress_enabled or (self.rolling_summary and units)
             else data
         )
         model_ref = config.final_report_model if self.role == "report_agent" else config.research_model

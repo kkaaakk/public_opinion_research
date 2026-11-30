@@ -318,6 +318,7 @@ class ToolExecutor:
             if isinstance(output, SpecialistSettlement):
                 record.model_output = output.model_output
                 record.session_ref = output.session_ref
+                record.progress = output.progress
                 harness.record_tool(call.context, "succeeded", output.artifact)
                 return output.model_output
             harness.record_tool(call.context, "succeeded", output)
