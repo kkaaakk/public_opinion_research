@@ -21,7 +21,6 @@ from open_deep_research.tools.plugins import LOAD_SKILL_TOOL, build_skill_prompt
 from open_deep_research.tools.registry import (
     build_dynamic_tool_prompt,
     has_external_research_tool,
-    tool_effect,
 )
 
 
@@ -84,7 +83,6 @@ def _tool_catalog(tools: Iterable[BusinessTool]) -> list[dict[str, Any]]:
             "domain": get_tool_domain(tool),
             "description": tool.description,
             "schema": tool.sdk_tool.params_json_schema,
-            "effect": tool_effect(tool),
             "internal": tool.internal,
         }
         for tool in sorted(tools, key=lambda tool: tool.name)

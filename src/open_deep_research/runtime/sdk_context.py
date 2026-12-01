@@ -73,8 +73,7 @@ LOGGER = logging.getLogger(__name__)
 ToolStatus = Literal["running", "succeeded", "failed", "cancelled", "unobserved"]
 
 # The fixed reason recorded for a call the SDK observed but never handed to
-# ToolExecutor. Nothing ran, so there is no result and no external effect to
-# report; the call is terminal without being a tool failure.
+# ToolExecutor. The call is terminal without a result or a tool failure.
 NOT_INVOKED = "NotInvoked"
 _SOURCE_URL = re.compile(r"https?://[^\s\]\"<>)]+", re.IGNORECASE)
 
@@ -121,8 +120,6 @@ class ObservedToolResult:
     status: ToolStatus = "running"
     observation: Any = None
     error_type: str | None = None
-    operation_id: str | None = None
-    effect_status: str | None = None
     model_output: str | None = None
     session_ref: str | None = None
     progress: dict | None = None
@@ -174,11 +171,6 @@ class SDKContextHooks(RunHooks[AgentContext]):
         if isinstance(context, ToolContext):
             harness = context.context.harness
             recorded = harness.start_tool(context)
-            if recorded.operation_id is not None:
-                annotate(
-                    operation_id=recorded.operation_id,
-                    effect_status=recorded.effect_status,
-                )
             annotate(tool_call_id=recorded.tool_call_id)
             harness._tool_started_at[context.tool_call_id] = time.monotonic()
 
@@ -192,11 +184,6 @@ class SDKContextHooks(RunHooks[AgentContext]):
         if isinstance(context, ToolContext):
             harness = context.context.harness
             recorded = harness.start_tool(context)
-            if recorded.operation_id is not None:
-                annotate(
-                    operation_id=recorded.operation_id,
-                    effect_status=recorded.effect_status,
-                )
             if recorded.status == "running":
                 harness.record_tool(context, "unobserved", result)
             started = harness._tool_started_at.pop(context.tool_call_id, None)
@@ -343,8 +330,7 @@ class SDKContextHarness:
         self._summary_failed_at: int | None = None
         self._offloaded: dict[str, str] = {}
         # Call IDs whose tool body the executor has entered. A record outside
-        # this set was observed by a hook only: no tool ran, so no result,
-        # allowance or external effect can exist for it.
+        # this set was observed by a hook only, with no result or allowance.
         self._executing: set[str] = set()
         self.estimated_input_tokens: int | None = None
         self.tool_executor: ToolExecutor | None = None
@@ -513,7 +499,7 @@ class SDKContextHarness:
         """Give a call the executor never entered its only truthful terminal state.
 
         The executor is the only path that can run a business tool, so such a
-        call has no result, no admitted allowance and no external operation.
+        call has no result or admitted allowance.
         Leaving it ``running`` either makes settlement wait for an invocation
         that no longer exists or lets settlement report success over a record
         that never reached a terminal state.

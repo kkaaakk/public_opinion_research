@@ -75,16 +75,14 @@ async def search_rag_context(query: str, config: RunnableConfig = None) -> Answe
         ) from exc
 
 
-# 运行配置须在受保护操作登记后读取，因此业务函数在 Executor 验参后自行取用。
 @business_tool(
     domain="rag",
-    effect="idempotent",
     name_override="rag_search",
     description_override=RAG_SEARCH_DESCRIPTION,
 )
 async def rag_search_tool(context: ToolContext, query: str) -> str:
     """Return cited local knowledge for one query."""
-    config = context.context.tool_executor.tool_config(context)
+    config = context.context.tool_executor.runtime_config
     return await _rag_search(query, config=config)
 
 

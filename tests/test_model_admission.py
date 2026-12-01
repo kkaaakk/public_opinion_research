@@ -70,7 +70,7 @@ def _scope(*, token_limit=True):
 def _install(monkeypatch):
     engine = _Engine()
     monkeypatch.setattr(dbos_config, "domain_engine", lambda: engine)
-    monkeypatch.setattr(execution, "require_live_effect", lambda *_args: None)
+    monkeypatch.setattr(execution, "require_live_execution", lambda *_args: None)
     monkeypatch.setattr(budget.time, "sleep", lambda _seconds: None)
     return engine
 
@@ -142,7 +142,7 @@ def test_waiting_model_admission_observes_cancellation(monkeypatch):
         if calls["count"] == 2:
             raise dbos_error.DBOSWorkflowCancelledError("cancelled")
 
-    monkeypatch.setattr(execution, "require_live_effect", live)
+    monkeypatch.setattr(execution, "require_live_execution", live)
     monkeypatch.setattr(budget, "model_bill", lambda *_args, **_kwargs: ({}, 1, False))
 
     with pytest.raises(dbos_error.DBOSWorkflowCancelledError):

@@ -8,6 +8,7 @@ degradation reasons, and per-stage accounting notes.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from contextlib import contextmanager
@@ -20,6 +21,7 @@ from langchain_core.messages import HumanMessage
 from langchain_core.messages.ai import UsageMetadata, add_usage
 from langchain_core.messages.utils import count_tokens_approximately
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from open_deep_research.configuration import Configuration
 from open_deep_research.llm.errors import ModelInvocationError
@@ -170,7 +172,7 @@ def start_model_attempt(
 ):
     """Admit one physical model attempt after any in-flight token bill settles.
 
-    ``require_live_effect`` locks the request row, so the pending check and the
+    ``require_live_execution`` locks the request row, so the pending check and the
     receipt insert are atomic across Executors. A blocked caller exits that
     transaction before sleeping; waiting never holds a database transaction or
     connection. Cancellation, replacement Executors and approval expiry are
@@ -179,7 +181,7 @@ def start_model_attempt(
     """
     from open_deep_research.web.run_data import db_time, dumps
     from open_deep_research.workflow.dbos_config import domain_engine
-    from open_deep_research.workflow.execution import require_live_effect
+    from open_deep_research.workflow.execution import require_live_execution
 
     if wait_seconds is None:
         wait_seconds = MODEL_BILL_WAIT_SECONDS
@@ -187,7 +189,9 @@ def start_model_attempt(
 
     while True:
         with domain_engine().begin() as db:
-            workflow = require_live_effect(db, scope.run_id, workflow_id, executor_id)
+            workflow = require_live_execution(
+                db, scope.run_id, workflow_id, executor_id, scope.generation
+            )
             keys = {"r": scope.run_id, "id": call_id}
             if db.scalar(
                 text(
@@ -275,7 +279,7 @@ def start_model_attempt(
 def finish_model_attempt(run_id, call_id, usage):
     from open_deep_research.web.run_data import dumps
     from open_deep_research.workflow.dbos_config import domain_engine
-    from open_deep_research.workflow.execution import unconfirmed
+    from open_deep_research.workflow.execution import ExecutionControlError
 
     with domain_engine().begin() as db:
         if (
@@ -288,7 +292,7 @@ def finish_model_attempt(run_id, call_id, usage):
             ).rowcount
             != 1
         ):
-            raise unconfirmed("Conflicting model usage receipt")
+            raise ExecutionControlError("Conflicting model usage receipt")
 
 
 async def begin_model_call(model_ref, max_output_tokens):
@@ -330,11 +334,32 @@ async def begin_model_call(model_ref, max_output_tokens):
 
 
 async def end_model_call(call_id, usage):
-    from open_deep_research.workflow.execution import commit_receipt, stage_context
+    from open_deep_research.workflow.dbos_config import FACT_WRITE_GRACE_SECONDS
+    from open_deep_research.workflow.execution import (
+        ExecutionControlError,
+        finish_owned,
+        stage_context,
+    )
 
     scope = stage_context.get()
-    if call_id is not None and scope is not None:
-        await commit_receipt(finish_model_attempt, scope.run_id, call_id, usage)
+    if call_id is None or scope is None:
+        return
+
+    async def commit():
+        # Retry the same ledger write if the database commit ACK was lost.
+        deadline = time.monotonic() + FACT_WRITE_GRACE_SECONDS
+        while True:
+            try:
+                await asyncio.to_thread(finish_model_attempt, scope.run_id, call_id, usage)
+                return
+            except SQLAlchemyError as exc:
+                if time.monotonic() >= deadline:
+                    raise ExecutionControlError("Could not record model usage") from exc
+                await asyncio.sleep(0.5)
+
+    _, cancellation = await finish_owned(asyncio.create_task(commit()))
+    if cancellation is not None:
+        raise cancellation
 
 
 def physical_model_usage(usage, *, failed=False):

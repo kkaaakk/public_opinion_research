@@ -155,20 +155,17 @@ async def observe_stage(
                     failure_kind=kind,
                     status="cancelled" if kind == "cancelled" else "failed",
                 )
-                unknown = scope.unsettled or any(
-                    getattr(cause, "unknown_outcome", False)
-                    for cause in error_chain(exc)
-                )
                 error = dict(
                     kind=kind,
                     error_type=type(exc).__name__,
                     step=name,
-                    unknown_outcome=unknown,
                     model_reserve=next(
                         (cause.model_reserve for cause in error_chain(exc) if hasattr(cause, "model_reserve")),
                         scope.reserve_report,
                     ),
                 )
+                if scope.unsettled:
+                    error["unsettled"] = True
                 if any(
                     isinstance(cause, ModelOutputError) for cause in error_chain(exc)
                 ):

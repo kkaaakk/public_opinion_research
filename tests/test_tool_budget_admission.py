@@ -34,7 +34,7 @@ def _create_request(run_id):
 
 def _admit(config, run_id, call_id, *, search=False, name="web_search"):
     return execution.admit_tool_call(
-        config, run_id, "role", "executor", call_id, name, search
+        config, run_id, "role", "executor", call_id, name, search, generation=0,
     )
 
 
@@ -62,7 +62,10 @@ def _counts(run_id):
 
 @pytest.fixture
 def admit(monkeypatch):
-    monkeypatch.setattr(execution, "require_live_effect", lambda *args: None)
+    def require_live(db, run_id, *_args):
+        execution.read_request(run_id, db=db, lock=True)
+
+    monkeypatch.setattr(execution, "require_live_execution", require_live)
     return _admit
 
 
@@ -132,7 +135,7 @@ def test_admission_failure_leaves_no_phantom_row(pg_database, monkeypatch):
     def unavailable(*args):
         raise SQLAlchemyError("storage unavailable")
 
-    monkeypatch.setattr(execution, "require_live_effect", unavailable)
+    monkeypatch.setattr(execution, "require_live_execution", unavailable)
     with pytest.raises(SQLAlchemyError, match="storage unavailable"):
         _admit(config, run_id, "call-a")
 
@@ -158,34 +161,26 @@ def test_disabled_budget_still_records_every_call(pg_database, admit):
         ).all() == [("load_skill", False, "admitted"), ("web_search", True, "admitted")]
 
 
-def test_operation_must_reference_an_admitted_tool_call(pg_database, admit):
-    run_id = "run-operation-link"
-    _create_request(run_id)
-    config = _configuration(max_tool_calls=2)
-
+def test_tool_call_requires_a_valid_run_and_settlement_keeps_the_charge(
+    pg_database, admit
+):
     with pytest.raises(IntegrityError):
         with domain_engine().begin() as db:
             db.execute(
                 text(
-                    "INSERT INTO por_domain.operations"
-                    "(run_id, id, tool_call_id, name, fingerprint, executor_id) "
-                    "VALUES (:r, 'op-orphan', 'missing-call', 'publish', 'fp', 'executor')"
-                ),
-                {"r": run_id},
+                    "INSERT INTO por_domain.tool_calls(run_id,id,name) "
+                    "VALUES ('missing-run', 'call', 'lookup')"
+                )
             )
 
-    assert _admit(config, run_id, "publish-call", name="publish") == "admitted"
-    execution.start_operation(
-        run_id, "role", "executor", "op-1", "publish-call", "publish", "fp"
-    )
-    execution.finish_tool_call(run_id, "publish-call", "returned")
+    run_id = "run-settlement"
+    _create_request(run_id)
+    config = _configuration(max_tool_calls=1)
+    assert _admit(config, run_id, "lookup", name="qcc_lookup") == "admitted"
+    assert execution.finish_tool_call(run_id, "lookup", "failed")
+    assert _admit(config, run_id, "second", name="qcc_lookup") == "rejected"
     with domain_engine().connect() as db:
         assert db.execute(
-            text(
-                "SELECT o.tool_call_id, t.name, t.status "
-                "FROM por_domain.operations o "
-                "JOIN por_domain.tool_calls t ON t.run_id=o.run_id AND t.id=o.tool_call_id "
-                "WHERE o.run_id=:r AND o.id='op-1'"
-            ),
+            text("SELECT name,status FROM por_domain.tool_calls WHERE run_id=:r"),
             {"r": run_id},
-        ).one() == ("publish-call", "publish", "returned")
+        ).one() == ("qcc_lookup", "failed")

@@ -4,7 +4,6 @@
       "name": "apify",
       "transport": "streamable_http",
       "domain": "social_media",
-      "effect": "protected",
       "params": {
         "url": "https://mcp.apify.com?tools=zen-studio/douyin-search-scraper,zen-studio/rednote-search-scraper,zhorex/weibo-scraper,get-actor-run,get-dataset-items",
         "headers": {

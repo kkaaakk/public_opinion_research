@@ -159,12 +159,14 @@ def test_history_detail_matches_run_and_checks_owner_before_native_reads(
     native.get_event.side_effect = lambda _id, key, _timeout: (
         {"offset": 6, "terminal": True, "generation": 0} if key == "delivery" else None
     )
+    native.read_stream_offset.return_value = {
+        "type": "done", "generation": 0, "status": "interrupted",
+    }
     stored = {
         "id": "run",
         "owner": "operator",
         "session": "session",
         "cancel_requested": False,
-        "reconciliation": None,
         "value": dumps(
             {
                 "version": PREVIOUS_VERSION,
@@ -178,14 +180,11 @@ def test_history_detail_matches_run_and_checks_owner_before_native_reads(
     row = db.execute.return_value.mappings.return_value.first
     row.return_value = stored
     monkeypatch.setattr(durable, "retry_generation", lambda *args: 0)
-    monkeypatch.setattr(
-        durable, "model_bill", lambda *args: ({"model_calls": 2}, 0, True)
-    )
+    model_bill = Mock(return_value=({"model_calls": 2}, 0, True))
+    monkeypatch.setattr(durable, "model_bill", model_bill)
     monkeypatch.setattr(
         durable, "tool_ledger", lambda *args: {"tool_calls": 3, "search_calls": 1}
     )
-    effects = Mock(return_value=(False, True))
-    monkeypatch.setattr(durable, "external_effects", effects)
     monkeypatch.setattr(durable, "stage_errors", lambda *args: [])
     reports = [{"role": "public_signal", "content": "Published role result"}]
     stage_result = Mock(
@@ -220,7 +219,8 @@ def test_history_detail_matches_run_and_checks_owner_before_native_reads(
     assert "owner" not in record
     stage_result.assert_called_with(native, "run", "por-datasource-stage-v1")
 
-    effects.return_value = (True, False)
+    native.read_stream_offset.return_value = {"type": "status"}
+    model_bill.return_value = ({"model_calls": 2}, 1, False)
     monkeypatch.setattr(durable, "db_time", lambda _db: 3)
     assert http.get("/api/history/run", headers=HEADERS).status_code == 404
     native.reset_mock()

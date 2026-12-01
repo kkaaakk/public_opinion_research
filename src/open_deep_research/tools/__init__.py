@@ -2,31 +2,18 @@
 
 The SDK owns tool declarations: ``@function_tool`` produces the model-visible
 name, description, JSON Schema, argument validation and defaults. This module
-adds the domain and external-effect policy the business assembly and
-``ToolExecutor`` need, and lets a business function run inside that executor
-without calling it explicitly.
+adds the domain and cancellation policy used by ``ToolManager`` and
+``ToolExecutor``.
 """
 
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import wraps
 from inspect import iscoroutinefunction, signature
-from typing import Any, Literal, get_origin, get_type_hints
+from typing import Any, get_origin, get_type_hints
 
 from agents import FunctionTool, function_tool
 from agents.tool_context import ToolContext
-
-ToolEffect = Literal["read", "idempotent", "protected"]
-
-
-class ToolNotExecuted(RuntimeError):
-    """The provider confirmed the external operation never started.
-
-    This is an ordinary tool failure, not an execution-control failure. The
-    Agent loop may show the provider's rejection to the model and let it correct
-    its arguments; the operation receipt is settled as ``not_executed``.
-    """
 
 
 @dataclass(frozen=True)
@@ -35,7 +22,6 @@ class BusinessTool:
 
     sdk_tool: FunctionTool
     domain: str
-    effect: ToolEffect = "protected"
     drain_on_cancel: bool = False
     internal: bool = False
 
@@ -52,24 +38,22 @@ def register_tool(
     tool: FunctionTool,
     *,
     domain: str,
-    effect: ToolEffect = "protected",
     drain_on_cancel: bool = False,
     internal: bool = False,
 ) -> BusinessTool:
-    """Pair an SDK declaration with its domain, effect and cancel policy.
+    """Pair an SDK declaration with its domain and cancel policy.
 
     ``drain_on_cancel`` marks tools whose business callable is synchronous: a
-    cancelled SDK call must still wait for that thread and its receipt.
+    cancelled SDK call must still wait for that thread.
     """
     # Match the catalog stored by existing por.manager_catalog steps.
     tool.params_json_schema.update(title=tool.name, description=tool.description)
-    return BusinessTool(tool, domain, effect, drain_on_cancel, internal)
+    return BusinessTool(tool, domain, drain_on_cancel=drain_on_cancel, internal=internal)
 
 
 def business_tool(
     *,
     domain: str,
-    effect: ToolEffect = "protected",
     drain_on_cancel: bool = False,
     internal: bool = False,
     **sdk_options: Any,
@@ -78,12 +62,9 @@ def business_tool(
 
     The decorated function must take ``ToolContext`` first; the remaining
     parameters keep the official SDK name, description, JSON Schema,
-    validation and defaults. The wrapper passes the same context to
-    ``ToolExecutor.execute`` after the SDK validated the arguments, so a
-    business function only implements business logic.
-
-    A synchronous business function is always drained on cancellation because
-    its thread and external receipt outlive the cancelled coroutine.
+    validation and defaults. ``ToolManager`` binds the declaration to the
+    invocation's executor. The SDK runs synchronous functions in a thread,
+    which the executor waits for on cancellation.
     """
     options = {
         "use_docstring_info": False,
@@ -105,21 +86,9 @@ def business_tool(
                 "its first parameter."
             )
 
-        @wraps(function)
-        async def invoke(
-            context: ToolContext[Any], /, *args: Any, **kwargs: Any
-        ) -> Any:
-            return await context.context.tool_executor.execute(
-                context, function, context, *args, **kwargs
-            )
-
-        # The SDK derives the Schema from this declaration. Resolved hints keep
-        # the business function's own module responsible for its annotations.
-        invoke.__annotations__ = annotations
         return register_tool(
-            function_tool(invoke, **options),
+            function_tool(function, **options),
             domain=domain,
-            effect=effect,
             drain_on_cancel=drain_on_cancel or not iscoroutinefunction(function),
             internal=internal,
         )

@@ -1,6 +1,6 @@
 # DBOS 部署、数据库和恢复
 
-当前应用版本为 `por-manager-v3`，由 `workflow/dbos_config.py:VERSION` 固定，并同时用于入队与 Executor 配置。SDK Runtime 版本为 `sdk-manager-v3`。新环境使用 `--initialize-only`，旧环境先盘点并排空。 [执行架构](agent-loop.md) · [可靠性验收](../audits/dbos-architecture-closeout.md#故障验收清单)
+当前应用版本为 `por-manager-v4`，由 `workflow/dbos_config.py:VERSION` 固定，并同时用于入队与 Executor 配置。SDK Runtime 版本为 `sdk-manager-v4`。新环境使用 `--initialize-only`，旧环境先盘点并排空。 [执行架构](agent-loop.md) · [可靠性验收](../audits/dbos-architecture-closeout.md#故障验收清单)
 
 ## Local setup
 
@@ -13,7 +13,7 @@ $env:DBOS_DATABASE_URL = 'postgresql+psycopg://por_execution:local-dbos-developm
 .venv/Scripts/python.exe -m open_deep_research.web.executor --initialize-only
 ```
 
-初始化账号需有 schema 安装权限。命令先使用 DBOS 公共 `DBOS.migrate(..., schema="por_dbos")`，再安装 `por_domain` 表和共享策略。已有部署排空后，用同一数据库执行 `--initialize-only` 安装 Agent 记忆表并升级工具账本。将接收研究任务的 Executor 更新到本次代码后，再开放新 Web 的图片提交。已有请求和 DBOS 应用版本继续使用。常规数据库角色需访问两个 schema 及其表、序列和原生队列所需对象。Compose 项目名和 `por-integration=dbos-phase4` 标签也供隔离停启夹具定位。
+初始化账号需有 schema 安装权限。命令先使用 DBOS 公共 `DBOS.migrate(..., schema="por_dbos")`，再安装 `por_domain` 表和共享策略。已有部署按下文版本切换顺序停服、备份和升级，再开放新 Run。常规数据库角色需访问两个 schema 及其表、序列和原生队列所需对象。Compose 项目名和 `por-integration=dbos-phase4` 标签也供隔离停启夹具定位。
 
 在独立终端运行 Executor；CLI 是主要准入入口，Web 是可选入口。每个进程提供同一逻辑数据库的 `DBOS_DATABASE_URL`。业务设置只来自仓库根目录的 `config.yaml`（`por smoke` 使用 `config.smoke.yaml`）；`.env` 只提供凭据和部署连接。Executor 为每个 Run 读取其冻结快照，不重新读取修改后的配置文件。Langfuse/OTel 默认由 `config.yaml` 的 `tracing_enabled` 决定；它是进程级初始化，`POR_TRACING_ENABLED` 不再覆盖业务配置。正式 Run 与 smoke Run 共用一个 Executor 时共享该进程级追踪状态，逐 Run 快照不会重新初始化追踪。 [业务配置](../../README.md) · [可观测性配置](observability.md)
 
@@ -64,20 +64,19 @@ PostgreSQL/DBOS。Web 准入可接受本次 Run 的 RAG 开关，模型、预算
 
 | PostgreSQL 业务表 | 关键字段 | 职责 |
 | --- | --- | --- |
-| `por_domain.requests` | `id` 主键，`owner`、`request_key` 唯一组合，`session` 索引，`value`、`cancel_requested`、`reconciliation` | 接纳身份与审计。`value` 保存请求、指纹、冻结配置与初始 State、版本、创建时间与时限。取消是请求意图，核对记录用于 Session 准入。 |
+| `por_domain.requests` | `id` 主键，`owner`、`request_key` 唯一组合，`session` 索引，`value`、`cancel_requested` | 接纳身份与审计。`value` 保存请求、指纹、冻结配置与初始 State、版本、创建时间与时限。取消字段记录用户意图。 |
 | `por_domain.policy` | `id=1`、`value` | 共享并发、容量和期限设置，启动及首次取得 RunClient 时校验。 |
 | `por_domain.retries` | `(run_id, key)` 主键，`version`、`generation`，`(run_id, generation)` 唯一 | `version` 绑定用户看到的状态游标并对应一个携带原生目标的 Finalizer。应用结果由 DBOS `retry_applied` Event 记录。 |
 | `por_domain.model_attempts` | `(run_id, id)` 主键，`stage_id`、可空 `usage` | 一次真实模型请求一条记录，是本 Run 模型调用次数与 Token 用量的唯一权威。准入时插入且 `usage` 为 `NULL`（未结算）；结算后写入实际用量，供应商未报告时带 `usage_complete=false`。`id` 由 Stage、DBOS Step 与尝试序号派生，重放命中同一身份。 |
 | `por_domain.tool_calls` | `(run_id, id)` 主键，`name`、`search`、`internal`、`status` | 一次经准入的工具调用一条记录，是工具次数与搜索次数的唯一权威。只要在正式 Run 中准入就写入，预算开关只决定是否检查上限。`id` 包含 Run、专业调用实际尝试以及 SDK call ID。已提交 Manager Tool 的重放不生成新记录，未提交 Step 重执行产生新的真实计费。`status` 为 `admitted`，结算后写 `returned`、`failed` 或 `cancelled`，任何外部调用结果都不返还额度。内部记忆调用单独计数。 |
-| `por_domain.operations` | `(run_id, id)` 主键，`tool_call_id`、`name`、`fingerprint`、`executor_id`、可空 `outcome` | 保护需核对的外部副作用，`(run_id, tool_call_id)` 外键指向 `tool_calls`。准入时 outcome 为 `NULL`，后续写 `returned`、`unknown` 或 `not_executed`。本轮之前的历史行保留空的 `tool_call_id`。 |
 | `por_domain.agent_memory` | `(run_id, role, ref)` 主键，`value` 为 JSONB，记录 `updated_at` | 存放版本化的角色进度、Session 批次、摘要和原始工具结果。当前记忆由已提交的 Journal 引用决定。 |
 
 | 其他存储 | 所有权与可读内容 |
 | --- | --- |
 | PostgreSQL `por_dbos` | DBOS 维护原生 Workflow 状态、队列、输入输出、Step 结果、消息、Events 与 Streams。`workflow_status`、`operation_outputs` 等表由库管理。应用执行写入使用原生 API，运维按 API 查询和恢复。 |
-| PostgreSQL `por_archive_native_recovery` | 仅迁移安装存在。原 `units`、`operations` 连同数据、索引和约束归档到此；`web/run_data.py:legacy_projection` 读取旧产物、用量与未确认效果。 |
+| PostgreSQL `por_archive_native_recovery` | 已迁移的 RunFacts 安装保留历史产物和计费用量。`web/run_data.py:legacy_projection` 只读历史结果和用量下限。 |
 
-现有安装升级时运行 `--initialize-only`。除 `CREATE TABLE IF NOT EXISTS` 补齐缺失表外，安装器还按目录检查补齐 `tool_calls.name/search/status`、`operations.tool_call_id` 以及 `operations_tool_call_fkey` 外键，旧 `search_calls` 小整数按 `> 0` 折算为 `search` 后删除。所有语句在同一事务内并且可重复执行。
+安装器以单一事务补齐业务表和既有调用账本列。v3 升级删除 `por_domain.operations` 及其索引和外键，同时删除 `por_domain.requests.reconciliation`。迁移在删除之前检查旧版原生 Journal。安装命令可重复执行。
 
 ## 历史查询与数据保留
 
@@ -89,22 +88,21 @@ PostgreSQL/DBOS。Web 准入可接受本次 Run 的 RAG 开关，模型、预算
 
 ## 应用版本切换
 
-`por-manager-v3` 只执行同版本 journal。`por-manager-v2`、`por-manager-v1`、`por-resume-v1`、`por-role-recovery-v1`、`por-native-history-v1` 及其前代都需要匹配发行版完成控制、恢复和终态交付。终态历史可以继续通过 Run API 读取。旧版本的角色 Workflow、原生结果与 Stream 仍属于历史记录。
+`por-manager-v4` 只执行同版 Journal。`por-manager-v3` 及更早的 Journal 使用对应发行版和插件目录完成控制、恢复与终态交付。终态历史通过 Run API 读取旧版原生结果、Stream 和保留的业务用量。
 
-1. 停止旧版新 Run 准入，保留旧 API 和 Executor。用其版本处理排队、研究、澄清、审批以及已接受的重试与取消。历史 Run 的回执有疑问时，在匹配版本核对。
-2. 以 `--migration-check` 盘点根、子 Workflow、Finalizer 和 relay。已经交付失败终态并决定停止恢复的旧 relay 可在保留 Stream 后，用匹配版 DBOSClient 对该 relay 做原生取消。完成后确认进程退出，并备份同一时点的 `por_dbos` 与 `por_domain`。
-3. 启动同版本的新 Executor/API。模式检查会拒绝不兼容的未结束 Workflow。初始化升级沿用 `por_domain` schema，增补记忆表和内部工具分类列。此前仍有 `units` 的历史部署按已有归档迁移处理。 [业务 schema 迁移](../audits/dbos-domain-simplification.md)
-4. 回滚时先停止新准入，再由匹配 `por-manager-v3` 的 Executor 处理本版已接纳的 Run。旧版只恢复匹配其版本的 journal，切换后的记录随同对应环境保留。
-
-旧终态 Run 的版本、报告、交付前缀和领域账本都保留。用户不能在新版本重开旧 journal。需要重新研究时以新请求和新键接纳。Executor 恢复中应继续使用原版本与原 Executor ID，只有确认旧进程停止后才复用 ID。
+1. 停止旧版新 Run 准入。保留匹配版本的 API / Executor，处理排队、运行、人工等待及已接受的重试与取消。
+2. 用 `--migration-check` 盘点旧版根 Workflow、子 Workflow、Finalizer 与 relay。已交付失败且明确放弃重试的旧 Run，可以用匹配发行版取消它的闲置 relay，保留已提交的 Stream。确认旧进程退出并备份同一时间点的 `por_dbos` 和 `por_domain`。
+3. 尚有 `por_domain.units` 的 RunFacts 安装先用支持 `--migrate-domain` 的旧发行版完成原归档流程。已升级到历史归档 schema 或 v3 的安装，用新版本执行 `--initialize-only`。它检查旧版活动或仍需处理的 Journal，再事务性删除 Operations 及对账列。新装直接建立现行 schema。 [旧版归档流程](../audits/dbos-domain-simplification.md)
+4. 用同一新版本启动 Executor 和 API，核对就绪后开放新 Run。已交付的旧 Run 保持只读。需要再次研究时提交新请求及新键。
+5. 回滚时先停止 v4 准入。v4 接纳的任务由对应发行版和数据库完成。恢复 v3 服务时使用切换前成对备份的数据库及匹配版本，旧代码仍依赖被删除的表和列。
 
 ## 故障恢复和用户重试
 
-- 进程中断由 DBOS 依据同版 journal 接手。Manager 模型和已提交的专业工具都直接恢复；未提交工具的子 Agent 重新执行，受真实预算和可再查询回执约束。
-- 用户从失败 Run 的当前状态提交新键。Finalizer 核对原完成时间，从根的失败 Step rewind，并沿用 owner 分区。截断前缀之后的记录，包括并行晚编号的检查点，需要按新的执行重新判断。涉及无法安全重放的保护操作时拒绝授权。
-- 短时数据库故障会让控制与准入失败。API 在数据库恢复后用原请求键查询确认，SSE 从最后完整游标再连接。切换期间的旧请求可凭原 Run ID 或已有提交键查询。
-- 取消经已有 Finalizer 送达 native cancellation。退出收据和效果账本无法确认时，Run 进入 `interrupted`。先核对供应商和旧 Executor，再使用 `--reconcile-run ID --state-version VERSION --worker-stopped --note "证据摘要"`。Apify 恢复只查询已记录的原 Actor Run。
-- 人工 rewind 的切点和已消耗预算可用 `por inspect` 核对。`por status` 提供 `retry_safe` 及 `retry_reason`。应用对同一键只确认原授权代次。
+- 进程中断由 DBOS 依据同版 Journal 接手。已提交的 Manager 模型回复及专业工具结果直接重放。未提交的专业工具重新执行整个子 Agent，重复查询和采集产生的额外消耗继续按物理账本入账。
+- 用户从失败 Run 的当前状态提交新键。Finalizer 核对原完成时间，从根的失败位置 rewind，并沿用 owner 分区。Journal 前缀保留，切点后的工作重新执行。Run 级预算继续计入前代次已消耗的额度。
+- 短时数据库故障会让控制与准入失败。API 可以在存储恢复后用原请求键查询确认。SSE 从最后完整游标再连接。切换期间的旧请求可凭原 Run ID 或已有提交键查询。
+- 取消经 Finalizer 送达原生 Workflow。Finalizer 等待该 Executor 清理在途工作，并使用现有 60 秒宽限期等待退出或模型用量。在宽限期内无法确认时终态可以为 `interrupted`。
+- 人工 rewind 切点和已消耗预算可用 `por inspect` 核对。`por status` 提供 `retry_safe` 和 `retry_reason`。同一请求键只引用原授权代次。
 
 ## 人工验收
 
@@ -157,4 +155,4 @@ uv run por status $runId --json
 uv run por retry $runId
 ~~~
 
-仅在 `retry_safe=true` 时按当前状态申请恢复。`por retry` 自动读取当前 `state_version`。审批后一直排队时，检查 Executor 版本、连库和其他等待人机交互的 Run 是否占有 owner 席位。报告失败先读 `por inspect` 和 `retry_reason`，核对预算、模型返回和证据格式。出现 `interrupted` 时，核对供应商回执与旧进程停止证明，保留原始数据，再按 `--reconcile-run` 的真实参数登记。 [版本切换与故障处理](#应用版本切换)
+仅在 `retry_safe=true` 时按当前状态申请恢复。`por retry` 读取当前 `state_version`。审批后一直排队时，检查 Executor 版本、连库和等待人机交互的 owner 席位。报告失败时通过 `por inspect` 和 `retry_reason` 核对预算、模型返回和证据格式。出现 `interrupted` 时检查负责 Executor 的退出状态和模型用量账本。 [版本切换与故障处理](#应用版本切换)

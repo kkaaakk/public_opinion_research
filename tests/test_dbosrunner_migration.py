@@ -16,6 +16,9 @@ pytestmark = pytest.mark.integration
 @pytest.mark.parametrize(
     "version,workflow,args",
     [
+        ("por-manager-v3", "por.run", ("old",)),
+        ("por-manager-v3", "por.events", ("old",)),
+        ("por-manager-v3", "por.finalize", ("old",)),
         ("por-sdk-models-v1", "por.research", ("old", {})),
         ("dbos-brief-spec-v1", "por.role", ("old", "old:role", "public_signal", {})),
         ("dbosrunner-unified-v1", "por.run", ("old",)),
@@ -137,9 +140,8 @@ def test_native_interactions_ignore_optional_legacy_tables(native_case):
 def seed_legacy(db):
     # Invoked only on a newly created, disposable PostgreSQL fixture database.
     for ddl in (
-        "DROP TABLE por_domain.operations",
         "ALTER TABLE por_domain.requests ADD COLUMN occupied boolean NOT NULL DEFAULT false",
-        "ALTER TABLE por_domain.requests RENAME COLUMN reconciliation TO released",
+        "ALTER TABLE por_domain.requests ADD COLUMN released text",
         """CREATE TABLE por_domain.units(id text PRIMARY KEY,
                run_id text NOT NULL REFERENCES por_domain.requests(id),
                name text, artifact text, usage text, error text, settled boolean, permit text)""",
@@ -150,7 +152,7 @@ def seed_legacy(db):
         db.exec_driver_sql(ddl)
 
 
-def test_legacy_cutover_preserves_reports_bills_and_unreconciled_operations(
+def test_cutover_requires_pre_migrated_runfacts_and_reads_retained_reports(
     pg_database,
 ):
     from sqlalchemy import text
@@ -176,7 +178,7 @@ def test_legacy_cutover_preserves_reports_bills_and_unreconciled_operations(
         db.execute(
             text("""
             INSERT INTO por_domain.units(id,run_id,name,permit,settled,artifact,usage,error)
-            VALUES (:unit,:run,'compile_final_report','old',true,:artifact,:usage,'{}')
+            VALUES (:unit,:run,'compile_final_report','old',false,:artifact,:usage,'{}')
             """),
             {
                 "unit": unit,
@@ -190,39 +192,38 @@ def test_legacy_cutover_preserves_reports_bills_and_unreconciled_operations(
         db.execute(
             text("""
             INSERT INTO por_domain.operations(id,unit,status,name,usage)
-            VALUES ('legacy-effect',:u,'started','external-write','{}')
+            VALUES ('legacy-call',:u,'returned','external-read',:usage)
             """),
-            {"u": unit},
+            {"u": unit, "usage": dumps({"model_calls": 1, "input_tokens": 24})},
         )
 
-    with pytest.raises(RunConflict, match="original release"):
-        initialize_domain(migrate_legacy=True)
+    with pytest.raises(RunConflict, match="RunFacts schema"):
+        initialize_domain()
+    # Simulate the historical cutover performed by the matching old release.
     with domain_engine().begin() as db:
         assert db.scalar(text("SELECT count(*) FROM por_domain.operations")) == 1
-        db.execute(
-            text("UPDATE por_domain.requests SET released=:note WHERE id=:r"),
-            {
-                "r": run_id,
-                "note": dumps({"note": "Operator reviewed external receipt"}),
-            },
-        )
-    initialize_domain(migrate_legacy=True)
+        db.exec_driver_sql("CREATE SCHEMA por_archive_native_recovery")
+        db.exec_driver_sql("ALTER TABLE por_domain.units SET SCHEMA por_archive_native_recovery")
+        db.exec_driver_sql("ALTER TABLE por_domain.operations SET SCHEMA por_archive_native_recovery")
+        db.exec_driver_sql("ALTER TABLE por_domain.requests DROP COLUMN occupied")
+        db.exec_driver_sql("ALTER TABLE por_domain.requests RENAME COLUMN released TO reconciliation")
+    initialize_domain()
     initialize_domain()
     snapshot = client.get(run_id, "alice")
     assert snapshot["completed_steps"] == ["compile_final_report"]
     assert snapshot["report"] == "historical report"
     assert (
         snapshot["usage"]["input_tokens"]
-        == initial()["runtime"]["budget"]["input_tokens"] + 19
+        == initial()["runtime"]["budget"]["input_tokens"] + 24
     )
     assert not snapshot["retry_safe"] and snapshot["settlement"] == "unresolved"
     with domain_engine().connect() as db:
         assert db.scalar(text("SELECT to_regclass('por_domain.units')")) is None
         assert (
             db.scalar(text("SELECT status FROM por_archive_native_recovery.operations"))
-            == "started"
+            == "returned"
         )
-        assert db.scalar(text("SELECT count(*) FROM por_domain.operations")) == 0
+        assert db.scalar(text("SELECT to_regclass('por_domain.operations')")) is None
         assert db.scalar(text("SELECT count(*) FROM por_domain.model_attempts")) == 0
     replay, created = client.create(
         "alice", "historical", {"topic": "a"}, config(), initial()
@@ -230,7 +231,7 @@ def test_legacy_cutover_preserves_reports_bills_and_unreconciled_operations(
     assert not created and replay["run_id"] == run_id
 
 
-def test_drained_domain_run_keeps_its_model_and_operation_receipts(pg_database):
+def test_drained_manager_v3_keeps_physical_usage_and_history(pg_database):
     from sqlalchemy import text
     from test_python_workflow import config, initial
 
@@ -243,7 +244,7 @@ def test_drained_domain_run_keeps_its_model_and_operation_receipts(pg_database):
     for suffix in ("", ":events", ":finalize"):
         client.client.cancel_workflow(run_id + suffix)
     with domain_engine().begin() as db:
-        data = read_request(run_id, db=db)["data"] | {"version": "dbos-domain-v1"}
+        data = read_request(run_id, db=db)["data"] | {"version": "por-manager-v3"}
         # A historical request and its authoritative native version must agree.
         updated = db.execute(
             text("UPDATE por_dbos.workflow_status SET application_version=:version WHERE workflow_uuid=:run"),
@@ -262,23 +263,32 @@ def test_drained_domain_run_keeps_its_model_and_operation_receipts(pg_database):
             {"run": run_id, "usage": dumps({"model_calls": 1, "input_tokens": 19})},
         )
         db.execute(
-            text(
-                "INSERT INTO por_domain.operations (run_id,id,name,fingerprint,executor_id,outcome) "
-                "VALUES (:run,'o','external','fingerprint','old','unknown')"
-            ),
+            text("INSERT INTO por_domain.tool_calls (run_id,id,name,status) VALUES (:run,'t','qcc','returned')"),
             {"run": run_id},
         )
+        db.exec_driver_sql("ALTER TABLE por_domain.requests ADD COLUMN reconciliation text")
+        db.exec_driver_sql("""CREATE TABLE por_domain.operations (
+            run_id text, tool_call_id text,
+            CONSTRAINT operations_tool_call_fkey FOREIGN KEY (run_id, tool_call_id)
+              REFERENCES por_domain.tool_calls (run_id, id))""")
+        db.execute(
+            text("INSERT INTO por_domain.operations VALUES (:run, 't')"),
+            {"run": run_id},
+        )
+    initialize_domain()
     result = client.get(run_id, "alice")
-    assert result["workflow_version"] == "dbos-domain-v1"
+    assert result["workflow_version"] == "por-manager-v3"
     assert (
         result["usage"]["input_tokens"]
         == initial()["runtime"]["budget"]["input_tokens"] + 19
     )
-    assert result["status"] == "interrupted" and result["settlement"] == "unresolved"
+    assert result["status"] == "cancelled" and result["settlement"] == "settled"
+    assert "report_agent" in result["enabled_roles"]
+    assert result["usage"]["tool_calls"] == initial()["runtime"]["budget"]["tool_calls"] + 1
     assert not result["retry_safe"]
 
 
-def test_fresh_schema_contains_request_control_memory_and_effect_billing_tables(
+def test_fresh_schema_contains_request_control_memory_and_call_ledgers(
     pg_database,
 ):
     from sqlalchemy import text
@@ -293,7 +303,6 @@ def test_fresh_schema_contains_request_control_memory_and_effect_billing_tables(
             "requests",
             "retries",
             "policy",
-            "operations",
             "model_attempts",
             "tool_calls",
             "request_images",
@@ -304,8 +313,7 @@ def test_fresh_schema_contains_request_control_memory_and_effect_billing_tables(
             "WHERE table_schema='por_domain' AND table_name='agent_memory' AND column_name='value'"
         )) == "jsonb"
         for table, forbidden in {
-            "operations": {"unit", "usage", "admission_permit"},
-            "requests": {"occupied", "released"},
+            "requests": {"occupied", "released", "reconciliation"},
             "model_attempts": {"artifact", "permit", "status"},
         }.items():
             names = set(

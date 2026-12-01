@@ -12,7 +12,6 @@ from uuid import uuid4
 
 import pytest
 from dbos_support import (  # noqa:F401
-    has_unconfirmed_bills_or_effects,
     holds_business_slot,
     stage_observations,
 )
@@ -207,7 +206,11 @@ def test_live_old_executor_is_fenced_after_public_recovery(pg_database, tmp_path
         assert old.poll() is None
         (directory / "ownership.release").write_text("continue")
         wait(lambda: (directory / "old-denied").exists(), old, directory)
-        assert has_unconfirmed_bills_or_effects(run["run_id"])
+        from open_deep_research.budget import tool_ledger
+        from open_deep_research.workflow.dbos_config import domain_engine
+
+        with domain_engine().connect() as db:
+            assert tool_ledger(db, run["run_id"]) == {"tool_calls": 1, "search_calls": 0}
         assert effect_count(directory) == 0
     finally:
         for process in (old, new):

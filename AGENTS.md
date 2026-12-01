@@ -12,22 +12,21 @@ The root validates and delivers the approved report. Read [the migration audit](
 [the execution architecture](docs/architecture/agent-loop.md) and
 [deployment](docs/architecture/dbos-deployment.md) before changing those boundaries.
 
-The application version is `por-manager-v3` and SDK Runtime is `sdk-manager-v3`.
-Older journals, including `por-manager-v2`, require their matching release to drain
+The application version is `por-manager-v4` and SDK Runtime is `sdk-manager-v4`.
+Older journals, including `por-manager-v3`, require their matching release to drain
 or recover. Existing historical records remain available through read-only
 projections. The DBOS journal and native status own execution. Only the durable
 Finalizer may apply an authorized rewind, once per failure generation. Business
-persistence records request/retry authorization, actual usage and protected effects.
+persistence records request/retry authorization and actual usage.
 
-The tool layer has four owners. `@business_tool` declares the SDK FunctionTool
-and trusted domain/effect. `ToolManager` discovers and binds the catalog.
-`ToolExecutor` owns permission, atomic budget admission, `por.manager_tool`,
-settlement and external receipts. DBOS journals the parent result. A committed
-Manager Tool replays its result. An uncommitted tool re-enters the child SDK
-Runner from the start and counts actual attempts. The child has independent
-Context and bounded cleanup. An existing Apify Actor Run ID permits a read-only
-lookup. An unconfirmed effect without proof of absence or a usable receipt stops
-execution. Do not introduce parallel executors or extra child checkpoints.
+`@business_tool` declares the SDK FunctionTool and trusted domain.
+`ToolManager` discovers and binds the catalog. `ToolExecutor` owns permission,
+atomic budget admission, tool invocation, observation and `por.manager_tool`.
+DBOS journals the parent result. A committed Manager Tool replays its result.
+An uncommitted tool runs the whole child SDK Runner again and counts each actual
+attempt. The child has independent Context and bounded cleanup. Apify Actor
+status and dataset reads are normal SDK tools. The single specialist invocation
+is the recovery unit.
 
 RunState carries the approved Brief, evidence by SDK call ID, the versioned
 Review, current report and final approval. Only the Manager accepts checked

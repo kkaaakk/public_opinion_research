@@ -43,7 +43,6 @@ from open_deep_research.tools.plugins import (
     load_role_plugins,
 )
 from open_deep_research.workflow.execution import (
-    ExecutionControlError,
     StageContext,
     stage_context,
 )
@@ -323,13 +322,12 @@ def _write_mcp_server(tmp_path: Path, source: str = MCP_SERVER, name: str = "plu
 
 # 返回插件声明的 stdio 服务条目。
 def _stdio_server(
-    script: Path, *, domain: str = "social_media", effect: str = "read", name: str = "fixture"
+    script: Path, *, domain: str = "social_media", name: str = "fixture"
 ) -> dict:
     return {
         "name": name,
         "transport": "stdio",
         "domain": domain,
-        "effect": effect,
         "params": {"command": sys.executable, "args": [str(script)]},
     }
 
@@ -343,8 +341,7 @@ def _http_server(url: str, *, headers: dict | None = None) -> dict:
         "name": "fixture",
         "transport": "streamable_http",
         "domain": "social_media",
-        "effect": "read",
-        "params": params,
+            "params": params,
     }
 
 
@@ -576,13 +573,13 @@ def _fake_mcp_discovery(monkeypatch, calls: list[str] | None = None, fail: set[s
             raise RuntimeError("synthetic discovery failure")
         public_name = "echo" if "echo" not in existing else f"{spec.name}__echo"
         existing.add(public_name)
-        return [_fake_tool(public_name, spec.domain, spec.effect)]
+        return [_fake_tool(public_name, spec.domain)]
 
     monkeypatch.setattr(mcp_tools_module, "_load_server_tools", fake)
 
 
 # 构造受控替身 MCP 工具，声明与领域信息保持真实装配路径一致。
-def _fake_tool(name: str, domain: str, effect: str) -> BusinessTool:
+def _fake_tool(name: str, domain: str) -> BusinessTool:
     @function_tool(
         name_override=name,
         description_override="fixture MCP tool",
@@ -593,7 +590,7 @@ def _fake_tool(name: str, domain: str, effect: str) -> BusinessTool:
     async def echo(query: str) -> str:
         return f"fake:{query}"
 
-    return register_tool(echo, domain=domain, effect=effect)
+    return register_tool(echo, domain=domain)
 
 
 # 加载临时插件贡献的工具。
@@ -660,7 +657,7 @@ def test_load_skill_alone_does_not_satisfy_research_capability(tmp_path):
 
     assert not business_agent_module.has_external_research_tool(tools)
     assert business_agent_module.has_external_research_tool(
-        [*tools, BusinessTool(_tool_declaration(), domain="web_search", effect="read")]
+        [*tools, BusinessTool(_tool_declaration(), domain="web_search")]
     )
 
 
@@ -725,7 +722,6 @@ def test_repository_social_plugin_declares_only_apify_mcp(monkeypatch):
     assert server.name == "apify"
     assert server.transport == "streamable_http"
     assert server.domain == "social_media"
-    assert server.effect == "protected"
     assert server.params["headers"] == {"Authorization": "Bearer fixture-token"}
     parsed = urlsplit(server.params["url"])
     assert f"{parsed.scheme}://{parsed.netloc}{parsed.path}" == "https://mcp.apify.com"
@@ -860,10 +856,9 @@ def test_enterprise_manifest_schema_isolation_and_recovery(
         "qcc-risk": "https://agent.qcc.com/mcp/risk/stream",
     }
     for spec in enterprise.servers:
-        assert (spec.transport, spec.domain, spec.effect, spec.optional) == (
+        assert (spec.transport, spec.domain, spec.optional) == (
             "streamable_http",
             "enterprise_information",
-            "protected",
             False,
         )
         assert spec.params["headers"] == {"Authorization": "Bearer fixture-qcc-key"}
@@ -884,7 +879,7 @@ def test_enterprise_manifest_schema_isolation_and_recovery(
             == repository_mcp.catalogs[server][0].inputSchema
         )
         assert tool.sdk_tool.mcp_annotations.readOnlyHint
-        assert (tool.domain, tool.effect) == ("enterprise_information", "protected")
+        assert tool.domain == "enterprise_information"
     internal_tools = asyncio.run(_discover(config, "internal_knowledge"))
     assert not any(
         tool.domain in {"social_media", "enterprise_information"}
@@ -921,7 +916,7 @@ def _structured(payload):
     return CallToolResult(content=[], structuredContent=payload)
 
 
-def test_heimao_and_qichacha_share_sdk_budget_receipts_and_raw_session(
+def test_heimao_and_qichacha_share_tool_ledger_and_raw_session(
     repository_mcp, monkeypatch
 ):
     fixture = repository_mcp
@@ -965,10 +960,10 @@ def test_heimao_and_qichacha_share_sdk_budget_receipts_and_raw_session(
         }
     )
     tools = asyncio.run(_discover(fixture.config, "public_signal"))
-    admitted, settled, operations, returned, actor_receipts = {}, {}, {}, {}, {}
+    admitted, settled = {}, {}
 
     def admit(
-        config, _run, _workflow, _executor, call_id, name, is_search, *, internal=False
+        config, _run, _workflow, _executor, call_id, name, is_search, *, generation, internal=False
     ):
         assert not is_search
         if (
@@ -979,29 +974,12 @@ def test_heimao_and_qichacha_share_sdk_budget_receipts_and_raw_session(
         admitted[call_id] = (name, internal)
         return "admitted"
 
-    def start_operation(
-        _run, _workflow, _executor, op_id, ledger_id, name, *_args, **_kwargs
-    ):
-        assert admitted[ledger_id] == (name, False)
-        operations[op_id] = name
-
     def settle(_run, ledger_id, status):
         settled[ledger_id] = status
         return True
 
     monkeypatch.setattr(tool_executor, "admit_tool_call", admit)
     monkeypatch.setattr(tool_executor, "finish_tool_call", settle)
-    monkeypatch.setattr(tool_executor, "start_operation", start_operation)
-    monkeypatch.setattr(
-        tool_executor,
-        "finish_operation",
-        lambda _run, op_id, status: returned.update({op_id: status}),
-    )
-    monkeypatch.setattr(
-        tool_executor,
-        "record_apify_run",
-        lambda _run, op_id, run_id: actor_receipts.update({op_id: run_id}),
-    )
 
     async def no_io(*_args, **_kwargs):
         return None
@@ -1143,14 +1121,9 @@ def test_heimao_and_qichacha_share_sdk_budget_receipts_and_raw_session(
         ("qcc-company", company_name, company_args),
         ("qcc-risk", company_name, risk_args),
     ]
-    assert operations == {
-        records["actor"].operation_id: actor_name,
-        records["company"].operation_id: company_name,
-        records["risk"].operation_id: risk_name,
+    assert {name for name, internal in admitted.values() if not internal} == {
+        LOAD_SKILL_TOOL, actor_name, "get-actor-run", "get-dataset-items", company_name, risk_name,
     }
-    assert returned == dict.fromkeys(operations, "returned")
-    assert actor_receipts == {records["actor"].operation_id: "fixtureRun1"}
-    assert records["poll"].operation_id is None and records["data"].operation_id is None
     assert result.budget["tool_calls"] == 7 and not result.budget.get("search_calls")
     assert [name for name, internal in admitted.values() if internal] == [
         "get_tool_result"
@@ -1159,81 +1132,61 @@ def test_heimao_and_qichacha_share_sdk_budget_receipts_and_raw_session(
 
 
 @pytest.mark.parametrize("timeout", [False, True], ids=["mcp-error", "timeout"])
-def test_qcc_unknown_outcome_stops_reentry(
+def test_qcc_provider_failure_returns_to_sdk_and_allows_reentry(
     repository_mcp, monkeypatch, memory_ledger, timeout
 ):
     name = "get_company_registration_info"
+    error_text = "fixture MCP request timed out" if timeout else "Fixture provider failure"
     repository_mcp.responses["qcc-company", name] = (
-        TimeoutError("fixture MCP request timed out")
+        TimeoutError(error_text)
         if timeout
         else CallToolResult(
-            content=[TextContent(type="text", text="Fixture provider failure")],
+            content=[TextContent(type="text", text=error_text)],
             isError=True,
         )
     )
-    runtime = _runtime(
-        tools=asyncio.run(_discover(repository_mcp.config, "public_signal"))
-    )
-    executor = runtime.harness.tool_executor
-    retry_executor = _runtime(tools=runtime.tools).harness.tool_executor
-    started, finished = [], []
+    tools = asyncio.run(_discover(repository_mcp.config, "public_signal"))
+    outcomes = []
     monkeypatch.setattr(
-        tool_executor,
-        "start_operation",
-        lambda *_args, **_kwargs: started.append(_args[3]),
-    )
-    monkeypatch.setattr(
-        tool_executor,
-        "finish_operation",
-        lambda _run, op_id, status: finished.append((op_id, status)),
-    )
-    monkeypatch.setattr(
-        tool_executor,
-        "pending_agent_operations",
-        lambda *_args, **_kwargs: {started[0]: None},
-    )
-    monkeypatch.setattr(
-        tool_executor,
-        "record_apify_run",
-        lambda *_args: pytest.fail("Unexpected Apify receipt"),
+        tool_executor, "finish_tool_call",
+        lambda _run, call_id, status: outcomes.append((call_id, status)) or True,
     )
 
     async def observe(*_args, **_kwargs):
         pass
 
     monkeypatch.setattr(StageContext, "observe", observe)
-    scope = StageContext(
-        "fixture-run", "fixture-stage", "public_signal_agent", 0, runtime.config, {}
-    )
     args = {"searchKey": "Fixture Motor Company"}
     arguments = json.dumps(args)
-    context = ToolContext(
-        context=runtime.harness.context,
-        tool_name=name,
-        tool_call_id="enterprise-failure",
-        tool_arguments=arguments,
-    )
 
-    async def run():
+    async def invoke():
+        runtime = _runtime(tools=tools)
+        executor = runtime.harness.tool_executor
+        context = ToolContext(
+            context=runtime.harness.context,
+            tool_name=name,
+            tool_call_id="company",
+            tool_arguments=arguments,
+        )
+        scope = StageContext(
+            "fixture-run", "fixture-stage", "public_signal_agent", 0, runtime.config, {}
+        )
         token = stage_context.set(scope)
         try:
-            with pytest.raises(
-                ExecutionControlError, match="requires reconciliation"
-            ) as error:
-                await executor.invoke(executor.tools[name].sdk_tool, context, arguments)
-            assert error.value.unknown_outcome
-            with pytest.raises(
-                ExecutionControlError, match="unconfirmed external operation"
-            ):
-                await retry_executor.confirm_operations(allow_lookup=True)
+            output = await executor.invoke(executor.tools[name].sdk_tool, context, arguments)
         finally:
             stage_context.reset(token)
+        assert executor.budget.delta["tool_calls"] == 1
+        return output, runtime.harness.results["company"].status
 
-    asyncio.run(run())
-    assert len(started) == 1 and finished == [(started[0], "unknown")]
-    assert repository_mcp.calls == [("qcc-company", name, args)]
-    record = runtime.harness.results["enterprise-failure"]
-    assert record.status == "failed" and record.effect_status == "uncertain"
+    assert asyncio.run(invoke()) == (f"Error executing tool: {error_text}", "failed")
+    company = {"name": "Fixture Motor Company"}
+    repository_mcp.responses["qcc-company", name] = _structured(company)
+    output, status = asyncio.run(invoke())
+    assert status == "succeeded" and json.loads(output)["structured_content"] == company
+    assert [status for _, status in outcomes] == ["failed", "returned"]
+    assert len({call_id for call_id, _ in outcomes}) == 2
+    assert repository_mcp.calls == [("qcc-company", name, args)] * 2
 
 
 # 验证缺少 Apify Token 时显式启用的插件在启动前失败，而不是静默降级。
@@ -1256,7 +1209,6 @@ def test_agent_sees_skill_summary_and_loads_it_through_executor(tmp_path):
         tool for tool in tools if isinstance(tool, BusinessTool) and tool.name == LOAD_SKILL_TOOL
     )
     assert load_skill.domain == "core"
-    assert load_skill.effect == "read"
     assert "xiaohongshu (XHS Skill)" in load_skill.description
     skill_prompt = build_skill_prompt(
         Configuration.from_runnable_config(config), "public_signal", SOCIAL_DOMAINS
@@ -1295,7 +1247,6 @@ def test_agent_sees_skill_summary_and_loads_it_through_executor(tmp_path):
     assert "XHS Skill" in str(record.observation)
     assert result.budget["tool_calls"] == 1
     # load_skill is a read-only tool: it never opens a protected operation receipt.
-    assert record.operation_id is None
 
 
 # 验证非法名称与路径形式的 Skill 请求被拒绝且不会泄露文件。
@@ -1369,37 +1320,29 @@ def test_agent_runs_apify_actor_chain_through_tool_executor(
     _write_plugin(
         tmp_path,
         skills=[("xiaohongshu", "小红书舆情调研", "XHS guidance.")],
-        servers=[_stdio_server(script, effect="protected", name="apify")],
+        servers=[_stdio_server(script, name="apify")],
         mcp=True,
     )
     tools, plugins = _load_fixture_tools(tmp_path)
 
     assert APIFY_DEDICATED_TOOLS <= {tool.name for tool in tools}
     assert all(
-        tool.domain == "social_media" and tool.effect == "protected"
+        tool.domain == "social_media"
         for tool in tools
         if tool.name in APIFY_DEDICATED_TOOLS
     )
     assert plugins.assembled_servers == frozenset({"apify"})
 
-    starts: list[tuple] = []
-    finishes: list[tuple] = []
+    outcomes: list[str] = []
 
-    def start_operation(*args, **kwargs):
-        starts.append(args)
-
-    def finish_operation(*args):
-        finishes.append(args)
-
-    async def commit(write, *args):
-        await asyncio.to_thread(write, *args)
+    def finish(_run, _call_id, status):
+        outcomes.append(status)
+        return True
 
     async def observe(_self, _kind, _payload, *, call_id=None):
         return None
 
-    monkeypatch.setattr(tool_executor, "start_operation", start_operation)
-    monkeypatch.setattr(tool_executor, "finish_operation", finish_operation)
-    monkeypatch.setattr(tool_executor, "commit_receipt", commit)
+    monkeypatch.setattr(tool_executor, "finish_tool_call", finish)
     monkeypatch.setattr(StageContext, "observe", observe)
     # This test isolates plugins and MCP; model and execution storage are out of scope.
     async def begin_model_call(*_args):
@@ -1459,12 +1402,7 @@ def test_agent_runs_apify_actor_chain_through_tool_executor(
         runtime.harness.results["items"].observation
     )
     assert result.budget["tool_calls"] == 3
-    # The Actor tool and dataset reader are protected; load_skill is read-only.
-    for call_id in ("run", "items"):
-        assert runtime.harness.results[call_id].operation_id is not None
-    assert runtime.harness.results["skill"].operation_id is None
-    assert len(starts) == 2
-    assert [entry[-1] for entry in finishes] == ["returned"] * 2
+    assert outcomes == ["returned"] * 3
 
 
 # 验证 Actor 失败会作为工具失败报告，不会伪装成成功证据。
@@ -1472,7 +1410,7 @@ def test_failed_actor_is_reported_as_tool_failure(tmp_path):
     script = _write_mcp_server(tmp_path, FAILING_APIFY_SERVER, "apify_fail")
     _write_plugin(
         tmp_path,
-        servers=[_stdio_server(script, effect="protected", name="apify")],
+        servers=[_stdio_server(script, name="apify")],
         mcp=True,
     )
     tools, _plugins = _load_fixture_tools(tmp_path)
@@ -1503,7 +1441,7 @@ def test_empty_dataset_returns_no_synthetic_evidence(tmp_path):
     script = _write_mcp_server(tmp_path, EMPTY_DATASET_SERVER, "apify_empty")
     _write_plugin(
         tmp_path,
-        servers=[_stdio_server(script, effect="protected", name="apify")],
+        servers=[_stdio_server(script, name="apify")],
         mcp=True,
     )
     tools, _plugins = _load_fixture_tools(tmp_path)
@@ -1540,7 +1478,6 @@ def test_plugin_mcp_tool_runs_through_existing_tool_executor(tmp_path):
     echo = next(tool for tool in tools if tool.name == "echo")
     assert isinstance(echo, BusinessTool)
     assert echo.domain == "social_media"
-    assert echo.effect == "read"
 
     model = ScriptedModel(
         [
@@ -1571,7 +1508,6 @@ def test_global_and_plugin_mcp_servers_load_once_and_execute(tmp_path, monkeypat
     global_spec = MCPServerSpec(
         name="global-mcp",
         domain="social_media",
-        effect="read",
         transport="stdio",
         params={"command": sys.executable, "args": [str(global_script)]},
     )
@@ -1743,7 +1679,6 @@ def test_http_identity_drops_credentials_and_query_tokens():
     spec = MCPServerSpec(
         name="web",
         domain="social_media",
-        effect="read",
         transport="streamable_http",
         params={
             "url": "https://user:pass@example.com:8443/mcp?token=secret-value",
@@ -1763,7 +1698,6 @@ def test_stdio_identity_filters_secret_values_but_tracks_safe_args():
     spec = MCPServerSpec(
         name="db",
         domain="database",
-        effect="read",
         transport="stdio",
         params={
             "command": "npx",

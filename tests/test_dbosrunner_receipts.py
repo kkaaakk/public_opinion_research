@@ -14,7 +14,7 @@ from open_deep_research.workflow.dbos_config import domain_engine, native_client
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.parametrize("boundary", ["model", "protected_tool"])
+@pytest.mark.parametrize("boundary", ["model", "tool"])
 @pytest.mark.parametrize("window", ["before_commit", "after_commit"])
 def test_finished_receipt_retries_control_only(
     native_case, monkeypatch, boundary, window
@@ -23,15 +23,8 @@ def test_finished_receipt_retries_control_only(
     injected = []
     lock = threading.Lock()
     module = budget if boundary == "model" else tool_executor
-    name = "finish_model_attempt" if boundary == "model" else "finish_operation"
+    name = "finish_model_attempt" if boundary == "model" else "finish_tool_call"
     original = getattr(module, name)
-    original_effect = tool_executor.tool_effect
-
-    def effect(tool):
-        return "protected" if tool.name == "web_search" else original_effect(tool)
-
-    if boundary == "protected_tool":
-        monkeypatch.setattr(tool_executor, "tool_effect", effect)
 
     def fail_once(*args):
         with lock:
@@ -42,11 +35,13 @@ def test_finished_receipt_retries_control_only(
             raise OperationalError(
                 "Synthetic receipt write unavailable", None, Exception("before commit")
             )
-        original(*args)
+        result = original(*args)
         if inject:
             raise OperationalError(
                 "Synthetic receipt ACK lost", None, Exception("after commit")
             )
+
+        return result
 
     monkeypatch.setattr(module, name, fail_once)
     run = case.create()
@@ -83,12 +78,17 @@ def test_finished_receipt_retries_control_only(
     assert sorted(event["name"] for event in returned) == [
         "get_research_result", "rag_search", "web_search",
     ]
-    original(*injected[0])
-    with pytest.raises(execution.ExecutionControlError, match="[Cc]onflicting|match"):
-        original(
-            *injected[0][:-1],
-            {"model_calls": 999} if boundary == "model" else "unknown",
-        )
+    if boundary == "model":
+        original(*injected[0])
+        with pytest.raises(execution.ExecutionControlError, match="Conflicting"):
+            original(*injected[0][:-1], {"model_calls": 999})
+    else:
+        call_id = injected[0][1]
+        with domain_engine().connect() as db:
+            assert db.scalar(
+                text("SELECT status FROM por_domain.tool_calls WHERE id=:id"), {"id": call_id},
+            ) == ("admitted" if window == "before_commit" else "returned")
+        assert original(*injected[0])
     assert case.client.read_events(run["run_id"], "alice", 0, 1000) == events
 
 

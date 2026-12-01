@@ -108,7 +108,7 @@ def main(argv=None):
         # Do not print URLs, response bodies or credentials. A lost create ACK
         # is resolved by repeating the same key and body, never a new delivery.
         print(  # noqa: T201
-            "Run API request failed. Reconcile the Run or repeat the same request key."
+            "Run API request failed. Check the Run or repeat the same request key."
         )
         return 1
     return 0

@@ -1,19 +1,21 @@
-"""Real PostgreSQL contract for upgrading an existing call ledger."""
+"""Offline and PostgreSQL contracts for the domain upgrade."""
+
+from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
 
+from open_deep_research.web.run_data import RunConflict
+from open_deep_research.workflow import domain_schema
 from open_deep_research.workflow.dbos_config import domain_engine
 from open_deep_research.workflow.domain_schema import initialize_domain
 
-pytestmark = pytest.mark.integration
-
 # The previous release's shape: no tool name, no status, a smallint search
-# marker, and Operations with no link to the Tool Call that caused them.
+# marker, plus the retired Operations table.
 DOWNGRADE = (
-    "ALTER TABLE por_domain.operations DROP CONSTRAINT operations_tool_call_fkey",
-    "ALTER TABLE por_domain.operations DROP COLUMN tool_call_id",
+    "ALTER TABLE por_domain.requests ADD COLUMN reconciliation text",
+    "CREATE TABLE por_domain.operations (run_id text, id text, name text, fingerprint text, executor_id text, outcome text)",
+    "CREATE INDEX legacy_operation_name ON por_domain.operations(name)",
     "ALTER TABLE por_domain.tool_calls DROP CONSTRAINT tool_calls_status_check",
     "ALTER TABLE por_domain.tool_calls DROP COLUMN name",
     "ALTER TABLE por_domain.tool_calls DROP COLUMN status",
@@ -37,20 +39,7 @@ def _columns(table):
         }
 
 
-def _constraints(table):
-    with domain_engine().connect() as db:
-        return {
-            row[0]
-            for row in db.execute(
-                text(
-                    "SELECT constraint_name FROM information_schema.table_constraints "
-                    "WHERE table_schema='por_domain' AND table_name=:t"
-                ),
-                {"t": table},
-            )
-        }
-
-
+@pytest.mark.integration
 def test_installer_upgrades_the_previous_call_ledger(pg_database):
     with domain_engine().begin() as db:
         for statement in DOWNGRADE:
@@ -82,8 +71,7 @@ def test_installer_upgrades_the_previous_call_ledger(pg_database):
 
     assert {"name", "search", "status"} <= _columns("tool_calls")
     assert "search_calls" not in _columns("tool_calls")
-    assert "tool_call_id" in _columns("operations")
-    assert "operations_tool_call_fkey" in _constraints("operations")
+    assert "reconciliation" not in _columns("requests")
     with domain_engine().connect() as db:
         assert db.execute(
             text(
@@ -91,19 +79,59 @@ def test_installer_upgrades_the_previous_call_ledger(pg_database):
                 "WHERE run_id='legacy-run' AND id='legacy-call'"
             )
         ).one() == (True, "admitted")
-        assert db.execute(
-            text(
-                "SELECT tool_call_id, outcome FROM por_domain.operations "
-                "WHERE run_id='legacy-run' AND id='legacy-op'"
-            )
-        ).one() == (None, "returned")
+        assert db.scalar(text("SELECT to_regclass('por_domain.operations')")) is None
+        assert db.scalar(text("SELECT to_regclass('por_domain.legacy_operation_name')")) is None
 
-    with pytest.raises(IntegrityError):
-        with domain_engine().begin() as db:
-            db.execute(
-                text(
-                    "INSERT INTO por_domain.operations"
-                    "(run_id, id, tool_call_id, name, fingerprint, executor_id) "
-                    "VALUES ('legacy-run', 'orphan', 'unknown-call', 'publish', 'fp', 'e')"
-                )
-            )
+
+def test_mock_cutover_checks_old_journals_before_dropping_and_can_run_twice(monkeypatch):
+    engine = MagicMock()
+    db = engine.begin.return_value.__enter__.return_value
+    current = {"active": True, "operations": True, "reconciliation": True}
+    commands = []
+
+    def exists(_db, name):
+        return name == "por_domain.operations" and current["operations"]
+
+    def columns(_db, table):
+        if table == "requests":
+            return {"reconciliation"} if current["reconciliation"] else set()
+        return {"name", "search", "status"}
+
+    def verify_journals():
+        commands.append("check journals")
+        if current["active"]:
+            raise RunConflict("old journal active")
+
+    def execute(sql):
+        commands.append(sql)
+        if sql.startswith("DROP TABLE"):
+            current["operations"] = False
+        if "DROP COLUMN IF EXISTS reconciliation" in sql:
+            current["reconciliation"] = False
+
+    monkeypatch.setattr(domain_schema, "domain_engine", lambda: engine)
+    monkeypatch.setattr(domain_schema, "_exists", exists)
+    monkeypatch.setattr(domain_schema, "_columns", columns)
+    monkeypatch.setattr(domain_schema, "_constraints", lambda *_: {"tool_calls_status_check"})
+    monkeypatch.setattr(domain_schema, "_policy", lambda: "current")
+    monkeypatch.setattr(domain_schema, "require_matching_journals", verify_journals)
+    db.scalar.return_value = "current"
+    db.exec_driver_sql.side_effect = execute
+
+    with pytest.raises(RunConflict, match="old journal active"):
+        initialize_domain()
+    assert current == {"active": True, "operations": True, "reconciliation": True}
+
+    current["active"] = False
+    initialize_domain()
+    initialize_domain()
+    retired = [sql for sql in commands if sql.startswith("DROP ") or "DROP COLUMN" in sql]
+    assert retired == [
+        "DROP TABLE IF EXISTS por_domain.operations",
+        "ALTER TABLE por_domain.requests DROP COLUMN IF EXISTS reconciliation",
+    ]
+    assert commands.index(retired[0]) > max(
+        index for index, command in enumerate(commands) if command == "check journals"
+    )
+    assert commands.count("check journals") == 2
+    assert not any("CREATE TABLE IF NOT EXISTS por_domain.operations" in sql for sql in commands)

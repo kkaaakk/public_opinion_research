@@ -137,7 +137,7 @@ por retry <run-id>
 
 ## 🔭 可观测性与预算
 
-DBOS journal/Step/Stream 持久化执行、阶段、错误和重试。研究历史与证据、工具操作回执共用 Run ID。
+DBOS journal/Step/Stream 持久化执行、阶段、错误和重试。研究历史、证据及模型和工具调用账本共用 Run ID。
 SDK hooks 提供角色执行事实。所有推理使用 SDK Usage 写入模型尝试收据，未知 token 标记为未确认。OpenTelemetry 可按进程启用，只导出经过筛选的诊断信息。LangSmith 仍可用于 RAG 等非模型业务追踪。
 详见 [观测说明](docs/architecture/observability.md)。
 

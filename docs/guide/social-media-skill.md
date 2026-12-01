@@ -22,8 +22,8 @@ Apify 官方托管 MCP 使用 Streamable HTTP。插件通过 `tools` 选择专�
 ## 成本与恢复
 
 - 账单按供应商事件计费。2026-12-01 核对的价格为每条结果 0.035 美元，每次启动 0.00005 美元。黑猫模式用 `maxResults` 限定采集条数，相关调用受 POR 的工具预算准入。运行前以账户额度和实时价格为准。 [Actor 价格](https://apify.com/zhorex/weibo-scraper/pricing)
-- 专属 Actor 启动为 `protected`，运行状态与数据集查询为 `read`。已提交的 `por.manager_tool` 专业 Step 直接重放。子 Agent 重入时可以用已保存的 Actor Run ID 做只读查回。启动结果未知且缺少回执时，执行会要求核对。
-- `por.manager_catalog` 随 Run 保存工具目录。恢复时会校验工具定义及 `load_skill` 中的插件指纹。更新 `social-research` 前，使用对应的旧发行版和插件目录处理已冻结旧目录的活跃 Run。 [工具与回执](../architecture/tools.md) · [部署与恢复](../architecture/dbos-deployment.md)
+- 已提交的 `por.manager_tool` 直接重放。未提交时整个专业 Agent 重新运行，可能再次采集并产生费用。Actor 状态和数据集仍由 Agent 通过明确的业务工具调用查询。
+- `por.manager_catalog` 随 Run 保存工具目录。恢复时会校验工具定义及 `load_skill` 中的插件指纹。更新 `social-research` 前，使用对应的旧发行版和插件目录处理已冻结旧目录的活跃 Run。 [工具执行与预算](../architecture/tools.md) · [部署与恢复](../architecture/dbos-deployment.md)
 
 ## 只读验证
 

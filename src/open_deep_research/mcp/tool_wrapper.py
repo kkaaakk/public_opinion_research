@@ -1,14 +1,12 @@
-# 把 SDK 原生 MCP 工具声明接入现有 ToolExecutor，并保留可信的本地领域与 Effect 策略。
+# 把 SDK 原生 MCP 工具声明接入 ToolExecutor，并保留可信的本地领域。
 """Declare SDK-native MCP tools for the unified business tool executor.
 
 The Agents SDK owns the MCP transport, tool discovery and tool Schema.  This
 module only:
 
 * resolves server-scoped names for conflicting tools,
-* attaches the trusted local ``domain`` / ``effect`` policy, and
-* routes the native MCP call through ``ToolExecutor.execute()`` so budgets,
-  role permissions, ``por.manager_tool`` and external-operation receipts remain
-  authoritative.
+* attaches the trusted local ``domain``, and
+* validates arguments and opens the per-call SDK connection for the managed tool.
 
 No MCP-specific executor or second registry lives here.
 """
@@ -16,7 +14,6 @@ No MCP-specific executor or second registry lives here.
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
@@ -28,7 +25,7 @@ from jsonschema.exceptions import ValidationError
 from jsonschema.validators import validator_for
 
 from mcp import McpError
-from open_deep_research.tools import BusinessTool, ToolEffect, ToolNotExecuted
+from open_deep_research.tools import BusinessTool
 
 logger = logging.getLogger(__name__)
 
@@ -81,8 +78,6 @@ def build_mcp_tool(
     server_factory: Callable[[], MCPServer],
     public_name: str,
     domain: str,
-    effect: ToolEffect,
-    apify_actor: bool = False,
 ) -> BusinessTool:
     """Convert one SDK MCP tool and attach trusted business policy.
 
@@ -100,43 +95,10 @@ def build_mcp_tool(
         failure_error_function=None,
         tool_name_override=public_name,
     )
-    invoker = _mcp_tool_invoker(
-        server_name=server_name,
-        server_factory=server_factory,
-        mcp_tool_name=mcp_tool.name,
-        # Validate against the server's original schema, not the SDK's copy.
-        # MCPUtil preserves it today, but the raw schema is the contract.
-        schema=mcp_tool.inputSchema,
-        apify_actor=apify_actor,
-    )
-    declared = replace(
-        declaration,
-        description=declaration.description or public_name,
-        on_invoke_tool=invoker,
-    )
-    return BusinessTool(
-        declared, domain=domain, effect=effect
-    )
-
-
-# 保留服务方 Schema 校验，然后进入统一 execute 边界。
-def _mcp_tool_invoker(
-    *,
-    server_name: str,
-    server_factory: Callable[[], MCPServer],
-    mcp_tool_name: str,
-    schema: dict[str, Any],
-    apify_actor: bool,
-) -> Callable[[ToolContext[Any], str], Any]:
-    """Validate one MCP argument object before the external-operation boundary.
-
-    ``build_mcp_tool`` replaces the SDK invocation callback, so the SDK's own
-    argument validation no longer runs. The server's original ``inputSchema`` is
-    therefore checked here once at declaration time and applied to every call.
-    A validation failure becomes a normal tool error for the model; it never
-    reaches ``ToolExecutor.execute``, so it cannot create an ``operations`` row
-    or an external request.
-    """
+    # Replacing the SDK invocation callback also replaces its argument validation.
+    # Check the server's original schema before any request reaches the server.
+    schema = mcp_tool.inputSchema
+    mcp_tool_name = mcp_tool.name
     validator_class = validator_for(schema)
     validator_class.check_schema(schema)
     validator = validator_class(schema)
@@ -153,59 +115,15 @@ def _mcp_tool_invoker(
             validator.validate(args)
         except ValidationError as exc:
             raise MCPToolError(_validation_message(context.tool_name, exc)) from exc
-        executor = context.context.tool_executor
-        if apify_actor:
+        return await _call_mcp_tool(server_name, server_factory, mcp_tool_name, args)
 
-            async def remember(result):
-                if run_id := _apify_run_id(result.structuredContent):
-                    await executor.remember_apify_run(context, run_id)
-
-            async def launch():
-                return await _call_mcp_tool(
-                    server_name,
-                    server_factory,
-                    mcp_tool_name,
-                    args,
-                    observe_result=remember,
-                    apify_actor=True,
-                )
-
-            async def lookup(run_id):
-                result = await _call_mcp_tool(
-                    server_name, server_factory, "get-actor-run", {"runId": run_id}
-                )
-                receipt = (
-                    result.get("structured_content")
-                    if isinstance(result, dict)
-                    else None
-                )
-                if _apify_run_id(receipt) != run_id or not isinstance(
-                    receipt.get("status"), str
-                ):
-                    raise MCPToolError("Apify did not confirm the original Actor run")
-                # The provider supplies its status and storage IDs. The Agent
-                # can continue with the existing read-only Dataset tool.
-                return result
-
-            return await executor.execute(context, launch, recover_apify=lookup)
-        return await executor.execute(
-            context,
-            _call_mcp_tool,
-            server_name,
-            server_factory,
-            mcp_tool_name,
-            args,
-        )
-
-    return invoke
-
-
-def _apify_run_id(receipt):
-    run_id = receipt.get("runId") if isinstance(receipt, dict) else None
-    return (
-        run_id
-        if isinstance(run_id, str) and re.fullmatch(r"[A-Za-z0-9]{1,128}", run_id)
-        else None
+    return BusinessTool(
+        replace(
+            declaration,
+            description=declaration.description or public_name,
+            on_invoke_tool=invoke,
+        ),
+        domain=domain,
     )
 
 
@@ -222,60 +140,22 @@ def _validation_message(tool_name: str, error: ValidationError) -> str:
     return f"MCP tool '{tool_name}' rejected its arguments at '{path}': {detail}"
 
 
-# Apify MCP 在启动 Actor 前明确拒绝请求时返回的稳定文本。
-# 只有确认没有 runId 且命中这些标记时才允许标记 not_executed。
-_APIFY_INPUT_REJECTION = (
-    "Please ensure the input is correct and matches the Actor's input schema."
-)
-_APIFY_ACTOR_NOT_FOUND = re.compile(r"^Actor '.*' was not found\.")
-
-
-# 提取 MCP 错误结果中的文本内容。
-def _text_content(result: Any) -> str:
-    return "\n".join(
-        item.text
-        for item in (result.content or ())
-        if getattr(item, "type", type(item).__name__) == "text"
-    )
-
-
-# 判断服务方是否明确证明请求在启动前被拒绝。
-def _confirmed_pre_run_rejection(text: str) -> bool:
-    return bool(
-        _APIFY_INPUT_REJECTION in text
-        or _APIFY_ACTOR_NOT_FOUND.match(text.strip())
-    )
-
-
 # 每次调用使用独立连接，断连或取消后不会复用失效会话。
 async def _call_mcp_tool(
     server_name: str,
     server_factory: Callable[[], MCPServer],
     mcp_tool_name: str,
     args: dict[str, Any],
-    *,
-    observe_result=None,
-    apify_actor: bool = False,
 ) -> Any:
     """Call the remote MCP tool over a fresh SDK connection.
 
     MCP stdio transports own a subprocess and anyio task group, so connect,
-    call and cleanup stay in this coroutine.  The executor's Step still owns
-    the durable result and any protected-operation receipt.
+    call and cleanup stay in this coroutine.
     """
     server = server_factory()
     try:
         async with server:
             result = await server.call_tool(mcp_tool_name, args)
-            if observe_result is not None:
-                await observe_result(result)
-            if (
-                apify_actor
-                and result.isError
-                and not _apify_run_id(result.structuredContent)
-                and _confirmed_pre_run_rejection(_text_content(result))
-            ):
-                raise ToolNotExecuted(_text_content(result))
     except BaseException as exc:
         interaction = _interaction_required_message(exc)
         if interaction is not None:

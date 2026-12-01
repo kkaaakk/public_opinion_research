@@ -86,7 +86,6 @@ def _json_default(value: Any) -> Any:
                     else "ExecutionControlError"
                 ),
                 "budget_usage": getattr(value, "budget_usage", getattr(control, "budget_usage", {})),
-                "unknown_outcome": getattr(control, "unknown_outcome", False),
                 **admission,
             }
         return {
@@ -135,7 +134,6 @@ def loads(value: str) -> Any:
             }[item["__por_control_error__"]]
             error = cls(item["__por_control_error__"])
             error.budget_usage = item["budget_usage"]
-            error.unknown_outcome = item.get("unknown_outcome", False)
         elif "__dbos_error__" in item:
             error = RuntimeError(item["__dbos_error__"])
             error.budget_usage = item.get("budget_usage", {})
@@ -217,7 +215,6 @@ def sdk_observation(payload: dict) -> dict:
         "invocation_id",
         "task_id",
         "tool_call_id",
-        "operation_id",
         "stage",
         "error_type",
         "reason",
@@ -378,13 +375,11 @@ def legacy_projection(db, run_id):
         return {}, {}, False
     view = {}
     usage = {}
-    unresolved = False
+    unsettled = False
     for stage in db.execute(
         text(f"""
         SELECT u.id,u.name,u.artifact,u.usage,u.error,u.settled,
-            ARRAY(SELECT o.usage FROM {LEGACY_SCHEMA}.operations o WHERE o.unit=u.id) AS costs,
-            EXISTS(SELECT 1 FROM {LEGACY_SCHEMA}.operations o
-                   WHERE o.unit=u.id AND o.status IN ('started','uncertain')) AS unknown_effect
+            ARRAY(SELECT o.usage FROM {LEGACY_SCHEMA}.operations o WHERE o.unit=u.id) AS costs
         FROM {LEGACY_SCHEMA}.units u WHERE u.run_id=:id ORDER BY u.id
         """),
         {"id": run_id},
@@ -396,7 +391,7 @@ def legacy_projection(db, run_id):
                 lower_bound = merge_budget_usage(lower_bound, loads(cost))
             billed = merge_budget_usage(billed, diff_budget_usage(lower_bound, billed))
         usage = merge_budget_usage(usage, billed)
-        unresolved |= not stage["settled"] or stage["unknown_effect"]
+        unsettled |= not stage["settled"]
         patch = loads(stage["artifact"])["patch"] if stage["artifact"] else {}
         if stage["artifact"]:
             view.setdefault("completed_steps", []).append(stage["name"])
@@ -410,4 +405,4 @@ def legacy_projection(db, run_id):
             view.setdefault("legacy_roles", []).append(
                 dict(role=role, content=content, stage_id=stage["id"], completed_at="")
             )
-    return view, usage, unresolved
+    return view, usage, unsettled

@@ -53,13 +53,11 @@ _IDENTITY = frozenset(
         "research_round",
         "generation",
         "tool_call_id",
-        "operation_id",
         "model_turn",
         "step",
         "status",
         "error_type",
         "failure_kind",
-        "effect_status",
     }
 )
 _COUNTS = frozenset(

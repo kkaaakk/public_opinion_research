@@ -239,7 +239,7 @@ def install_sdk(
 
         if role == "internal_knowledge" and local_tool is not None:
             return [local_tool]
-        return [_tool(role, coroutine=search, effect="read")]
+        return [_tool(role, coroutine=search)]
 
     original_invocation = SDKContextHarness.invocation
 

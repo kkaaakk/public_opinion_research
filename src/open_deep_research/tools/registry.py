@@ -3,22 +3,10 @@
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import BaseTool
 
 from open_deep_research.config_values import get_config_value
 from open_deep_research.configuration import Configuration, RetrievalMode, SearchAPI
 from open_deep_research.search.tavily import web_search
-from open_deep_research.tools import BusinessTool, ToolEffect
-
-
-def tool_effect(tool: BusinessTool | BaseTool) -> ToolEffect:
-    """Treat unknown or unclassified effects as protected."""
-    effect = (
-        tool.effect
-        if isinstance(tool, BusinessTool)
-        else (tool.metadata or {}).get("effect")
-    )
-    return effect if effect in ("read", "idempotent") else "protected"
 
 
 # 按搜索供应商选择原生搜索声明或项目搜索工具。

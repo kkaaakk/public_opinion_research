@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import builtins
 import logging
-import time
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -21,10 +20,10 @@ from open_deep_research.web.run_data import (
     digest,
     publish_event,
     read_request,
+    retry_generation,
     sdk_observation,
 )
 from open_deep_research.workflow.dbos_config import (
-    FACT_WRITE_GRACE_SECONDS,
     domain_engine,
     native_client,
 )
@@ -44,9 +43,7 @@ ToolAdmission = Literal["admitted", "duplicate", "rejected"]
 
 
 class ExecutionControlError(RuntimeError):
-    """Abort SDK execution when an external boundary cannot be confirmed."""
-
-    unknown_outcome: bool = False
+    """Abort SDK execution when the application cannot continue safely."""
 
 
 def native_step_available() -> bool:
@@ -133,9 +130,6 @@ def persisted_control_error(error):
 
     causes = list(error_chain(error))
     for cause in causes:
-        if isinstance(cause, ExecutionControlError) and cause.unknown_outcome:
-            return cause
-    for cause in causes:
         if isinstance(cause, (ExecutionControlError, ModelBudgetExceeded)):
             return cause
     if any(isinstance(cause, SQLAlchemyError) for cause in causes):
@@ -196,7 +190,7 @@ async def stage_timeout(seconds):
 
 
 async def finish_owned(task):
-    """Wait for an already started receipt write or synchronous I/O to finish."""
+    """Wait for an already started ledger write or synchronous I/O to finish."""
     cancellation = None
     while not task.done():
         try:
@@ -282,9 +276,7 @@ class StageContext:
                     **detail,
                 )
 
-        # Observations are progress, not business facts: the model, tool and
-        # operation ledgers stay authoritative, so a storage blip must not fail
-        # the Agent loop. The idempotency key makes the retry harmless.
+        # Progress is best effort. The model and tool ledgers remain authoritative.
         try:
             await asyncio.to_thread(publish)
         except SQLAlchemyError:
@@ -296,125 +288,27 @@ stage_context: ContextVar[StageContext | None] = ContextVar(
 )
 
 
-def unconfirmed(message):
-    error = ExecutionControlError(message)
-    error.unknown_outcome = True
-    return error
-
-
-def require_live_effect(db, run_id, workflow_id, executor_id):
-    """Fence new effects using cancellation intent and the native executor status."""
+def require_live_execution(db, run_id, workflow_id, executor_id, generation):
+    """Lock the Run before admitting work for its current native executor."""
+    if workflow_id != run_id and not (workflow_id or "").startswith(run_id + ":"):
+        raise ExecutionControlError("Native workflow does not own this Run")
     request = read_request(run_id, db=db, lock=True)
     if request["cancel_requested"]:
         raise dbos_error.DBOSWorkflowCancelledError("Cancellation requested")
+    if retry_generation(db, run_id) != generation:
+        raise ExecutionControlError("Run generation no longer owns execution")
     workflows = native_client().list_workflows(
         workflow_ids=[workflow_id], load_input=False, load_output=False
     )
     if not workflows or workflows[0].status == "CANCELLED":
         raise dbos_error.DBOSWorkflowCancelledError("Workflow is cancelled")
     if workflows[0].status != "PENDING" or workflows[0].executor_id != executor_id:
-        raise ExecutionControlError("Native executor no longer owns this effect")
+        raise ExecutionControlError("Native executor no longer owns this Run")
     return workflows[0]
 
 
-def start_operation(
-    run_id, workflow_id, executor_id, operation_id, tool_call_id, name, fingerprint,
-    *, agent_step=None,
-):
-    """Admit a fresh effect or return the original Apify run to look up."""
-    with domain_engine().begin() as db:
-        require_live_effect(db, run_id, workflow_id, executor_id)
-        keys = dict(
-            r=run_id,
-            id=operation_id,
-            tool_call=tool_call_id,
-            name=name,
-            fingerprint=fingerprint,
-            executor=executor_id,
-            workflow=workflow_id,
-            step=agent_step,
-        )
-        if db.scalar(
-            text("""
-            SELECT EXISTS (SELECT 1 FROM por_domain.operations WHERE run_id=:r
-                AND id<>:id AND name=:name AND fingerprint=:fingerprint
-                AND (outcome IS NULL OR outcome='unknown'))
-            """),
-            keys,
-        ):
-            raise unconfirmed(
-                "Another call with the same input has an unconfirmed external effect"
-            )
-        if db.execute(
-            text("""
-            INSERT INTO por_domain.operations(
-                run_id,id,tool_call_id,name,fingerprint,executor_id,workflow_id,step_id)
-            VALUES (:r,:id,:tool_call,:name,:fingerprint,:executor,:workflow,:step)
-            ON CONFLICT DO NOTHING
-            """),
-            keys,
-        ).rowcount:
-            return None
-        operation = db.execute(
-            text("""
-            SELECT outcome, apify_run_id FROM por_domain.operations
-            WHERE run_id=:r AND id=:id AND fingerprint=:fingerprint
-            """),
-            keys,
-        ).first()
-        if operation and operation.apify_run_id:
-            return operation.apify_run_id
-        if operation and operation.outcome == "not_executed":
-            db.execute(
-                text("""
-                UPDATE por_domain.operations SET outcome=NULL, executor_id=:executor
-                WHERE run_id=:r AND id=:id
-                """),
-                keys,
-            )
-            return None
-        if operation and operation.outcome == "returned":
-            raise ExecutionControlError(
-                "External operation returned earlier and has no recoverable result"
-            )
-        raise unconfirmed(
-            "External tool already ran for this call; its receipt is authoritative "
-            "and the response was not journaled"
-        )
-
-
-def pending_agent_operations(run_id, workflow_id, step_id, *, include_returned=False):
-    """Check durable child effects even if its next model picks different tools."""
-    with domain_engine().connect() as db:
-        rows = db.execute(
-            text("""
-            SELECT id, apify_run_id FROM por_domain.operations
-            WHERE run_id=:r AND workflow_id=:workflow AND step_id=:step
-            AND (outcome IS NULL OR outcome='unknown' OR (:returned AND outcome='returned'))
-            """),
-            dict(r=run_id, workflow=workflow_id, step=step_id, returned=include_returned),
-        )
-        return {operation_id: actor_run_id for operation_id, actor_run_id in rows}
-
-
-def record_apify_run(run_id, operation_id, actor_run_id):
-    """Retain the provider's receipt before result handling or Step commit."""
-    with domain_engine().begin() as db:
-        if (
-            db.execute(
-                text("""
-            UPDATE por_domain.operations SET apify_run_id=:actor
-            WHERE run_id=:r AND id=:id AND (apify_run_id IS NULL OR apify_run_id=:actor)
-            """),
-                dict(r=run_id, id=operation_id, actor=actor_run_id),
-            ).rowcount
-            != 1
-        ):
-            raise unconfirmed("Conflicting Apify Actor run receipt")
-
-
 def admit_tool_call(
-    configurable, run_id, workflow_id, executor_id, call_id, name, search, *, internal=False
+    configurable, run_id, workflow_id, executor_id, call_id, name, search, *, generation, internal=False
 ) -> ToolAdmission:
     """Admit and record one tool call against the Run-wide tool/search ceiling.
 
@@ -430,7 +324,7 @@ def admit_tool_call(
     keys = {"r": run_id, "id": call_id}
     increment = {"tool_calls": 1, "search_calls": int(bool(search))}
     with domain_engine().begin() as db:
-        require_live_effect(db, run_id, workflow_id, executor_id)
+        require_live_execution(db, run_id, workflow_id, executor_id, generation)
         if db.scalar(
             text("SELECT 1 FROM por_domain.tool_calls WHERE run_id=:r AND id=:id"),
             keys,
@@ -475,67 +369,3 @@ def finish_tool_call(run_id, tool_call_id, status):
                 keys,
             )
         )
-
-
-def finish_operation(run_id, operation_id, outcome, recovered_apify_run=None):
-    with domain_engine().begin() as db:
-        if (
-            db.execute(
-                text("""
-            UPDATE por_domain.operations SET outcome=:outcome
-            WHERE run_id=:r AND id=:id
-            AND (CAST(:actor AS text) IS NULL OR apify_run_id=:actor)
-            AND (
-                outcome IS NULL OR outcome=:outcome
-                OR (outcome='unknown' AND :outcome='returned' AND :actor IS NOT NULL)
-            )
-            """),
-                dict(
-                    r=run_id,
-                    id=operation_id,
-                    outcome=outcome,
-                    actor=recovered_apify_run,
-                ),
-            ).rowcount
-            != 1
-        ):
-            raise unconfirmed(
-                "External tool receipt did not match its original outcome"
-            )
-
-
-async def commit_receipt(write, *args):
-    """Allow retry of a physical receipt write after a lost SQL ACK."""
-
-    async def commit():
-        deadline = time.monotonic() + FACT_WRITE_GRACE_SECONDS
-        while True:
-            try:
-                await asyncio.to_thread(write, *args)
-                return
-            except SQLAlchemyError as exc:
-                if time.monotonic() >= deadline:
-                    raise unconfirmed("Could not confirm the external receipt") from exc
-                await asyncio.sleep(0.5)
-
-    _, cancellation = await finish_owned(asyncio.create_task(commit()))
-    if cancellation is not None:
-        raise cancellation
-
-
-@asynccontextmanager
-async def execution_effect():
-    """Serialize one external commit against application cancellation."""
-    scope = stage_context.get()
-    if scope is None:
-        yield
-        return
-
-    workflow_id, executor_id = DBOS.workflow_id, DBOS.executor_id
-    with domain_engine().begin() as db:
-        _, cancellation = await owned_io(
-            require_live_effect, db, scope.run_id, workflow_id, executor_id
-        )
-        if cancellation is not None:
-            raise cancellation
-        yield

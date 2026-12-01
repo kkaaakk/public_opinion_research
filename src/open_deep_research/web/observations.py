@@ -13,7 +13,10 @@ from open_deep_research.web.run_data import (
     role_deliverables,
     stage_budget,
 )
-from open_deep_research.workflow.dbos_config import MANAGER_JOURNAL_VERSIONS, VERSION
+from open_deep_research.workflow.dbos_config import (
+    MANAGER_JOURNAL_VERSIONS,
+    REPORT_AGENT_JOURNAL_VERSIONS,
+)
 
 _HISTORICAL_ANALYSIS_ROLES = ("risk_assessment", "response_strategy")
 
@@ -172,7 +175,7 @@ def stage_results(client, run_id, version):
             *(name for name, _ in stages),
             *(f"{report['role']}_agent" for report in reports),
             *(["research_review"] if delivery.get("review") else []),
-            *(["report_agent"] if version == VERSION and delivery.get("review") else []),
+            *(["report_agent"] if version in REPORT_AGENT_JOURNAL_VERSIONS and delivery.get("review") else []),
         ],
         "current_step": current,
         "role_reports": reports,

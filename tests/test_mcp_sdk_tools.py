@@ -18,7 +18,6 @@ from pathlib import Path
 
 import pytest
 import uvicorn
-from agents import function_tool
 from agents.mcp import MCPServerStdio
 from agents.testing import ScriptedModel, assistant_message, function_call
 from agents.tool_context import ToolContext
@@ -38,7 +37,7 @@ from open_deep_research.runtime.sdk_context import (
 )
 from open_deep_research.runtime.sdk_runtime import RunBudget
 from open_deep_research.runtime.tool_executor import ToolExecutor
-from open_deep_research.tools import BusinessTool, register_tool
+from open_deep_research.tools import BusinessTool
 from open_deep_research.workflow.execution import StageContext, stage_context
 
 SERVER_SCRIPT = '''from mcp.server.fastmcp import FastMCP
@@ -106,12 +105,10 @@ def _stdio_spec(
     *,
     name: str = "sdk-fixture",
     domain: str = "rag",
-    effect: str = "read",
 ) -> mcp_tools.MCPServerSpec:
     return mcp_tools.MCPServerSpec(
         name=name,
         domain=domain,
-        effect=effect,
         transport="stdio",
         params={"command": sys.executable, "args": [str(script)]},
     )
@@ -141,7 +138,6 @@ def test_sdk_stdio_discovery_declaration_and_real_call(tmp_path):
 
     echo = next(tool for tool in tools if tool.name == "echo")
     assert echo.domain == "rag"
-    assert echo.effect == "read"
     assert echo.sdk_tool.params_json_schema["properties"]["query"]["type"] == "string"
     assert echo.sdk_tool._mcp_tool_binding[1] == "echo"
 
@@ -184,7 +180,6 @@ def test_streamable_http_discovery_and_real_call():
         spec = mcp_tools.MCPServerSpec(
             name="http-fixture",
             domain="rag",
-            effect="read",
             transport="streamable_http",
             params={"url": f"http://127.0.0.1:{port}/mcp"},
         )
@@ -213,22 +208,16 @@ def _wait_for_port(port: int) -> None:
     raise AssertionError("Streamable HTTP test server did not start")
 
 
-def test_name_conflicts_and_trusted_domain_effect(tmp_path):
+def test_name_conflicts_and_trusted_domain(tmp_path):
     script = _write_server(tmp_path)
-    tools = _load(_stdio_spec(script), {"echo"})
+    tools = _load(_stdio_spec(script, domain="document"), {"echo"})
     names = {tool.name for tool in tools}
 
     assert "sdk-fixture__echo" in names
     assert "echo" not in names
     annotated = next(tool for tool in tools if tool.name == "annotated")
-    # The server advertises readOnlyHint, but the local spec says protected.
-    protected = _load(_stdio_spec(script, effect="protected"))
-    protected_annotated = next(
-        tool for tool in protected if tool.name == "annotated"
-    )
-    assert annotated.effect == "read"
-    assert protected_annotated.effect == "protected"
-    assert protected_annotated.sdk_tool.mcp_annotations is not None
+    assert annotated.domain == "document"
+    assert annotated.sdk_tool.mcp_annotations.readOnlyHint is True
 
 
 def test_allocate_tool_name_keeps_duplicates_visible():
@@ -244,20 +233,14 @@ def test_invalid_mcp_arguments_never_reach_the_remote_server(
     from open_deep_research.runtime import tool_executor
 
     script = _write_server(tmp_path)
-    tools = _load(_stdio_spec(script, effect="protected"))
+    tools = _load(_stdio_spec(script))
     record = next(tool for tool in tools if tool.name == "record")
     counter = tmp_path / "calls.txt"
-    starts: list[tuple] = []
-    finishes: list[tuple] = []
+    outcomes: list[str] = []
 
-    def start_operation(*args, **kwargs):
-        starts.append(args)
-
-    def finish_operation(*args):
-        finishes.append(args)
-
-    async def commit(write, *args):
-        await asyncio.to_thread(write, *args)
+    def finish(_run, _call_id, status):
+        outcomes.append(status)
+        return True
 
     async def observe(_self, _kind, _payload, *, call_id=None):
         return None
@@ -265,9 +248,7 @@ def test_invalid_mcp_arguments_never_reach_the_remote_server(
     async def begin_model_call(*_args):
         return None
 
-    monkeypatch.setattr(tool_executor, "start_operation", start_operation)
-    monkeypatch.setattr(tool_executor, "finish_operation", finish_operation)
-    monkeypatch.setattr(tool_executor, "commit_receipt", commit)
+    monkeypatch.setattr(tool_executor, "finish_tool_call", finish)
     monkeypatch.setattr(StageContext, "observe", observe)
     monkeypatch.setattr(generation, "begin_model_call", begin_model_call)
 
@@ -313,22 +294,17 @@ def test_invalid_mcp_arguments_never_reach_the_remote_server(
     assert enum_result.status == "failed"
     assert "action" in str(enum_result.observation)
     assert "general" in str(enum_result.observation)
-    assert enum_result.operation_id is None
     assert missing_result.status == "failed"
     assert "query" in str(missing_result.observation)
     assert "required" in str(missing_result.observation)
-    assert missing_result.operation_id is None
     # The corrected call runs after the model receives the validation error.
     assert runtime.harness.results["valid"].status == "succeeded"
-    assert runtime.harness.results["valid"].operation_id is not None
     assert counter.read_text(encoding="utf-8").splitlines() == ["ok"]
-    assert len(starts) == 1
-    assert finishes[-1][-1] == "returned"
+    assert sorted(outcomes) == ["failed", "failed", "returned"]
 
 
-def test_confirmed_apify_pre_run_rejection_is_not_executed(tmp_path):
+def test_apify_input_rejection_returns_actionable_tool_error(tmp_path):
     from open_deep_research.mcp.tool_wrapper import _call_mcp_tool
-    from open_deep_research.tools import ToolNotExecuted
 
     script = _write_server(tmp_path)
     params = {"command": sys.executable, "args": [str(script)]}
@@ -347,35 +323,10 @@ def test_confirmed_apify_pre_run_rejection_is_not_executed(tmp_path):
             factory,
             "reject-before-run",
             {"query": "q"},
-            apify_actor=True,
         )
 
-    with pytest.raises(ToolNotExecuted, match="matches the Actor's input schema"):
+    with pytest.raises(MCPToolError, match="matches the Actor's input schema"):
         asyncio.run(call())
-
-
-def test_apify_tool_policy_keeps_only_actor_runs_protected():
-    from open_deep_research.mcp.tools import _apify_tool_policy
-
-    assert _apify_tool_policy(
-        True, "zen-studio--douyin-search-scraper", "read"
-    ) == ("protected", True, False)
-    assert _apify_tool_policy(True, "call-actor", "read") == (
-        "protected",
-        True,
-        False,
-    )
-    assert _apify_tool_policy(True, "get-actor-run", "protected") == (
-        "read",
-        False,
-        True,
-    )
-    assert _apify_tool_policy(True, "abort-actor-run", "read") == (
-        "protected",
-        False,
-        False,
-    )
-    assert _apify_tool_policy(False, "echo", "read") == ("read", False, False)
 
 
 def test_nested_mcp_validation_message_names_the_field():
@@ -423,7 +374,6 @@ def test_mcp_error_and_disconnect_are_recorded_as_failed(tmp_path):
     broken = mcp_tools.MCPServerSpec(
         name="broken",
         domain="rag",
-        effect="read",
         transport="stdio",
         params={"command": str(tmp_path / "missing-command"), "args": []},
     )
@@ -456,7 +406,6 @@ def _declare_without_discovery(
         server_factory=spec.create,
         public_name=tool_name,
         domain=spec.domain,
-        effect=spec.effect,
     )
 
 
@@ -487,7 +436,6 @@ def test_mcp_timeout_is_recorded_as_failed(tmp_path):
                 ),
                 public_name="slow",
                 domain="rag",
-                effect="read",
             )
 
     tool = asyncio.run(discover())
@@ -543,11 +491,10 @@ def test_mcp_result_mapping_rejects_multimodal_and_marks_errors():
 
 def test_one_optional_failed_server_does_not_block_others(monkeypatch, tmp_path):
     script = _write_server(tmp_path)
-    good = _stdio_spec(script, name="good", domain="document", effect="read")
+    good = _stdio_spec(script, name="good", domain="document")
     bad = mcp_tools.MCPServerSpec(
         name="bad",
         domain="feishu",
-        effect="protected",
         transport="stdio",
         params={"command": str(tmp_path / "missing-command"), "args": []},
         optional=True,
@@ -584,7 +531,6 @@ def test_required_failed_server_fails_the_start(monkeypatch, tmp_path):
     bad = mcp_tools.MCPServerSpec(
         name="bad",
         domain="feishu",
-        effect="protected",
         transport="stdio",
         params={"command": str(tmp_path / "missing-command"), "args": []},
     )
@@ -610,7 +556,7 @@ def test_mcp_catalog_changes_are_rejected_during_recovery(tmp_path):
         tool for tool in _load(_stdio_spec(_write_server(tmp_path))) if tool.name == "echo"
     )
     catalog = business_agent._tool_catalog([echo])
-    assert catalog[0]["effect"] == "read"
+    assert catalog[0]["domain"] == "rag"
 
     with pytest.raises(ValueError, match="definitions changed"):
         business_agent.validate_catalog(
@@ -667,281 +613,40 @@ def test_duplicate_mcp_tool_call_id_calls_the_remote_once(tmp_path):
     assert harness.results["same-call"].status == "succeeded"
 
 
-def test_cancelled_protected_mcp_call_settles_unknown(
-    monkeypatch, tmp_path, memory_ledger
-):
-    from open_deep_research.runtime import tool_executor
-
-    script = _write_server(tmp_path)
-    slow = next(
-        tool
-        for tool in _load(_stdio_spec(script, effect="protected"))
-        if tool.name == "slow"
-    )
-    finishes: list[tuple] = []
-
-    def start_operation(*_args, **_kwargs):
-        return None
-
-    def finish_operation(*args):
-        finishes.append(args)
-
-    async def commit(write, *args):
-        await asyncio.to_thread(write, *args)
-
-    async def observe(_self, _kind, _payload, *, call_id=None):
-        return None
-
-    monkeypatch.setattr(tool_executor, "start_operation", start_operation)
-    monkeypatch.setattr(tool_executor, "finish_operation", finish_operation)
-    monkeypatch.setattr(tool_executor, "commit_receipt", commit)
-    monkeypatch.setattr(StageContext, "observe", observe)
-
-    harness = SDKContextHarness(role="internal_knowledge", task_id="cancel")
-    executor = ToolExecutor(
-        "internal_knowledge",
-        frozenset({"rag"}),
-        Configuration(research_model="openai:fixture"),
-        {"configurable": {}},
-        RunBudget(initial={}),
-        {slow.name: slow},
-    )
-    harness.tool_executor = executor
-    context = ToolContext(
-        context=harness.context,
-        tool_name="slow",
-        tool_call_id="cancel-call",
-        tool_arguments='{"seconds":5}',
-    )
-    scope = StageContext(
-        "fixture-run",
-        "fixture-stage-cancel",
-        "fixture",
-        0,
-        {"configurable": {}},
-        {},
-    )
-
-    async def run():
-        token = stage_context.set(scope)
-        task = asyncio.create_task(
-            executor.invoke(slow.sdk_tool, context, '{"seconds":5}')
-        )
-        await asyncio.sleep(0.5)
-        task.cancel()
-        try:
-            with pytest.raises(asyncio.CancelledError):
-                await task
-        finally:
-            stage_context.reset(token)
-
-    asyncio.run(run())
-
-    assert harness.results["cancel-call"].status == "cancelled"
-    assert harness.results["cancel-call"].effect_status == "uncertain"
-    assert finishes[-1][-1] == "unknown"
-
-
-@pytest.mark.parametrize("actor_status", [None, "SUCCEEDED", "RUNNING", "FAILED"])
-def test_read_and_protected_mcp_effects_settle_operation_receipts(
-    monkeypatch, memory_ledger, actor_status
-):
-    from open_deep_research.runtime import tool_executor
-
-    starts: list[tuple] = []
-    finishes: list[tuple] = []
-
-    def start_operation(*args, **kwargs):
-        starts.append(args)
-
-    def finish_operation(*args):
-        finishes.append(args)
-
-    async def commit(write, *args):
-        await asyncio.to_thread(write, *args)
-
-    async def observe(_self, _kind, _payload, *, call_id=None):
-        return None
-
-    monkeypatch.setattr(tool_executor, "start_operation", start_operation)
-    monkeypatch.setattr(tool_executor, "finish_operation", finish_operation)
-    monkeypatch.setattr(tool_executor, "commit_receipt", commit)
-    monkeypatch.setattr(StageContext, "observe", observe)
-
-    def build(effect: str) -> BusinessTool:
-        @function_tool(
-            name_override="remote_echo",
-            description_override="fixture",
-            use_docstring_info=False,
-            strict_mode=False,
-            failure_error_function=None,
-        )
-        async def declared(context: ToolContext, query: str) -> str:
-            async def business(value: str) -> str | dict:
-                if actor_status is None:
-                    return "ok:" + value
-                receipt = {"runId": "actor-fixture", "status": actor_status}
-                return _normalise_result(
-                    "apify",
-                    "call-actor",
-                    CallToolResult(
-                        content=[TextContent(type="text", text=json.dumps(receipt))],
-                        structuredContent=receipt,
-                    ),
-                )
-
-            return await context.context.tool_executor.execute(
-                context, business, query
-            )
-
-        return register_tool(declared, domain="rag", effect=effect)
-
-    async def run(effect: str):
-        tool = build(effect)
-        harness = SDKContextHarness(
-            role="internal_knowledge", task_id=f"task-{effect}"
-        )
-        executor = ToolExecutor(
-            "internal_knowledge",
-            frozenset({"rag"}),
-            Configuration(research_model="openai:fixture"),
-            {"configurable": {}},
-            RunBudget(initial={}),
-            {tool.name: tool},
-        )
-        harness.tool_executor = executor
-        context = ToolContext(
-            context=harness.context,
-            tool_name="remote_echo",
-            tool_call_id=f"call-{effect}",
-            tool_arguments='{"query":"q"}',
-        )
-        scope = StageContext(
-            "fixture-run",
-            f"fixture-stage-{effect}",
-            "fixture",
-            0,
-            {"configurable": {}},
-            {},
-        )
-        token = stage_context.set(scope)
-        try:
-            return await executor.invoke(
-                tool.sdk_tool, context, '{"query":"q"}'
-            )
-        finally:
-            stage_context.reset(token)
-
-    read_result = asyncio.run(run("read"))
-    if actor_status is None:
-        assert read_result == "ok:q"
-    else:
-        assert json.loads(read_result)["structured_content"] == {
-            "runId": "actor-fixture",
-            "status": actor_status,
-        }
-    assert starts == [] and finishes == []
-
-    assert asyncio.run(run("protected")) == read_result
-    assert len(starts) == 1
-    assert finishes[-1][-1] == "returned"
-
-
-def test_dedicated_apify_actor_reuses_the_original_run(
-    tmp_path, monkeypatch, memory_ledger
-):
-    from open_deep_research.runtime import tool_executor
-
-    actor_receipt = {
-        "runId": "run1abc",
-        "status": "SUCCEEDED",
-        "defaultDatasetId": "ds-1",
-    }
-    results = [
-        CallToolResult(
-            content=[TextContent(type="text", text=json.dumps(actor_receipt))],
-            structuredContent=actor_receipt,
-        ),
-        CallToolResult(
-            content=[TextContent(type="text", text=json.dumps(actor_receipt))],
-            structuredContent=actor_receipt,
-        ),
-    ]
-    calls: list[str] = []
-
-    class Connection:
+def _mock_mcp_tool(name, call_tool):
+    class Connection(MCPServerStdio):
         async def __aenter__(self):
             return self
 
         async def __aexit__(self, *_exc):
             return False
 
-        async def call_tool(self, name, _args):
-            calls.append(name)
-            return results.pop(0)
+        async def call_tool(self, name, args):
+            return await call_tool(name, args)
 
     def factory():
-        return Connection()
+        return Connection({"command": "unused"}, name="apify")
 
-    class DeclarationServer:
-        name = "apify"
-        tool_input_guardrails = None
-        tool_output_guardrails = None
-
-        @staticmethod
-        def _get_failure_error_function(_failure):
-            return None
-
-        @staticmethod
-        def _get_needs_approval_for_tool(_tool, _agent):
-            return False
-
-    tool = build_mcp_tool(
+    return build_mcp_tool(
         Tool(
-            name="zen-studio--rednote-search-scraper",
+            name=name,
             description="fixture",
             inputSchema={
                 "type": "object",
-                "properties": {"keywords": {"type": "array"}},
-                "required": ["keywords"],
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
             },
         ),
-        DeclarationServer(),
+        factory(),
         server_name="apify",
         server_factory=factory,
-        public_name="zen-studio--rednote-search-scraper",
+        public_name=name,
         domain="social_media",
-        effect="protected",
-        apify_actor=True,
     )
-    starts: list[tuple] = []
-    finishes: list[tuple] = []
-    receipts: list[tuple] = []
 
-    def start_operation(*_args, **_kwargs):
-        starts.append(True)
-        # The second attempt recovers the receipt recorded by the first one.
-        return "run1abc" if len(starts) == 2 else None
 
-    def finish_operation(*args):
-        finishes.append(args)
-
-    def record_apify_run(*args):
-        receipts.append(args)
-
-    async def commit(write, *args):
-        await asyncio.to_thread(write, *args)
-
-    async def observe(_self, _kind, _payload, *, call_id=None):
-        return None
-
-    monkeypatch.setattr(tool_executor, "start_operation", start_operation)
-    monkeypatch.setattr(tool_executor, "finish_operation", finish_operation)
-    monkeypatch.setattr(tool_executor, "record_apify_run", record_apify_run)
-    monkeypatch.setattr(tool_executor, "commit_receipt", commit)
-    monkeypatch.setattr(StageContext, "observe", observe)
-
-    harness = SDKContextHarness(role="public_signal", task_id="apify-dedicated")
+async def _invoke_mcp(tool, *, run_id="fixture-run"):
+    harness = SDKContextHarness(role="public_signal", task_id="mcp")
     executor = ToolExecutor(
         "public_signal",
         frozenset({"social_media"}),
@@ -951,37 +656,95 @@ def test_dedicated_apify_actor_reuses_the_original_run(
         {tool.name: tool},
     )
     harness.tool_executor = executor
-    scope = StageContext(
-        "fixture-run",
-        "fixture-stage-apify-dedicated",
-        "public_signal_agent",
-        0,
-        {"configurable": {}},
-        {},
+    arguments = '{"query":"q"}'
+    context = ToolContext(
+        context=harness.context,
+        tool_name=tool.name,
+        tool_call_id="mcp-call",
+        tool_arguments=arguments,
     )
-    arguments = '{"keywords":["售后"],"sortType":"general"}'
+    token = stage_context.set(StageContext(run_id, "stage", "fixture", 0, executor.config, {}))
+    try:
+        return await executor.invoke(tool.sdk_tool, context, arguments)
+    finally:
+        stage_context.reset(token)
 
-    async def invoke(call_id):
-        token = stage_context.set(scope)
+
+def test_cancelled_mcp_call_settles_the_admitted_charge(monkeypatch, memory_ledger):
+    from open_deep_research.runtime import tool_executor
+
+    outcomes = []
+    monkeypatch.setattr(
+        tool_executor, "finish_tool_call",
+        lambda _run, call_id, status: outcomes.append((call_id, status)) or True,
+    )
+
+    async def observe(*_args, **_kwargs):
+        pass
+
+    monkeypatch.setattr(StageContext, "observe", observe)
+
+    async def run():
+        entered = asyncio.Event()
+
+        async def slow(name, args):
+            assert name == "slow" and args == {"query": "q"}
+            entered.set()
+            await asyncio.Event().wait()
+
+        task = asyncio.create_task(_invoke_mcp(_mock_mcp_tool("slow", slow)))
         try:
-            context = ToolContext(
-                context=harness.context,
-                tool_name=tool.name,
-                tool_call_id=call_id,
-                tool_arguments=arguments,
-            )
-            return await executor.invoke(tool.sdk_tool, context, arguments)
+            await asyncio.wait_for(entered.wait(), 2)
         finally:
-            stage_context.reset(token)
+            task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
-    first = asyncio.run(invoke("call-1"))
-    assert json.loads(first)["structured_content"]["runId"] == "run1abc"
-    assert calls == ["zen-studio--rednote-search-scraper"]
-    assert receipts and receipts[-1][-1] == "run1abc"
-    assert finishes[0][-1] == "returned"
+    asyncio.run(run())
+    assert len(outcomes) == 1 and outcomes[0][1] == "cancelled"
 
-    second = asyncio.run(invoke("call-2"))
-    assert json.loads(second)["structured_content"]["runId"] == "run1abc"
-    # Recovery polls the original run; it never starts a second Actor run.
-    assert calls == ["zen-studio--rednote-search-scraper", "get-actor-run"]
-    assert finishes[1][-1] == "run1abc"
+
+@pytest.mark.parametrize("actor_status", ["SUCCEEDED", "RUNNING", "FAILED"])
+def test_apify_calls_again_on_reentry_and_keeps_structured_status(
+    monkeypatch, memory_ledger, actor_status,
+):
+    from open_deep_research.runtime import tool_executor
+
+    calls, outcomes = [], []
+    name = "zen-studio--rednote-search-scraper"
+    monkeypatch.setattr(
+        tool_executor, "finish_tool_call",
+        lambda _run, call_id, status: outcomes.append((call_id, status)) or True,
+    )
+
+    async def observe(*_args, **_kwargs):
+        pass
+
+    monkeypatch.setattr(StageContext, "observe", observe)
+
+    async def call(tool_name, args):
+        calls.append((tool_name, args))
+        actor = {
+            "runId": f"run-{len(calls)}",
+            "status": actor_status,
+            "defaultDatasetId": f"ds-{len(calls)}",
+        }
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(actor))],
+            structuredContent=actor,
+        )
+
+    tool = _mock_mcp_tool(name, call)
+    first = json.loads(asyncio.run(_invoke_mcp(tool)))
+    second = json.loads(asyncio.run(_invoke_mcp(tool)))
+    assert calls == [(name, {"query": "q"}), (name, {"query": "q"})]
+    for index, output in enumerate((first, second), start=1):
+        expected = {
+            "runId": f"run-{index}",
+            "status": actor_status,
+            "defaultDatasetId": f"ds-{index}",
+        }
+        assert output["structured_content"] == expected
+        assert json.loads(output["content"][0]["text"]) == expected
+    assert [status for _, status in outcomes] == ["returned", "returned"]
+    assert len({call_id for call_id, _ in outcomes}) == 2

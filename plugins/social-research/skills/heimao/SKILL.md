@@ -28,7 +28,7 @@ description: 通过 Apify MCP 采集黑猫投诉公开记录，核对品牌与�
 | `waitSecs` | 0–45 的整数，默认 30，控制 MCP 等待终态的时间 |
 
 1. 为明确的调研问题启动一次 Actor，小样本优先选一个主体。Apify 按事件计费，采集条数与启动次数影响费用。调用前查看 [Actor 价格](https://apify.com/zhorex/weibo-scraper/pricing)，按需要设置 `maxResults`，把追加运行留给明确的取证缺口。
-2. 保存回执的 `runId`。未到终态时用 `get-actor-run` 按原 ID 有限轮询。失败、超时或取消时记录状态和原因。若启动结果未知且没有可查询的 ID，交由现有执行保护处理，停止追加运行。
+2. 使用 Actor 返回的 `runId`，在到达终态前通过 `get-actor-run` 有限轮询。失败、超时或取消时记录状态和原因。缺少可查询 ID 时记录取证缺口，并根据任务需要和剩余预算决定是否重新采集。
 3. 在 `SUCCEEDED` 后取 `storages.datasets.default.id`，用 `get-dataset-items` 的 `datasetId`、`limit` 读取；需要时按返回的 `fields` 缩小字段，并用 `offset` 读同一数据集。仅引用实际返回的 `items`。
 4. 黑猫企业列表按近期活动排列。使用 `createdAt`、`createdAtIso` 或 Unix 秒 `createdAtTimestamp` 在结果端筛选投诉日期。保留抓取时间、命中数和时间覆盖。当前 Actor 声明匿名企业列表每家最多 500 条，标记达上限、主体未交付、空结果和正文截断等缺口。
 

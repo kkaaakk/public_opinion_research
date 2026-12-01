@@ -268,15 +268,13 @@ async def _tavily_search(
     )
 
 
-# 运行配置须在受保护操作登记后读取，因此业务函数在 Executor 验参后自行取用。
 @business_tool(
     domain="web_search",
-    effect="read",
     description_override=TAVILY_SEARCH_DESCRIPTION,
 )
 async def web_search(context: ToolContext, queries: list[str]) -> str:
     """Search the live web and return summarized, cited results."""
-    config = context.context.tool_executor.tool_config(context)
+    config = context.context.tool_executor.runtime_config
     return await _tavily_search(queries, config=config)
 
 

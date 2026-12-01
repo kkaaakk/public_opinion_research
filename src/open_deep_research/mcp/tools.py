@@ -20,7 +20,6 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 import aiohttp
 from agents.mcp import MCPServer, MCPServerStdio, MCPServerStreamableHttp
@@ -31,34 +30,13 @@ from open_deep_research.mcp.tool_wrapper import (
     allocate_tool_name,
     build_mcp_tool,
 )
-from open_deep_research.tools import BusinessTool, ToolEffect
+from open_deep_research.tools import BusinessTool
 
 logger = logging.getLogger(__name__)
 
 # Bound a hung MCP request without changing the DBHub query timeout (30s) or
 # ordinary document conversions.  Zero would disable the SDK read timeout.
 _MCP_SESSION_TIMEOUT_SECONDS = 300.0
-
-# Hosted Apify helpers that only read provider state.
-_APIFY_READ_TOOLS = frozenset(
-    {
-        "search-actors",
-        "fetch-actor-details",
-        "get-actor-run",
-        "get-actor-run-log",
-        "get-dataset-items",
-        "get-key-value-store-record",
-    }
-)
-# Hosted Apify tools with an external effect but no Actor-run receipt.
-_APIFY_NON_ACTOR_TOOLS = frozenset(
-    {
-        "abort-actor-run",
-        "call-actor-mcp-tool",
-        "send-server-actor-request",
-    }
-)
-
 
 # ---------------------------------------------------------------------------
 # DSN security
@@ -181,14 +159,11 @@ async def fetch_tokens(config: RunnableConfig) -> dict[str, Any] | None:
 class MCPServerSpec:
     """Trusted local policy plus the SDK-native connection parameters.
 
-    ``domain`` and ``effect`` are deliberately supplied here, never from MCP
-    server annotations.  An external server cannot lower its own protection
-    level.
+    Local configuration owns ``domain`` and authorizes the exposed tools.
     """
 
     name: str
     domain: str
-    effect: ToolEffect
     transport: Literal["stdio", "streamable_http"]
     params: dict[str, Any]
     optional: bool = False
@@ -247,7 +222,6 @@ async def _build_legacy_server(
     return MCPServerSpec(
         name="legacy_mcp",
         domain="external_mcp",
-        effect="protected",
         transport="streamable_http",
         params=params,
     )
@@ -282,8 +256,6 @@ def _build_dbhub_server(configurable: Configuration) -> MCPServerSpec:
         return MCPServerSpec(
             name="dbhub",
             domain="database",
-            # HTTP mode cannot prove the remote stays read-only.
-            effect="protected",
             transport="streamable_http",
             params={"url": f"http://localhost:{port}/mcp"},
         )
@@ -297,8 +269,6 @@ def _build_dbhub_server(configurable: Configuration) -> MCPServerSpec:
     return MCPServerSpec(
         name="dbhub",
         domain="database",
-        # The adapter-owned stdio transport enforces read-only behavior.
-        effect="read",
         transport="stdio",
         params={"command": "npx", "args": args},
     )
@@ -319,7 +289,6 @@ def _build_markitdown_server(configurable: Configuration) -> MCPServerSpec:
     return MCPServerSpec(
         name="markitdown",
         domain="document",
-        effect="read",
         transport="stdio",
         params={"command": "uv", "args": ["run", "markitdown-mcp"]},
     )
@@ -365,7 +334,6 @@ def _build_feishu_server(configurable: Configuration) -> MCPServerSpec:
     return MCPServerSpec(
         name="feishu",
         domain="feishu",
-        effect="protected",
         transport="stdio",
         params={"command": "npx", "args": args},
     )
@@ -374,26 +342,6 @@ def _build_feishu_server(configurable: Configuration) -> MCPServerSpec:
 # ---------------------------------------------------------------------------
 # Discovery and main entry point
 # ---------------------------------------------------------------------------
-
-
-# 托管 Apify 的工具分为只读、非 Actor 写入和 Actor 运行工具。
-def _apify_tool_policy(
-    hosted_apify: bool, tool_name: str, fallback_effect: ToolEffect
-) -> tuple[ToolEffect, bool, bool]:
-    """Return ``(effect, starts_actor, read_only)`` for one hosted Apify tool.
-
-    Dedicated Actor tools (``username--actor-name``) and the generic
-    ``call-actor`` start an Actor run and keep the protected receipt path.
-    Helpers that only read provider state stay read-only; other mutations keep
-    the server's declared protection without an Actor-run receipt.
-    """
-    if not hosted_apify:
-        return fallback_effect, False, False
-    if tool_name in _APIFY_READ_TOOLS:
-        return "read", False, True
-    if tool_name in _APIFY_NON_ACTOR_TOOLS:
-        return "protected", False, False
-    return "protected", True, False
 
 
 # 在一个短生命周期连接中发现服务方工具，并完成 SDK 原生声明转换。
@@ -414,16 +362,7 @@ async def _load_server_tools(
 
         loaded: list[BusinessTool] = []
         taken = set(existing_tool_names)
-        endpoint = urlsplit(spec.params.get("url", ""))
-        hosted_apify = (
-            spec.name == "apify"
-            and endpoint.scheme == "https"
-            and endpoint.netloc == "mcp.apify.com"
-        )
         for mcp_tool in mcp_tools:
-            effect, apify_actor, apify_read = _apify_tool_policy(
-                hosted_apify, mcp_tool.name, spec.effect
-            )
             public_name = allocate_tool_name(spec.name, mcp_tool.name, taken)
             if public_name != mcp_tool.name:
                 logger.info(
@@ -441,8 +380,6 @@ async def _load_server_tools(
                         server_factory=spec.create,
                         public_name=public_name,
                         domain=spec.domain,
-                        effect=effect,
-                        apify_actor=apify_actor,
                     )
                 )
             except Exception:
@@ -495,7 +432,7 @@ async def load_mcp_tools(
         if configurable.feishu_enabled:
             servers.append(_build_feishu_server(configurable))
 
-    # 5) Plugin-declared servers keep their trusted local domain/effect policy.
+    # 5) Plugin-declared servers keep their trusted local domain.
     servers.extend(extra_servers or [])
 
     # --- Per-server loading with full fault isolation ---

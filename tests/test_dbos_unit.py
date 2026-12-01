@@ -4,7 +4,6 @@ import ast
 import asyncio
 from inspect import unwrap
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -19,11 +18,7 @@ from open_deep_research.web.run_data import (
 )
 from open_deep_research.workflow import dbos_workflow
 from open_deep_research.workflow.dbos_config import ExecutionSettings
-from open_deep_research.workflow.execution import (
-    execution_effect,
-    owned_io,
-    stage_context,
-)
+from open_deep_research.workflow.execution import owned_io
 
 
 def test_terminal_relay_drains_prefix_and_delivers_one_done_per_generation(monkeypatch):
@@ -146,7 +141,7 @@ def test_serializer_refuses_arbitrary_objects(value):
         dumps(value)
 
 
-def test_archived_stage_keeps_report_and_effect_metadata():
+def test_archived_stage_keeps_report_and_usage_lower_bound():
     db = Mock()
     db.scalar.return_value = "por_archive_native_recovery.units"
     db.execute.return_value.mappings.return_value = [
@@ -165,11 +160,10 @@ def test_archived_stage_keeps_report_and_effect_metadata():
                     }
                 }
             ),
-            "usage": dumps({"total_tokens": 23}),
+            "usage": dumps({"total_tokens": 19}),
             "error": dumps(None),
-            "settled": True,
-            "costs": [],
-            "unknown_effect": True,
+            "settled": False,
+            "costs": [dumps({"total_tokens": 23})],
         },
     ]
 
@@ -260,46 +254,48 @@ def test_owned_commit_drains_cancellation_before_return():
     asyncio.run(run())
 
 
-def test_effect_guard_checks_only_the_durable_commit(monkeypatch):
-    from contextlib import contextmanager
+def test_finalizer_applies_authorization_and_waits_for_executor_cleanup(monkeypatch):
+    active = {"status": "PENDING", "cancel_requested": True}
+    cancelled = {
+        "status": "CANCELLED",
+        "cancel_requested": True,
+        "executor": "worker",
+        "completed_at": 1000,
+        "started": True,
+        "outcome": {
+            "status": "cancelled",
+            "native_status": "CANCELLED",
+            "settlement": "settled",
+            "usage": {"tool_calls": 2},
+            "error": {},
+        },
+    }
+    completion = AsyncMock(side_effect=[active, cancelled, cancelled])
+    apply_retry = AsyncMock()
+    cancel = AsyncMock()
+    recv = AsyncMock(return_value={"settled_by": "worker"})
+    publish = AsyncMock()
+    monkeypatch.setattr(dbos_workflow, "apply_retry", apply_retry)
+    monkeypatch.setattr(dbos_workflow, "completion_facts", completion)
+    monkeypatch.setattr(dbos_workflow, "clock", AsyncMock(return_value=2))
+    monkeypatch.setattr(dbos_workflow, "run_generation", lambda _: 1)
+    monkeypatch.setattr(dbos_workflow, "send_event", publish)
+    monkeypatch.setattr(dbos_workflow.DBOS, "cancel_workflow_async", cancel)
+    monkeypatch.setattr(dbos_workflow.DBOS, "recv_async", recv)
 
-    from dbos import DBOS
+    target = {"workflow_id": "run", "start_step": 6}
+    asyncio.run(unwrap(dbos_workflow.finalize_workflow)("run", 1, target))
 
-    from open_deep_research.workflow import execution
-
-    events = []
-    db = object()
-
-    @contextmanager
-    def begin():
-        events.append("enter")
-        yield db
-        events.append("exit")
-
-    def require(connection, run_id, workflow_id, executor):
-        assert connection is db and run_id == "run" and workflow_id == "wf"
-        assert executor == "executor"
-        events.append("native_check")
-
-    monkeypatch.setattr(DBOS, "workflow_id", "wf")
-    monkeypatch.setattr(DBOS, "executor_id", "executor")
-    monkeypatch.setattr(
-        execution, "domain_engine", lambda: SimpleNamespace(begin=begin)
-    )
-    monkeypatch.setattr(execution, "require_live_effect", require)
-
-    async def run():
-        async with execution_effect():
-            events.append("standalone")
-        token = stage_context.set(SimpleNamespace(run_id="run"))
-        try:
-            async with execution_effect():
-                events.append("write")
-        finally:
-            stage_context.reset(token)
-
-    asyncio.run(run())
-    assert events == ["standalone", "enter", "native_check", "write", "exit"]
+    apply_retry.assert_awaited_once_with("run", 1, target)
+    cancel.assert_awaited_once_with("run")
+    recv.assert_awaited_once_with("finalize", timeout_seconds=1)
+    assert completion.await_count == 3
+    assert publish.await_count == 1
+    args, kwargs = publish.await_args
+    assert args == ("run", "_terminal")
+    assert kwargs["generation"] == 1 and kwargs["close"]
+    assert kwargs["frames"][0]["usage"]["tool_calls"] == 2
+    assert kwargs["frames"][-1] == {"type": "done", "status": "cancelled"}
 
 
 def test_native_production_chain_does_not_import_old_execution_or_experimental_runner():

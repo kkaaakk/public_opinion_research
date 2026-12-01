@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 from dbos_support import (
-    has_unconfirmed_bills_or_effects,
+    has_pending_model_usage,
     record_scripted_model_attempt,
     retry_observed_failure,
     stage_observations,
@@ -471,65 +471,48 @@ def test_session_mutex_uses_native_status_and_authorization(pg_database):
     assert second["native_status"] == "ENQUEUED"
 
 
-def test_tool_operation_identity_never_authorizes_unknown_replay(
-    native_case, monkeypatch
-):
+def test_tool_admission_deduplicates_and_fences_a_stale_executor(native_case, monkeypatch):
     import threading
 
     from open_deep_research.runtime import tool_executor
     from open_deep_research.workflow import execution
 
-    case = native_case
-    original = tool_executor.start_operation
+    original = tool_executor.admit_tool_call
     entered, release = threading.Event(), threading.Event()
     admitted = []
 
-    def guard(*args):
-        original(*args)
-        admitted.append(args)
-        entered.set()
-        assert release.wait(20)
+    def record(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if args[5] == "web_search":
+            admitted.append((args, kwargs))
+            entered.set()
+            assert release.wait(20)
+        return result
 
-    effect = tool_executor.tool_effect
-    monkeypatch.setattr(
-        tool_executor,
-        "tool_effect",
-        lambda t: "protected" if t.name == "web_search" else effect(t),
-    )
-    monkeypatch.setattr(tool_executor, "start_operation", guard)
-    run = case.create()
+    monkeypatch.setattr(tool_executor, "admit_tool_call", record)
+    run = native_case.create()
     try:
         assert entered.wait(20)
-        run_id, workflow_id, executor, op, ledger_op, name, fingerprint = admitted[0]
-        with pytest.raises(execution.ExecutionControlError, match="already ran for this call"):
-            original(*admitted[0])
+        args, kwargs = admitted[0]
+        cfg, run_id, workflow_id, _, call_id, name, search = args
+        assert original(*args, **kwargs) == "duplicate"
         with pytest.raises(execution.ExecutionControlError, match="no longer owns"):
-            original(
-                run_id,
-                workflow_id,
-                "other-executor",
-                "another-id",
-                ledger_op,
-                name,
-                fingerprint,
-            )
+            original(cfg, run_id, workflow_id, "other-executor", "fresh", name, search, **kwargs)
         with domain_engine().connect() as db:
-            row = (
-                db.execute(
-                    text("SELECT * FROM por_domain.operations WHERE id=:id"), {"id": op}
-                )
-                .mappings()
-                .one()
-            )
-            assert len(row["fingerprint"]) == 64 and row["outcome"] is None
+            row = db.execute(
+                text("SELECT * FROM por_domain.tool_calls WHERE id=:id"), {"id": call_id},
+            ).mappings().one()
+            assert len(row["id"]) == 64 and row["status"] == "admitted"
             assert "arguments" not in row and "usage" not in row
     finally:
         release.set()
-    result = case.wait(run, lambda r: r["events_complete"])
-    assert result["status"] == "completed" and case.calls["public_signal"] == 1
-    execution.finish_operation(run_id, op, "returned")
-    with pytest.raises(execution.ExecutionControlError):
-        execution.finish_operation(run_id, op, "unknown")
+    result = native_case.wait(run, lambda r: r["events_complete"])
+    assert result["status"] == "completed" and native_case.calls["public_signal"] == 1
+    assert execution.finish_tool_call(run_id, call_id, "failed")
+    with domain_engine().connect() as db:
+        assert db.scalar(
+            text("SELECT status FROM por_domain.tool_calls WHERE id=:id"), {"id": call_id},
+        ) == "returned"
 
 
 def test_api_contract_create_auth_cancel_and_sse(native_case, monkeypatch):
@@ -823,30 +806,26 @@ def test_api_rejects_unadmitted_parameters_before_sdk_work(
     assert not native_case.models
 
 
-def test_cancellation_during_real_receipt_commit_drains_harness(
-    native_case, monkeypatch
-):
+def test_cancellation_during_tool_ledger_write_drains_harness(native_case, monkeypatch):
     import threading
 
     from open_deep_research.runtime import tool_executor
+    from open_deep_research.workflow.execution import stage_context
 
     case = native_case
-    original = tool_executor.finish_operation
+    original = tool_executor.finish_tool_call
     entered, release = threading.Event(), threading.Event()
-    effect = tool_executor.tool_effect
-    monkeypatch.setattr(
-        tool_executor,
-        "tool_effect",
-        lambda t: "protected" if t.name == "web_search" else effect(t),
-    )
+    held = []
 
-    def finish(*args):
-        if args[-1] == "returned":
+    def finish(run_id, call_id, status):
+        scope = stage_context.get()
+        if scope.name == "public_signal_agent" and status == "returned":
+            held.append(call_id)
             entered.set()
             assert release.wait(20)
-        original(*args)
+        return original(run_id, call_id, status)
 
-    monkeypatch.setattr(tool_executor, "finish_operation", finish)
+    monkeypatch.setattr(tool_executor, "finish_tool_call", finish)
     run = case.create()
     try:
         assert entered.wait(20)
@@ -862,9 +841,9 @@ def test_cancellation_during_real_receipt_commit_drains_harness(
     assert result["status"] == "cancelled" and result["settlement"] == "settled"
     assert case.calls["public_signal"] == 1
     with domain_engine().connect() as db:
-        assert (
-            db.scalar(text("SELECT outcome FROM por_domain.operations")) == "returned"
-        )
+        assert db.scalar(
+            text("SELECT status FROM por_domain.tool_calls WHERE id=:id"), {"id": held[0]},
+        ) == "returned"
     assert result["usage"]["model_calls"] >= 10
 
 
@@ -966,13 +945,12 @@ def test_tool_control_storage_errors_are_fatal_not_model_observations(
 
     from open_deep_research.runtime import tool_executor
 
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise OperationalError(
             "Synthetic admission outage", None, Exception("unavailable")
         )
 
-    monkeypatch.setattr(tool_executor, "tool_effect", lambda tool: "protected")
-    monkeypatch.setattr(tool_executor, "start_operation", fail)
+    monkeypatch.setattr(tool_executor, "admit_tool_call", fail)
     run = native_case.create()
     result = native_case.wait(run)
     assert result["status"] == "failed"
@@ -1020,7 +998,7 @@ def test_cancel_during_safe_retry_preserves_inflight_model_bill(
     retry_observed_failure(case, run, "retry", failed)
     try:
         assert entered.wait(20)
-        assert has_unconfirmed_bills_or_effects(run["run_id"])
+        assert has_pending_model_usage(run["run_id"])
         case.client.cancel(run["run_id"], "alice")
         case.client.cancel(run["run_id"], "alice")
     finally:
@@ -1247,7 +1225,7 @@ def test_native_cancelled_vision_keeps_reservation_until_actual_usage_settles(
         for u in stage_observations(run["run_id"])
         if u["name"] == "enrich_query_images"
     )
-    assert unit["usage"]["model_calls"] == 1 and not has_unconfirmed_bills_or_effects(
+    assert unit["usage"]["model_calls"] == 1 and not has_pending_model_usage(
         run["run_id"]
     )
     assert unit["usage"]["total_tokens"] == (0 if provider_error else 15)

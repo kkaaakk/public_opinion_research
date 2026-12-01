@@ -39,7 +39,7 @@ def _record(call_id="call-1"):
 
 
 def _in_scope(executor, call_id="call-1"):
-    token = stage_context.set(SimpleNamespace(run_id="run-1"))
+    token = stage_context.set(SimpleNamespace(run_id="run-1", generation=3))
     try:
         asyncio.run(executor._admit(_record(call_id)))
     finally:
@@ -49,7 +49,8 @@ def _in_scope(executor, call_id="call-1"):
 def test_run_admission_accepts_and_charges_one_call(monkeypatch):
     calls = []
 
-    def allow(*args):
+    def allow(*args, generation):
+        assert generation == 3
         calls.append(args)
         return "admitted"
 
@@ -71,7 +72,7 @@ def test_run_admission_accepts_and_charges_one_call(monkeypatch):
 
 
 def test_run_admission_rejection_returns_an_ordinary_tool_error(monkeypatch):
-    def deny(*args):
+    def deny(*args, generation):
         return "rejected"
 
     monkeypatch.setattr(tool_executor, "admit_tool_call", deny)
@@ -87,7 +88,7 @@ def test_run_admission_rejection_returns_an_ordinary_tool_error(monkeypatch):
 
 
 def test_admission_storage_failure_is_a_control_error(monkeypatch):
-    def fail(*args):
+    def fail(*args, generation):
         raise SQLAlchemyError("admission storage unavailable")
 
     monkeypatch.setattr(tool_executor, "admit_tool_call", fail)
@@ -105,7 +106,8 @@ def test_admission_storage_failure_is_a_control_error(monkeypatch):
 def test_unbounded_tool_limits_still_record_the_call(monkeypatch):
     calls = []
 
-    def allow(*args):
+    def allow(*args, generation):
+        assert generation == 3
         calls.append(args)
         return "admitted"
 
@@ -127,7 +129,8 @@ def test_unbounded_tool_limits_still_record_the_call(monkeypatch):
 def test_disabled_budget_still_records_the_call(monkeypatch):
     calls = []
 
-    def allow(*args):
+    def allow(*args, generation):
+        assert generation == 3
         calls.append(args)
         return "admitted"
 

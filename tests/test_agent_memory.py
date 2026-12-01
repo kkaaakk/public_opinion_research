@@ -280,7 +280,7 @@ def test_research_progress_compaction_followup_report_and_native_replay(
             parallel.set()
         await asyncio.wait_for(parallel.wait(), 10)
 
-    @business_tool(domain="web_search", effect="read")
+    @business_tool(domain="web_search")
     async def web_search(context: ToolContext, region: str) -> str:
         tool_requests[region] += 1
         await rendezvous("public")
@@ -288,7 +288,7 @@ def test_research_progress_compaction_followup_report_and_native_replay(
             raise _ToolRejected("Region AA is invalid. Accepted region CN-SH.")
         return LARGE_OUTPUT
 
-    @business_tool(domain="rag", effect="read")
+    @business_tool(domain="rag")
     async def rag_search(context: ToolContext, query: str) -> str:
         await rendezvous("internal")
         return "Internal brief records an unverified May claim."

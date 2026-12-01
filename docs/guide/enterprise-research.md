@@ -19,7 +19,7 @@ enabled_plugins:
 
 两项服务均使用 `Authorization: Bearer ${QCC_API_KEY}`。调用使用已认证的 `tools/list` 返回的实际工具及 Schema，重名时沿用现有服务名前缀规则。Agent 先确认企业全名和主体标识，再选取相关股权或风险记录。 [qichacha Skill](../../plugins/enterprise-research/skills/qichacha/SKILL.md) · [企查查接入指南](https://agent.qcc.com/guide) · [公开数据目录](https://agent.qcc.com/data)
 
-企查查查询可能消耗积分。两项服务的工具均属 `enterprise_information`，按 `protected` 走统一预算、调用账本和 operations。专业 Step 提交后可重放结果。Step 尚未提交时，已返回或结果未知的查询均需核对回执。工具结果沿用角色 Session 与压缩后的原文引用，Manager 可回查已接收的研究产物。 [企查查积分说明](https://agent.qcc.com/credits) · [工具与回执](../architecture/tools.md)
+企查查查询可能消耗积分。两项服务的工具均属 `enterprise_information`，共用工具预算和调用账本。专业 Step 提交后可重放结果。未提交时重新运行专业 Agent，重复查询按实际调用计费。工具结果沿用角色 Session 与压缩后的原文引用，Manager 可回查已接收的研究产物。 [企查查积分说明](https://agent.qcc.com/credits) · [工具执行与预算](../architecture/tools.md)
 
 ## 人工验收
 
