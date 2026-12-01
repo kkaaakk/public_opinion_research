@@ -1,0 +1,13 @@
+{
+  "id": "enterprise-research",
+  "name": "Enterprise Research",
+  "version": "1.0.0",
+  "roles": [
+    "public_signal"
+  ],
+  "tools": [],
+  "skills": [
+    "qichacha"
+  ],
+  "mcp": "mcp.json"
+}

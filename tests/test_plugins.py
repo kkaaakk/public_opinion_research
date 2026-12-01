@@ -13,18 +13,25 @@ import json
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from agents import function_tool
-from agents.testing import ScriptedModel, assistant_message, function_call
+from agents.testing import ModelStep, ScriptedModel, assistant_message, function_call
+from agents.tool_context import ToolContext
+from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
 from test_sdk_runtime import TOKENS, _runtime
 
+import open_deep_research.tools.plugins as plugin_loader
+from open_deep_research.config_file import SMOKE_CONFIG_FILE
 from open_deep_research.configuration import Configuration
 from open_deep_research.llm import generation
 from open_deep_research.mcp import tools as mcp_tools_module
 from open_deep_research.mcp.tools import MCPServerSpec
+from open_deep_research.preflight import ERROR, READY, run_preflight
 from open_deep_research.public_opinion_agents import get_public_opinion_agent_spec
+from open_deep_research.runtime import agent_memory, tool_executor
 from open_deep_research.runtime import business_agent as business_agent_module
 from open_deep_research.tools import BusinessTool, register_tool
 from open_deep_research.tools.plugins import (
@@ -35,7 +42,11 @@ from open_deep_research.tools.plugins import (
     load_plugin_tools,
     load_role_plugins,
 )
-from open_deep_research.workflow.execution import StageContext, stage_context
+from open_deep_research.workflow.execution import (
+    ExecutionControlError,
+    StageContext,
+    stage_context,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 SOCIAL_DOMAINS = frozenset({"core", "web_search", "social_media"})
@@ -337,6 +348,218 @@ def _http_server(url: str, *, headers: dict | None = None) -> dict:
     }
 
 
+@pytest.fixture
+def offline_plugin_preflight(monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
+    monkeypatch.setenv("ARK_API_KEY", "fixture")
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("FIXTURE_PLUGIN_TOKEN", raising=False)
+
+    def unexpected_connection(_spec):
+        pytest.fail("Plugin preflight must not create an MCP client")
+
+    monkeypatch.setattr(MCPServerSpec, "create", unexpected_connection)
+
+
+def _plugin_preflight_config(tmp_path, **overrides):
+    config = {
+        "extends": SMOKE_CONFIG_FILE.as_posix(),
+        "plugins_dir": (tmp_path / "plugins").as_posix(),
+        "enabled_plugins": ["regional-public-records"],
+        "search_api": "none",
+        **overrides,
+    }
+    path = tmp_path / "preflight.yaml"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    return path
+
+
+def test_preflight_loads_arbitrary_public_plugin_once_for_all_roles(
+    tmp_path, monkeypatch, offline_plugin_preflight
+):
+    plugin = _write_plugin(
+        tmp_path,
+        plugin_id="regional-public-records",
+        skills=[("records", "Public records", "Check the registry.")],
+        servers=[
+            {
+                **_http_server(
+                    "https://records.example.test/mcp",
+                    headers={"Authorization": "Bearer ${FIXTURE_PLUGIN_TOKEN}"},
+                ),
+                "domain": "enterprise_information",
+            }
+        ],
+        mcp=True,
+    )
+    monkeypatch.setenv("FIXTURE_PLUGIN_TOKEN", "fixture-only-token")
+    read_json = plugin_loader._read_json
+    reads = []
+
+    def record_read(path):
+        reads.append(path)
+        return read_json(path)
+
+    monkeypatch.setattr(plugin_loader, "_read_json", record_read)
+    config = _plugin_preflight_config(
+        tmp_path,
+        enabled_business_agents=["public_signal", "internal_knowledge"],
+        rag_enabled=True,
+        retrieval_mode="rag_only",
+        rag_embedding_provider="hash",
+        rag_vectorstore_provider="memory",
+        rag_reranker_provider="none",
+    )
+    report = run_preflight(config, check_database=False)
+    assert not report.errors
+    assert reads == [plugin / "plugin.json", plugin / "mcp.json"]
+    assert "fixture-only-token" not in json.dumps(report.summary())
+
+
+def test_bulk_plugin_validation_checks_every_recipient_role(tmp_path):
+    _write_plugin(
+        tmp_path,
+        roles=("public_signal", "internal_knowledge"),
+        servers=[_http_server("https://records.example.test/mcp")],
+        mcp=True,
+    )
+    domains = {
+        role: get_public_opinion_agent_spec(role).allowed_domains
+        for role in ("public_signal", "internal_knowledge")
+    }
+    with pytest.raises(ValueError, match="outside the role's authorization"):
+        plugin_loader.load_plugins_for_roles(_config(tmp_path), domains)
+
+
+@pytest.mark.parametrize(
+    ("plugin_options", "config_options", "plugin_error"),
+    [
+        pytest.param({}, {"enabled_plugins": []}, None, id="disabled"),
+        pytest.param(
+            {"roles": ("internal_knowledge",)},
+            {},
+            "not authorized for any enabled business role",
+            id="wrong-role",
+        ),
+        pytest.param(
+            {
+                "servers": [
+                    {
+                        **_http_server("https://records.example.test/mcp"),
+                        "domain": "rag",
+                    }
+                ]
+            },
+            {},
+            "outside the role's authorization",
+            id="wrong-domain",
+        ),
+        pytest.param({"servers": []}, {}, None, id="skills-only"),
+        pytest.param(
+            {"servers": [], "tools": ("get_history",)},
+            {},
+            None,
+            id="memory-only",
+        ),
+        pytest.param(
+            {
+                "servers": [
+                    {
+                        **_http_server("https://records.example.test/mcp"),
+                        "domain": "core",
+                    }
+                ]
+            },
+            {},
+            None,
+            id="core-mcp",
+        ),
+        pytest.param(
+            {
+                "servers": [
+                    {
+                        **_http_server(
+                            "https://records.example.test/mcp",
+                            headers={"Authorization": "Bearer ${FIXTURE_PLUGIN_TOKEN}"},
+                        ),
+                        "optional": True,
+                    }
+                ]
+            },
+            {},
+            None,
+            id="optional-without-credential",
+        ),
+    ],
+)
+def test_preflight_does_not_count_unavailable_plugin_declarations(
+    tmp_path, offline_plugin_preflight, plugin_options, config_options, plugin_error
+):
+    options = {
+        "servers": [_http_server("https://records.example.test/mcp")],
+        **plugin_options,
+    }
+    _write_plugin(
+        tmp_path,
+        plugin_id="regional-public-records",
+        mcp=True,
+        skills=[("records", "Public records", "Check the registry.")],
+        **options,
+    )
+    report = run_preflight(
+        _plugin_preflight_config(tmp_path, **config_options), check_database=False
+    )
+    assert report.level == ERROR
+    assert any(
+        check.name == "conflict" and "no external research interface" in check.detail
+        for check in report.errors
+    )
+    plugin_errors = [check.detail for check in report.errors if check.name == "plugins"]
+    if plugin_error is None:
+        assert not plugin_errors
+    else:
+        [detail] = plugin_errors
+        assert plugin_error in detail
+
+
+@pytest.mark.parametrize(
+    ("params", "expected_error"),
+    [
+        pytest.param({}, "requires non-empty params", id="invalid-config"),
+        pytest.param(
+            {
+                "url": "https://records.example.test/mcp",
+                "headers": {
+                    "Authorization": "Bearer ${FIXTURE_PLUGIN_TOKEN}",
+                },
+            },
+            "requires environment variables FIXTURE_PLUGIN_TOKEN",
+            id="missing-credential",
+        ),
+    ],
+)
+def test_preflight_tavily_does_not_mask_explicit_plugin_errors(
+    tmp_path, monkeypatch, offline_plugin_preflight, params, expected_error
+):
+    monkeypatch.setenv("TAVILY_API_KEY", "fixture")
+    _write_plugin(
+        tmp_path,
+        plugin_id="regional-public-records",
+        mcp=True,
+        servers=[
+            {**_http_server("https://records.example.test/mcp"), "params": params}
+        ],
+    )
+    report = run_preflight(
+        _plugin_preflight_config(tmp_path, search_api="tavily"), check_database=False
+    )
+    assert any(
+        check.name == "retrieval" and check.level == READY for check in report.checks
+    )
+    [error] = report.errors
+    assert error.name == "plugins" and expected_error in error.detail
+
+
 # 重写插件 MCP 声明，用于比较配置变化后的目录快照。
 def _rewrite_servers(tmp_path: Path, servers: list[dict]) -> None:
     (tmp_path / "plugins" / "fixture-plugin" / "mcp.json").write_text(
@@ -489,12 +712,13 @@ def test_repository_social_plugin_declares_only_apify_mcp(monkeypatch):
 
     plugin = role_plugins.plugins[0]
     assert plugin.plugin_id == "social-research"
-    assert plugin.version == "2.1.0"
+    assert plugin.version == "2.2.0"
     assert plugin.tools == ()
     assert [skill.name for skill in role_plugins.skills] == [
         "xiaohongshu",
         "douyin",
         "weibo",
+        "heimao",
     ]
     assert len(plugin.servers) == 1
     server = plugin.servers[0]
@@ -510,6 +734,7 @@ def test_repository_social_plugin_declares_only_apify_mcp(monkeypatch):
         "xiaohongshu": "zen-studio--rednote-search-scraper",
         "douyin": "zen-studio--douyin-search-scraper",
         "weibo": "zhorex--weibo-scraper",
+        "heimao": "zhorex--weibo-scraper",
     }
     for skill in role_plugins.skills:
         assert skill.plugin_id == "social-research"
@@ -521,6 +746,494 @@ def test_repository_social_plugin_declares_only_apify_mcp(monkeypatch):
         assert "callOptions" not in skill.body
         for retired in RETIRED_SOCIAL_TOOLS:
             assert f"`{retired}`" not in skill.body
+
+
+@pytest.fixture
+def repository_mcp(monkeypatch):
+    """Stub the provider responses while preserving trusted specs and SDK conversion."""
+    monkeypatch.setenv("APIFY_TOKEN", "fixture-apify-token")
+    monkeypatch.setenv("QCC_API_KEY", "fixture-qcc-key")
+
+    def tool(name, properties, *, required=(), read_only=False):
+        return Tool(
+            name=name,
+            description=f"Offline fixture for {name}",
+            inputSchema={
+                "type": "object",
+                "properties": properties,
+                "required": list(required),
+                "additionalProperties": False,
+            },
+            annotations=ToolAnnotations(readOnlyHint=read_only),
+        )
+
+    string = {"type": "string"}
+    catalogs = {
+        "apify": [
+            tool(
+                "zhorex--weibo-scraper",
+                {
+                    "mode": {"type": "string", "enum": ["search", "complaints"]},
+                    "complaintCompanyIds": {"type": "array", "items": string},
+                    "maxResults": {"type": "integer"},
+                    "waitSecs": {"type": "integer", "minimum": 0, "maximum": 45},
+                },
+            ),
+            tool("get-actor-run", {"runId": string}, required=("runId",)),
+            tool(
+                "get-dataset-items",
+                {"datasetId": string, "limit": {"type": "integer"}},
+                required=("datasetId",),
+            ),
+        ],
+        "qcc-company": [
+            tool(
+                "get_company_registration_info",
+                {"searchKey": string},
+                required=("searchKey",),
+                read_only=True,
+            ),
+        ],
+        # A fixture-only duplicate tests namespacing and keeps the two schemas distinct.
+        "qcc-risk": [
+            tool(
+                "get_company_registration_info",
+                {
+                    "searchKey": string,
+                    "scope": {"type": "string", "enum": ["penalty", "enforcement"]},
+                },
+                required=("searchKey", "scope"),
+                read_only=True,
+            ),
+        ],
+    }
+    discoveries, calls, responses, failed_servers = [], [], {}, set()
+
+    class FixtureServer(mcp_tools_module.MCPServerStreamableHttp):
+        async def connect(self):
+            if self.name in failed_servers:
+                raise TimeoutError("fixture MCP discovery timed out")
+
+        async def cleanup(self):
+            pass
+
+        async def list_tools(self):
+            discoveries.append(self.name)
+            return catalogs[self.name]
+
+        async def call_tool(self, name, arguments):
+            calls.append((self.name, name, arguments))
+            result = responses[self.name, name]
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+    monkeypatch.setattr(mcp_tools_module, "MCPServerStreamableHttp", FixtureServer)
+    return SimpleNamespace(
+        catalogs=catalogs,
+        discoveries=discoveries,
+        calls=calls,
+        responses=responses,
+        failed_servers=failed_servers,
+        config=_repository_config(
+            enabled_plugins=["social-research", "enterprise-research"]
+        ),
+    )
+
+
+def test_enterprise_manifest_schema_isolation_and_recovery(
+    repository_mcp, monkeypatch, caplog
+):
+    config = repository_mcp.config
+    domains = get_public_opinion_agent_spec("public_signal").allowed_domains
+    plugins = load_role_plugins(config, "public_signal", domains)
+    assert [plugin.plugin_id for plugin in plugins.plugins] == [
+        "enterprise-research",
+        "social-research",
+    ]
+    enterprise = plugins.plugins[0]
+    assert enterprise.roles == {"public_signal"}
+    assert enterprise.version == "1.0.0" and enterprise.tools == ()
+    assert [skill.name for skill in enterprise.skills] == ["qichacha"]
+    assert {spec.name: spec.params["url"] for spec in enterprise.servers} == {
+        "qcc-company": "https://agent.qcc.com/mcp/company/stream",
+        "qcc-risk": "https://agent.qcc.com/mcp/risk/stream",
+    }
+    for spec in enterprise.servers:
+        assert (spec.transport, spec.domain, spec.effect, spec.optional) == (
+            "streamable_http",
+            "enterprise_information",
+            "protected",
+            False,
+        )
+        assert spec.params["headers"] == {"Authorization": "Bearer fixture-qcc-key"}
+
+    def discover():
+        return asyncio.run(_discover(config, "public_signal"))
+
+    tools = discover()
+    assert repository_mcp.discoveries == ["qcc-company", "qcc-risk", "apify"]
+    by_name = {tool.name: tool for tool in tools}
+    for server, name in (
+        ("qcc-company", "get_company_registration_info"),
+        ("qcc-risk", "qcc-risk__get_company_registration_info"),
+    ):
+        tool = by_name[name]
+        assert (
+            tool.sdk_tool.params_json_schema
+            == repository_mcp.catalogs[server][0].inputSchema
+        )
+        assert tool.sdk_tool.mcp_annotations.readOnlyHint
+        assert (tool.domain, tool.effect) == ("enterprise_information", "protected")
+    internal_tools = asyncio.run(_discover(config, "internal_knowledge"))
+    assert not any(
+        tool.domain in {"social_media", "enterprise_information"}
+        for tool in internal_tools
+    )
+    assert LOAD_SKILL_TOOL not in {tool.name for tool in internal_tools}
+    assert repository_mcp.discoveries == ["qcc-company", "qcc-risk", "apify"]
+    skill_prompt = build_skill_prompt(config, "public_signal", domains)
+    assert "- heimao:" in skill_prompt and "- qichacha:" in skill_prompt
+
+    admitted = business_agent_module._tool_catalog(tools)
+    monkeypatch.setenv("QCC_API_KEY", "fixture-rotated-qcc-key")
+    business_agent_module.validate_catalog(admitted, discover())
+    for secret in ("fixture-qcc-key", "fixture-rotated-qcc-key", "fixture-apify-token"):
+        assert secret not in json.dumps(admitted) + skill_prompt + caplog.text
+
+    earlier = asyncio.run(_discover(_repository_config(), "public_signal"))
+    with pytest.raises(ValueError, match="definitions changed"):
+        business_agent_module.validate_catalog(
+            business_agent_module._tool_catalog(earlier), tools
+        )
+    repository_mcp.catalogs["qcc-risk"][0].inputSchema["properties"]["scope"][
+        "enum"
+    ].append("other")
+    with pytest.raises(ValueError, match="definitions changed"):
+        business_agent_module.validate_catalog(admitted, discover())
+
+    repository_mcp.failed_servers.add("qcc-risk")
+    with pytest.raises(TimeoutError, match="fixture MCP discovery timed out"):
+        discover()
+
+
+def _structured(payload):
+    return CallToolResult(content=[], structuredContent=payload)
+
+
+def test_heimao_and_qichacha_share_sdk_budget_receipts_and_raw_session(
+    repository_mcp, monkeypatch
+):
+    fixture = repository_mcp
+    actor_name = "zhorex--weibo-scraper"
+    company_name = "get_company_registration_info"
+    risk_name = f"qcc-risk__{company_name}"
+    risk_url = "https://example.test/fixture-penalty"
+    source_url = "https://example.test/fixture-complaint"
+    risk_data = {
+        "runId": "notAnApifyReceipt",
+        "url": risk_url,
+        "record": "Public record detail. " * 560,
+    }
+    fixture.responses.update(
+        {
+            ("apify", actor_name): _structured(
+                {"runId": "fixtureRun1", "status": "RUNNING"}
+            ),
+            ("apify", "get-actor-run"): _structured(
+                {
+                    "runId": "fixtureRun1",
+                    "status": "SUCCEEDED",
+                    "storages": {"datasets": {"default": {"id": "fixture-dataset"}}},
+                }
+            ),
+            ("apify", "get-dataset-items"): _structured(
+                {
+                    "items": [
+                        {
+                            "complaintId": "fixture-complaint",
+                            "url": source_url,
+                            "status": "已回复",
+                        }
+                    ],
+                }
+            ),
+            ("qcc-company", company_name): _structured(
+                {"name": "Fixture Motor Company"}
+            ),
+            ("qcc-risk", company_name): _structured(risk_data),
+        }
+    )
+    tools = asyncio.run(_discover(fixture.config, "public_signal"))
+    admitted, settled, operations, returned, actor_receipts = {}, {}, {}, {}, {}
+
+    def admit(
+        config, _run, _workflow, _executor, call_id, name, is_search, *, internal=False
+    ):
+        assert not is_search
+        if (
+            not internal
+            and sum(not item[1] for item in admitted.values()) >= config.max_tool_calls
+        ):
+            return "rejected"
+        admitted[call_id] = (name, internal)
+        return "admitted"
+
+    def start_operation(
+        _run, _workflow, _executor, op_id, ledger_id, name, *_args, **_kwargs
+    ):
+        assert admitted[ledger_id] == (name, False)
+        operations[op_id] = name
+
+    def settle(_run, ledger_id, status):
+        settled[ledger_id] = status
+        return True
+
+    monkeypatch.setattr(tool_executor, "admit_tool_call", admit)
+    monkeypatch.setattr(tool_executor, "finish_tool_call", settle)
+    monkeypatch.setattr(tool_executor, "start_operation", start_operation)
+    monkeypatch.setattr(
+        tool_executor,
+        "finish_operation",
+        lambda _run, op_id, status: returned.update({op_id: status}),
+    )
+    monkeypatch.setattr(
+        tool_executor,
+        "record_apify_run",
+        lambda _run, op_id, run_id: actor_receipts.update({op_id: run_id}),
+    )
+
+    async def no_io(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(StageContext, "observe", no_io)
+    monkeypatch.setattr(generation, "begin_model_call", no_io)
+    memory = {}
+
+    def save(run, role, ref, value):
+        memory[run, role, ref] = value
+
+    def load(run, role, refs, _refs_only):
+        return {
+            ref: memory[run, role, ref] for ref in refs if (run, role, ref) in memory
+        }
+
+    monkeypatch.setattr(agent_memory, "_save", save)
+    monkeypatch.setattr(agent_memory, "_load", load)
+
+    def outputs(call):
+        return {
+            item["call_id"]: item["output"]
+            for item in call.input
+            if item.get("type") == "function_call_output"
+        }
+
+    def recover(call):
+        visible = outputs(call)
+        assert "Budget guard skipped" in visible["over-budget"]
+        assert any(
+            "<Research Progress>" in str(item.get("content")) for item in call.input
+        )
+        reference = json.loads(visible["risk"])
+        assert reference["offloaded"] and risk_url in reference["source_urls"]
+        return [
+            function_call(
+                "get_tool_result",
+                {
+                    "result_ref": reference["result_ref"],
+                    "limit": 200,
+                },
+                call_id="reopen-risk",
+            )
+        ]
+
+    def finish(call):
+        page = json.loads(outputs(call)["reopen-risk"])
+        assert page["call_id"] == "risk" and page["tool_name"] == risk_name
+        assert page["content"] == runtime.harness.results["risk"].observation[:200]
+        return [assistant_message("Fixture evidence retrieved.")]
+
+    actor_args = {
+        "mode": "complaints",
+        "complaintCompanyIds": ["123"],
+        "maxResults": 5,
+        "waitSecs": 0,
+    }
+    company_args = {"searchKey": "Fixture Motor Company"}
+    risk_args = {**company_args, "scope": "penalty"}
+    model = ScriptedModel(
+        [
+            [
+                function_call(
+                    LOAD_SKILL_TOOL, {"skill_name": "heimao"}, call_id="heimao"
+                )
+            ],
+            [
+                function_call(
+                    LOAD_SKILL_TOOL, {"skill_name": "qichacha"}, call_id="qichacha"
+                )
+            ],
+            [function_call(actor_name, actor_args, call_id="actor")],
+            [function_call("get-actor-run", {"runId": "fixtureRun1"}, call_id="poll")],
+            [
+                function_call(
+                    "get-dataset-items",
+                    {"datasetId": "fixture-dataset", "limit": 5},
+                    call_id="data",
+                )
+            ],
+            [function_call(company_name, company_args, call_id="company")],
+            [function_call(risk_name, risk_args, call_id="risk")],
+            [function_call(company_name, company_args, call_id="over-budget")],
+            ModelStep.respond(recover),
+            ModelStep.respond(finish),
+        ],
+        default_usage=TOKENS,
+    )
+    config = Configuration(
+        research_model="openai:fixture",
+        context_capacity_tokens=24_000,
+        budget_enabled=True,
+        max_tool_calls=7,
+        specialist_max_turns=12,
+        memory={
+            "session_enabled": True,
+            "working_memory_enabled": True,
+            "offload_threshold": 0.10,
+            "compact_threshold": 0.95,
+            "recent_model_turns": 1,
+        },
+    )
+    runtime = _runtime(tools=tools, model=model, config=config)
+    runtime.harness.run_id = "fixture-run"
+    scope = StageContext(
+        "fixture-run", "fixture-stage", "public_signal_agent", 0, config, {}
+    )
+
+    async def run():
+        token = stage_context.set(scope)
+        try:
+            result = await runtime.run(
+                "Check the complaint and the related registration record."
+            )
+            ref = await runtime.harness.save_session()
+            session = await agent_memory.JournalSession.load(
+                "fixture-run", "public_signal", [ref]
+            )
+            return result, await session.get_items()
+        finally:
+            stage_context.reset(token)
+
+    result, history = asyncio.run(run())
+    records = runtime.harness.results
+    assert 'plugin="social-research@2.2.0"' in records["heimao"].observation
+    assert 'plugin="enterprise-research@1.0.0"' in records["qichacha"].observation
+    assert source_url in records["data"].observation
+    assert json.loads(records["risk"].observation)["structured_content"] == risk_data
+    raw_risk = next(
+        item["output"]
+        for item in history
+        if item.get("call_id") == "risk" and item["type"] == "function_call_output"
+    )
+    assert raw_risk == records["risk"].observation
+    assert fixture.calls == [
+        ("apify", actor_name, actor_args),
+        ("apify", "get-actor-run", {"runId": "fixtureRun1"}),
+        ("apify", "get-dataset-items", {"datasetId": "fixture-dataset", "limit": 5}),
+        ("qcc-company", company_name, company_args),
+        ("qcc-risk", company_name, risk_args),
+    ]
+    assert operations == {
+        records["actor"].operation_id: actor_name,
+        records["company"].operation_id: company_name,
+        records["risk"].operation_id: risk_name,
+    }
+    assert returned == dict.fromkeys(operations, "returned")
+    assert actor_receipts == {records["actor"].operation_id: "fixtureRun1"}
+    assert records["poll"].operation_id is None and records["data"].operation_id is None
+    assert result.budget["tool_calls"] == 7 and not result.budget.get("search_calls")
+    assert [name for name, internal in admitted.values() if internal] == [
+        "get_tool_result"
+    ]
+    assert settled == dict.fromkeys(admitted, "returned")
+
+
+@pytest.mark.parametrize("timeout", [False, True], ids=["mcp-error", "timeout"])
+def test_qcc_unknown_outcome_stops_reentry(
+    repository_mcp, monkeypatch, memory_ledger, timeout
+):
+    name = "get_company_registration_info"
+    repository_mcp.responses["qcc-company", name] = (
+        TimeoutError("fixture MCP request timed out")
+        if timeout
+        else CallToolResult(
+            content=[TextContent(type="text", text="Fixture provider failure")],
+            isError=True,
+        )
+    )
+    runtime = _runtime(
+        tools=asyncio.run(_discover(repository_mcp.config, "public_signal"))
+    )
+    executor = runtime.harness.tool_executor
+    retry_executor = _runtime(tools=runtime.tools).harness.tool_executor
+    started, finished = [], []
+    monkeypatch.setattr(
+        tool_executor,
+        "start_operation",
+        lambda *_args, **_kwargs: started.append(_args[3]),
+    )
+    monkeypatch.setattr(
+        tool_executor,
+        "finish_operation",
+        lambda _run, op_id, status: finished.append((op_id, status)),
+    )
+    monkeypatch.setattr(
+        tool_executor,
+        "pending_agent_operations",
+        lambda *_args, **_kwargs: {started[0]: None},
+    )
+    monkeypatch.setattr(
+        tool_executor,
+        "record_apify_run",
+        lambda *_args: pytest.fail("Unexpected Apify receipt"),
+    )
+
+    async def observe(*_args, **_kwargs):
+        pass
+
+    monkeypatch.setattr(StageContext, "observe", observe)
+    scope = StageContext(
+        "fixture-run", "fixture-stage", "public_signal_agent", 0, runtime.config, {}
+    )
+    args = {"searchKey": "Fixture Motor Company"}
+    arguments = json.dumps(args)
+    context = ToolContext(
+        context=runtime.harness.context,
+        tool_name=name,
+        tool_call_id="enterprise-failure",
+        tool_arguments=arguments,
+    )
+
+    async def run():
+        token = stage_context.set(scope)
+        try:
+            with pytest.raises(
+                ExecutionControlError, match="requires reconciliation"
+            ) as error:
+                await executor.invoke(executor.tools[name].sdk_tool, context, arguments)
+            assert error.value.unknown_outcome
+            with pytest.raises(
+                ExecutionControlError, match="unconfirmed external operation"
+            ):
+                await retry_executor.confirm_operations(allow_lookup=True)
+        finally:
+            stage_context.reset(token)
+
+    asyncio.run(run())
+    assert len(started) == 1 and finished == [(started[0], "unknown")]
+    assert repository_mcp.calls == [("qcc-company", name, args)]
+    record = runtime.harness.results["enterprise-failure"]
+    assert record.status == "failed" and record.effect_status == "uncertain"
 
 
 # 验证缺少 Apify Token 时显式启用的插件在启动前失败，而不是静默降级。

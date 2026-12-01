@@ -1,7 +1,7 @@
 {
   "id": "social-research",
   "name": "Social Research",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "roles": [
     "public_signal"
   ],
@@ -9,7 +9,8 @@
   "skills": [
     "xiaohongshu",
     "douyin",
-    "weibo"
+    "weibo",
+    "heimao"
   ],
   "mcp": "mcp.json"
 }

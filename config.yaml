@@ -45,6 +45,7 @@ enabled_business_agents:
 plugins_dir: plugins
 enabled_plugins:
   - social-research
+  # - enterprise-research  # Requires QCC_API_KEY in .env.
 
 # ---------------------------------------------------------------------------
 # Budget, process tracing and final-report reservation

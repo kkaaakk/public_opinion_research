@@ -150,6 +150,8 @@ class RetrievalMode(Enum):
 
 社媒插件默认使用 Apify 的专属 Actor 工具：插件 MCP URL 的 `tools` 参数直接列出 `zen-studio/douyin-search-scraper`、`zen-studio/rednote-search-scraper`、`zhorex/weibo-scraper` 和读取 helper。MCP server 返回的工具名是 `username--actor-name`，其 `inputSchema` 就是该 Actor 的业务输入（含 `enum`、`required` 等约束）。`_load_server_tools` 将 Actor 工具标记为 `protected` 并保留 Run ID 回执路径；`get-actor-run`、`get-dataset-items`、`get-key-value-store-record` 为 `read`，`abort-actor-run` 等非 Actor 写入保持 `protected`。通用 `search-actors` / `fetch-actor-details` / `call-actor` 不再出现在社媒插件中。
 
+黑猫投诉使用同一个微博 Actor 的 `complaints` 模式。企查查官方的 `qcc-company`、`qcc-risk` 属于 `public_signal` 的 `enterprise_information` 领域。它们消耗外部积分的查询沿用通用 `protected` 操作回执和未知结果处理。 [社媒与投诉采集](../guide/social-media-skill.md) · [企查查接入](../guide/enterprise-research.md)
+
 `mcp/tool_wrapper.py` 在声明期用服务端原始 `inputSchema` 构建 `jsonschema` validator，并在每次调用进入 `ToolExecutor.execute()` 的外部操作边界前校验模型参数。校验失败作为普通工具错误返回模型，不创建 `operations`、不发起 MCP 请求，也不触发 `ExecutionControlError`；本地 Python 工具继续使用 SDK/Pydantic 校验。
 
 兼容的单服务器配置对象（`mcp_config` 路径）：

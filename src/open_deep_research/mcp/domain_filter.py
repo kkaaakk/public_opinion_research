@@ -41,6 +41,8 @@ class DomainDef:
     keywords:
         Trigger words for keyword-based fallback detection.  Case-insensitive
         match against the research topic.
+    external_research:
+        Whether a declaration in this domain can provide public evidence.
     """
 
     name: str
@@ -48,6 +50,7 @@ class DomainDef:
     description: str
     always_active: bool = False
     keywords: list[str] = field(default_factory=list)
+    external_research: bool = False
 
 
 # fmt: off
@@ -63,6 +66,7 @@ DOMAIN_REGISTRY: list[DomainDef] = [
         label="Web Search",
         description="Live web search for external or up-to-date information — always active by default.",
         always_active=True,
+        external_research=True,
     ),
     DomainDef(
         name="rag",
@@ -111,12 +115,19 @@ DOMAIN_REGISTRY: list[DomainDef] = [
         name="social_media",
         label="Social Media & Public Opinion",
         description="Search social media posts, aggregate sentiment, track complaints, and monitor brand risk across platforms.",
+        external_research=True,
         keywords=[
             "social media", "twitter", "x post", "complaint", "sentiment",
             "public opinion", "brand",
             "舆情", "投诉", "社交媒体", "品牌",
             "舆论", "负面", "好评",
         ],
+    ),
+    DomainDef(
+        name="enterprise_information",
+        label="Public Enterprise Information",
+        description="Verify corporate identity, registration, ownership and public risk records.",
+        external_research=True,
     ),
     DomainDef(
         name="external_mcp",

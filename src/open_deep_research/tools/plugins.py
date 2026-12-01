@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -205,6 +206,18 @@ def load_role_plugins(
     include_servers: bool = True,
 ) -> RolePlugins:
     """Read enabled plugin manifests without connecting to any service."""
+    return load_plugins_for_roles(
+        config, {role: allowed_domains}, include_servers=include_servers
+    )[role]
+
+
+def load_plugins_for_roles(
+    config: RunnableConfig | Configuration | None,
+    role_domains: Mapping[str, frozenset[str]],
+    *,
+    include_servers: bool = True,
+) -> dict[str, RolePlugins]:
+    """Parse each declaration once and validate it for its enabled roles."""
     configurable = (
         config
         if isinstance(config, Configuration)
@@ -217,7 +230,7 @@ def load_role_plugins(
     }
     directory = str(configurable.plugins_dir or "").strip()
     if not enabled:
-        return RolePlugins()
+        return {role: RolePlugins() for role in role_domains}
     if not directory:
         raise ValueError(
             "Enabled plugins require plugins_dir in config.yaml."
@@ -231,12 +244,13 @@ def load_role_plugins(
             f"but {root} does not exist. Disable them with enabled_plugins: []."
         )
 
-    manifests: dict[str, Path] = {}
+    manifests: dict[str, tuple[Path, dict[str, Any]]] = {}
     for path in sorted(root.glob("*/plugin.json")):
-        plugin_id = _manifest_id(path)
+        data = _read_json(path)
+        plugin_id = _manifest_id(path, data)
         if plugin_id in manifests:
             raise ValueError(f"Duplicate plugin id {plugin_id!r} under {root}.")
-        manifests[plugin_id] = path
+        manifests[plugin_id] = path, data
     unknown = sorted(enabled - set(manifests))
     if unknown:
         raise ValueError(
@@ -244,29 +258,50 @@ def load_role_plugins(
             f"{root}: {', '.join(unknown)}. Install them or disable the ids."
         )
 
-    plugins: list[Plugin] = []
-    for plugin_id in sorted(manifests):
-        if plugin_id not in enabled:
+    by_role: dict[str, list[Plugin]] = {role: [] for role in role_domains}
+    for plugin_id in sorted(enabled):
+        path, data = manifests[plugin_id]
+        roles = frozenset(role.lower() for role in _strings(data.get("roles")))
+        target_roles = roles.intersection(role_domains)
+        if not target_roles:
             continue
-        plugin = _load_plugin(
-            manifests[plugin_id],
-            role,
-            allowed_domains,
-            include_servers=include_servers,
+        version = str(data.get("version") or "").strip()
+        if not version:
+            raise ValueError(f"Plugin {plugin_id!r} must declare a version.")
+        skills = tuple(
+            _load_skill(path.parent, name, plugin_id, version)
+            for name in _strings(data.get("skills"))
         )
-        if plugin is not None:
-            plugins.append(plugin)
-    if not plugins:
-        return RolePlugins()
-    _require_unique(
-        "skill", [skill.name for plugin in plugins for skill in plugin.skills]
-    )
-    if include_servers:
+        tools = _strings(data.get("tools"))
+        # Every role that receives the plugin must allow each of its servers.
+        allowed_domains = frozenset.intersection(
+            *(frozenset(role_domains[role]) for role in target_roles)
+        )
+        servers = (
+            _load_servers(path.parent, plugin_id, data.get("mcp"), allowed_domains)
+            if include_servers
+            else ()
+        )
+        plugin = Plugin(
+            plugin_id=plugin_id,
+            name=str(data.get("name") or plugin_id).strip(),
+            version=version,
+            roles=roles,
+            tools=tools,
+            skills=skills,
+            servers=servers,
+        )
+        for role in target_roles:
+            by_role[role].append(plugin)
+
+    for plugins in by_role.values():
         _require_unique(
-            "MCP server",
-            [server.name for plugin in plugins for server in plugin.servers],
+            "skill", [skill.name for plugin in plugins for skill in plugin.skills]
         )
-    return RolePlugins(tuple(plugins))
+        _require_unique(
+            "MCP server", [server.name for plugin in plugins for server in plugin.servers]
+        )
+    return {role: RolePlugins(tuple(plugins)) for role, plugins in by_role.items()}
 
 
 # 为角色生成已授权 Skill 的初始简介；不加载完整 SKILL.md。
@@ -397,44 +432,6 @@ def _skill_payload(
     )
 
 
-# 读取单个插件清单；未授权当前角色时返回 None，不加载其 Skills 与 MCP。
-def _load_plugin(
-    path: Path,
-    role: str,
-    allowed_domains: frozenset[str],
-    *,
-    include_servers: bool,
-) -> Plugin | None:
-    data = _read_json(path)
-    plugin_id = _manifest_id(path)
-    roles = frozenset(
-        str(item).strip().lower() for item in _strings(data.get("roles"))
-    )
-    if role not in roles:
-        return None
-    version = str(data.get("version") or "").strip()
-    if not version:
-        raise ValueError(f"Plugin {plugin_id!r} must declare a version.")
-    name = str(data.get("name") or plugin_id).strip()
-    skills = tuple(
-        _load_skill(path.parent, skill_name, plugin_id, version)
-        for skill_name in _strings(data.get("skills"))
-    )
-    return Plugin(
-        plugin_id=plugin_id,
-        name=name,
-        version=version,
-        roles=roles,
-        tools=_strings(data.get("tools")),
-        skills=skills,
-        servers=(
-            _load_servers(path.parent, plugin_id, data.get("mcp"), allowed_domains)
-            if include_servers
-            else ()
-        ),
-    )
-
-
 # 读取并校验插件 MCP 声明；领域与 Effect 只能来自可信的本地插件文件。
 def _load_servers(
     plugin_dir: Path,
@@ -527,18 +524,19 @@ def _server_spec(
 # 递归解析 ${ENV_VAR} 引用，保证插件文件不保存密钥明文。
 def _resolve_environment(value: Any, missing: set[str]) -> Any:
     if isinstance(value, dict):
-        return {
-            key: _resolve_environment(item, missing) for key, item in value.items()
-        }
+        return {key: _resolve_environment(item, missing) for key, item in value.items()}
     if isinstance(value, list):
         return [_resolve_environment(item, missing) for item in value]
     if isinstance(value, str):
-        for name in _ENV_REFERENCE.findall(value):
-            if not os.environ.get(name):
+
+        def resolve(match: re.Match[str]) -> str:
+            name = match.group(1)
+            resolved = os.environ.get(name, "")
+            if not resolved.strip():
                 missing.add(name)
-        return _ENV_REFERENCE.sub(
-            lambda match: os.environ.get(match.group(1), ""), value
-        )
+            return resolved
+
+        return _ENV_REFERENCE.sub(resolve, value)
     return value
 
 
@@ -601,8 +599,8 @@ def _split_frontmatter(text: str, path: Path) -> tuple[dict[str, str], str]:
 
 
 # 读取插件清单主键并校验目录名可安全用于工具命名。
-def _manifest_id(path: Path) -> str:
-    plugin_id = str(_read_json(path).get("id") or "").strip().lower()
+def _manifest_id(path: Path, data: Mapping[str, Any]) -> str:
+    plugin_id = str(data.get("id") or "").strip().lower()
     if not _PLUGIN_NAME.fullmatch(plugin_id):
         raise ValueError(f"Plugin manifest {path} has an invalid id.")
     return plugin_id
@@ -645,5 +643,6 @@ __all__ = [
     "build_load_skill_tool",
     "build_skill_prompt",
     "load_plugin_tools",
+    "load_plugins_for_roles",
     "load_role_plugins",
 ]

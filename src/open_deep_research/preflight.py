@@ -22,7 +22,8 @@ from open_deep_research.config_file import (
     config_summary,
     load_configuration,
 )
-from open_deep_research.configuration import Configuration
+from open_deep_research.configuration import Configuration, RetrievalMode, SearchAPI
+from open_deep_research.mcp.domain_filter import DOMAIN_REGISTRY
 from open_deep_research.models.providers import (
     ModelConfigurationError,
     credential_env_name,
@@ -31,6 +32,8 @@ from open_deep_research.models.providers import (
     resolve_base_url,
     sdk_api_for,
 )
+from open_deep_research.public_opinion_agents import public_opinion_role_domains
+from open_deep_research.tools.plugins import load_plugins_for_roles
 from open_deep_research.tools.registry import rag_requested
 
 ERROR = "ERROR"
@@ -128,12 +131,17 @@ def run_preflight(
     report.add(READY, "configuration", f"Loaded {path.resolve()}")
 
     _check_models(report, configuration)
-    _check_retrieval(report, configuration)
+    web_available = _check_retrieval(report, configuration)
     _check_rag(report, configuration)
-    _check_plugins(report, configuration)
+    plugin_research_roles = _check_plugins(report, configuration)
     _check_optional_mcp(report, configuration)
     _check_budget_and_timeouts(report, configuration)
-    _check_conflicts(report, configuration)
+    _check_conflicts(
+        report,
+        configuration,
+        web_available=web_available,
+        plugin_research_roles=plugin_research_roles,
+    )
     _check_observability(report, configuration)
     if check_database:
         _check_database(report)
@@ -197,29 +205,30 @@ def _credential_ref(ref) -> str | None:
     return env_name
 
 
-def _check_retrieval(report: PreflightReport, configuration: Configuration) -> None:
-    """Validate the web search interface required by enabled producers."""
-    mode = configuration.retrieval_mode.value
-    if mode not in {"web_only", "hybrid"}:
-        if configuration.search_api.value != "none":
-            report.add(
-                READY,
-                "retrieval",
-                "Web search is not used by the selected retrieval mode.",
-            )
-        return
-    if configuration.search_api.value != "tavily":
+def _check_retrieval(report: PreflightReport, configuration: Configuration) -> bool:
+    """Validate the built-in web interface and report its configured availability."""
+    if configuration.search_api == SearchAPI.NONE:
+        return False
+    if configuration.retrieval_mode == RetrievalMode.RAG_ONLY:
+        report.add(
+            READY,
+            "retrieval",
+            "Web search is not used by the selected retrieval mode.",
+        )
+        return False
+    if configuration.search_api != SearchAPI.TAVILY:
         report.add(
             ERROR,
             "retrieval",
             "The verified Agents SDK research path requires search_api=tavily; "
             "native OpenAI/Anthropic web search is not wired for SDK roles.",
         )
-        return
+        return False
     if not os.getenv("TAVILY_API_KEY"):
         report.add(ERROR, "retrieval", "TAVILY_API_KEY is required for tavily search.")
-        return
+        return False
     report.add(READY, "retrieval", "Tavily search is configured.")
+    return True
 
 
 def _check_rag(report: PreflightReport, configuration: Configuration) -> None:
@@ -345,46 +354,47 @@ def _check_rag(report: PreflightReport, configuration: Configuration) -> None:
             report.add(READY, "rag:ocr", "OCR is explicitly disabled.")
 
 
-def _check_plugins(report: PreflightReport, configuration: Configuration) -> None:
-    """Load enabled plugin manifests, skills and required MCP credentials."""
+def _check_plugins(report: PreflightReport, configuration: Configuration) -> set[str]:
+    """Validate plugin declarations and return roles with configured public evidence."""
     enabled = list(configuration.enabled_plugins or [])
     if not enabled:
         report.add(READY, "plugins", "No plugins are enabled.")
-        return
-    directory = Path(configuration.plugins_dir or "")
-    if not directory.is_dir():
-        report.add(ERROR, "plugins", f"Plugin directory does not exist: {directory}")
-        return
+        return set()
+    role_domains = {
+        role: domains
+        for role, domains in public_opinion_role_domains().items()
+        if role in (configuration.enabled_business_agents or [])
+    }
     try:
-        from open_deep_research.public_opinion_agents.registry import (
-            PUBLIC_OPINION_AGENT_SPECS,
-        )
-        from open_deep_research.tools.plugins import load_role_plugins
-
-        loaded_roles = 0
-        for role in configuration.enabled_business_agents or []:
-            spec = PUBLIC_OPINION_AGENT_SPECS.get(str(role).strip().lower())
-            if spec is None:
-                continue
-            role_plugins = load_role_plugins(
-                configuration, spec.role, spec.allowed_domains
-            )
-            if role_plugins.plugins:
-                loaded_roles += 1
-        if not loaded_roles:
-            report.add(
-                ERROR,
-                "plugins",
-                "Enabled plugins are not authorized for any enabled business role.",
-            )
-        else:
-            report.add(
-                READY,
-                "plugins",
-                f"Loaded {', '.join(sorted(enabled))} for {loaded_roles} role(s).",
-            )
+        loaded = load_plugins_for_roles(configuration, role_domains)
     except (ValueError, KeyError) as exc:
         report.add(ERROR, "plugins", str(exc))
+        return set()
+
+    loaded_roles = sum(bool(plugins.plugins) for plugins in loaded.values())
+    if not loaded_roles:
+        report.add(
+            ERROR,
+            "plugins",
+            "Enabled plugins are not authorized for any enabled business role.",
+        )
+        return set()
+    report.add(
+        READY,
+        "plugins",
+        f"Validated plugin configuration for {', '.join(sorted(enabled))} "
+        f"across {loaded_roles} role(s).",
+    )
+    external_domains = {
+        domain.name for domain in DOMAIN_REGISTRY if domain.external_research
+    }
+    # Manifest tool names reference the existing catalog. Built-in availability
+    # is checked separately and ToolManager still resolves actual tool names.
+    return {
+        role
+        for role, plugins in loaded.items()
+        if any(server.domain in external_domains for server in plugins.servers)
+    }
 
 
 def _check_optional_mcp(report: PreflightReport, configuration: Configuration) -> None:
@@ -496,9 +506,15 @@ def _check_budget_and_timeouts(
         )
 
 
-def _check_conflicts(report: PreflightReport, configuration: Configuration) -> None:
+def _check_conflicts(
+    report: PreflightReport,
+    configuration: Configuration,
+    *,
+    web_available: bool,
+    plugin_research_roles: set[str],
+) -> None:
     """Reject feature combinations that would silently disable each other."""
-    agents = [str(role).strip().lower() for role in configuration.enabled_business_agents or []]
+    agents = set(configuration.enabled_business_agents or [])
     if "internal_knowledge" in agents and not rag_requested(configuration):
         report.add(
             ERROR,
@@ -506,22 +522,16 @@ def _check_conflicts(report: PreflightReport, configuration: Configuration) -> N
             "internal_knowledge requires rag_enabled=true with retrieval_mode "
             "rag_only or hybrid.",
         )
-    web_available = (
-        configuration.search_api.value != "none"
-        and configuration.retrieval_mode.value in {"web_only", "hybrid"}
-    )
-    social_available = (
-        "social-research" in (configuration.enabled_plugins or [])
-        and bool(os.getenv("APIFY_TOKEN"))
-    )
-    if "public_signal" in agents and not (web_available or social_available):
+    if "public_signal" in agents and not (
+        web_available or "public_signal" in plugin_research_roles
+    ):
         report.add(
             ERROR,
             "conflict",
             "public_signal has no external research interface; enable Tavily "
-            "or the social-research plugin with APIFY_TOKEN.",
+            "or enable a public research plugin for public_signal.",
         )
-    if not {"public_signal", "internal_knowledge"} & set(agents):
+    if not {"public_signal", "internal_knowledge"} & agents:
         report.add(
             ERROR,
             "conflict",
