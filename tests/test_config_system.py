@@ -412,8 +412,10 @@ def test_rag_pipeline_config_has_no_parallel_defaults():
     assert pipeline.keyword_backend == configuration.rag_keyword_backend
 
 
-def _temp_config(tmp_path: Path, **overrides) -> Path:
-    lines = [f"extends: {DEFAULT_CONFIG_FILE.as_posix()}"]
+def _temp_config(
+    tmp_path: Path, *, base: Path = DEFAULT_CONFIG_FILE, **overrides
+) -> Path:
+    lines = [f"extends: {base.as_posix()}"]
     for key, value in overrides.items():
         lines.append(f"{key}: {json.dumps(value)}")
     path = tmp_path / "config.yaml"
@@ -449,6 +451,7 @@ def test_preflight_reports_missing_credentials_and_conflicts(tmp_path, monkeypat
 
 
 def test_preflight_accepts_smoke_configuration_without_external_plugins(monkeypatch):
+    monkeypatch.delenv("APIFY_TOKEN", raising=False)
     monkeypatch.delenv("QCC_API_KEY", raising=False)
     monkeypatch.setenv("TAVILY_API_KEY", "fixture")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
@@ -458,31 +461,36 @@ def test_preflight_accepts_smoke_configuration_without_external_plugins(monkeypa
     assert not report.errors
 
 
-def test_explicit_enterprise_plugin_preflight_requires_key_and_counts_as_public_research(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    ("enabled_plugins", "credentials"),
+    [
+        pytest.param(["social-research"], ["APIFY_TOKEN"], id="social-only"),
+        pytest.param(["enterprise-research"], ["QCC_API_KEY"], id="enterprise-only"),
+        pytest.param(
+            ["social-research", "enterprise-research"],
+            ["APIFY_TOKEN", "QCC_API_KEY"],
+            id="both",
+        ),
+    ],
+)
+def test_explicit_plugins_require_credentials_and_can_supply_public_research(
+    tmp_path, monkeypatch, enabled_plugins, credentials
 ):
-    monkeypatch.delenv("QCC_API_KEY", raising=False)
+    for key in credentials:
+        monkeypatch.setenv(key, " \t")
     monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
     monkeypatch.setenv("ARK_API_KEY", "fixture")
     path = _temp_config(
         tmp_path,
-        enabled_plugins=["enterprise-research"],
-        enabled_business_agents=["public_signal"],
+        base=SMOKE_CONFIG_FILE,
+        enabled_plugins=enabled_plugins,
+        plugins_dir=str(ROOT / "plugins"),
         search_api="none",
-        retrieval_mode="rag_only",
-        rag_enabled=True,
-        rag_embedding_provider="hash",
-        rag_vectorstore_provider="memory",
-        rag_reranker_provider="none",
-        rag_multimodal_enabled=False,
-        rag_vision_enabled=False,
-        rag_query_image_enabled=False,
-        rag_query_rewrite_enabled=False,
     )
     missing = run_preflight(path, check_database=False)
     assert any(
-        check.name == "plugins" and "QCC_API_KEY" in check.detail
+        check.name == "plugins" and any(key in check.detail for key in credentials)
         for check in missing.errors
     )
     assert any(
@@ -490,8 +498,9 @@ def test_explicit_enterprise_plugin_preflight_requires_key_and_counts_as_public_
         for check in missing.errors
     )
 
-    secret = "test-only-qcc-preflight-key"
-    monkeypatch.setenv("QCC_API_KEY", secret)
+    secret = "test-only-plugin-preflight-key"
+    for key in credentials:
+        monkeypatch.setenv(key, secret)
     ready = run_preflight(path, check_database=False)
     assert not ready.errors
     assert any(
@@ -500,6 +509,32 @@ def test_explicit_enterprise_plugin_preflight_requires_key_and_counts_as_public_
     assert secret not in json.dumps(ready.summary())
     assert secret not in json.dumps(frozen_config(ready.configuration))
     assert secret not in " ".join(check.detail for check in ready.checks)
+
+
+@pytest.mark.parametrize(
+    ("search_api", "required_message"),
+    [
+        ("tavily", "TAVILY_API_KEY is required"),
+        ("openai", "requires search_api=tavily"),
+    ],
+)
+def test_preflight_validates_builtin_search_when_selected_with_plugin(
+    tmp_path, monkeypatch, search_api, required_message
+):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
+    monkeypatch.setenv("ARK_API_KEY", "fixture")
+    monkeypatch.setenv("APIFY_TOKEN", "fixture")
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    path = _temp_config(
+        tmp_path,
+        base=SMOKE_CONFIG_FILE,
+        enabled_plugins=["social-research"],
+        plugins_dir=str(ROOT / "plugins"),
+        search_api=search_api,
+    )
+    report = run_preflight(path, check_database=False)
+    [error] = report.errors
+    assert error.name == "retrieval" and required_message in error.detail
 
 
 class FakeClient:

@@ -23,10 +23,13 @@ from agents.tool_context import ToolContext
 from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
 from test_sdk_runtime import TOKENS, _runtime
 
+import open_deep_research.tools.plugins as plugin_loader
+from open_deep_research.config_file import SMOKE_CONFIG_FILE
 from open_deep_research.configuration import Configuration
 from open_deep_research.llm import generation
 from open_deep_research.mcp import tools as mcp_tools_module
 from open_deep_research.mcp.tools import MCPServerSpec
+from open_deep_research.preflight import ERROR, READY, run_preflight
 from open_deep_research.public_opinion_agents import get_public_opinion_agent_spec
 from open_deep_research.runtime import agent_memory, tool_executor
 from open_deep_research.runtime import business_agent as business_agent_module
@@ -343,6 +346,218 @@ def _http_server(url: str, *, headers: dict | None = None) -> dict:
         "effect": "read",
         "params": params,
     }
+
+
+@pytest.fixture
+def offline_plugin_preflight(monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
+    monkeypatch.setenv("ARK_API_KEY", "fixture")
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("FIXTURE_PLUGIN_TOKEN", raising=False)
+
+    def unexpected_connection(_spec):
+        pytest.fail("Plugin preflight must not create an MCP client")
+
+    monkeypatch.setattr(MCPServerSpec, "create", unexpected_connection)
+
+
+def _plugin_preflight_config(tmp_path, **overrides):
+    config = {
+        "extends": SMOKE_CONFIG_FILE.as_posix(),
+        "plugins_dir": (tmp_path / "plugins").as_posix(),
+        "enabled_plugins": ["regional-public-records"],
+        "search_api": "none",
+        **overrides,
+    }
+    path = tmp_path / "preflight.yaml"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    return path
+
+
+def test_preflight_loads_arbitrary_public_plugin_once_for_all_roles(
+    tmp_path, monkeypatch, offline_plugin_preflight
+):
+    plugin = _write_plugin(
+        tmp_path,
+        plugin_id="regional-public-records",
+        skills=[("records", "Public records", "Check the registry.")],
+        servers=[
+            {
+                **_http_server(
+                    "https://records.example.test/mcp",
+                    headers={"Authorization": "Bearer ${FIXTURE_PLUGIN_TOKEN}"},
+                ),
+                "domain": "enterprise_information",
+            }
+        ],
+        mcp=True,
+    )
+    monkeypatch.setenv("FIXTURE_PLUGIN_TOKEN", "fixture-only-token")
+    read_json = plugin_loader._read_json
+    reads = []
+
+    def record_read(path):
+        reads.append(path)
+        return read_json(path)
+
+    monkeypatch.setattr(plugin_loader, "_read_json", record_read)
+    config = _plugin_preflight_config(
+        tmp_path,
+        enabled_business_agents=["public_signal", "internal_knowledge"],
+        rag_enabled=True,
+        retrieval_mode="rag_only",
+        rag_embedding_provider="hash",
+        rag_vectorstore_provider="memory",
+        rag_reranker_provider="none",
+    )
+    report = run_preflight(config, check_database=False)
+    assert not report.errors
+    assert reads == [plugin / "plugin.json", plugin / "mcp.json"]
+    assert "fixture-only-token" not in json.dumps(report.summary())
+
+
+def test_bulk_plugin_validation_checks_every_recipient_role(tmp_path):
+    _write_plugin(
+        tmp_path,
+        roles=("public_signal", "internal_knowledge"),
+        servers=[_http_server("https://records.example.test/mcp")],
+        mcp=True,
+    )
+    domains = {
+        role: get_public_opinion_agent_spec(role).allowed_domains
+        for role in ("public_signal", "internal_knowledge")
+    }
+    with pytest.raises(ValueError, match="outside the role's authorization"):
+        plugin_loader.load_plugins_for_roles(_config(tmp_path), domains)
+
+
+@pytest.mark.parametrize(
+    ("plugin_options", "config_options", "plugin_error"),
+    [
+        pytest.param({}, {"enabled_plugins": []}, None, id="disabled"),
+        pytest.param(
+            {"roles": ("internal_knowledge",)},
+            {},
+            "not authorized for any enabled business role",
+            id="wrong-role",
+        ),
+        pytest.param(
+            {
+                "servers": [
+                    {
+                        **_http_server("https://records.example.test/mcp"),
+                        "domain": "rag",
+                    }
+                ]
+            },
+            {},
+            "outside the role's authorization",
+            id="wrong-domain",
+        ),
+        pytest.param({"servers": []}, {}, None, id="skills-only"),
+        pytest.param(
+            {"servers": [], "tools": ("get_history",)},
+            {},
+            None,
+            id="memory-only",
+        ),
+        pytest.param(
+            {
+                "servers": [
+                    {
+                        **_http_server("https://records.example.test/mcp"),
+                        "domain": "core",
+                    }
+                ]
+            },
+            {},
+            None,
+            id="core-mcp",
+        ),
+        pytest.param(
+            {
+                "servers": [
+                    {
+                        **_http_server(
+                            "https://records.example.test/mcp",
+                            headers={"Authorization": "Bearer ${FIXTURE_PLUGIN_TOKEN}"},
+                        ),
+                        "optional": True,
+                    }
+                ]
+            },
+            {},
+            None,
+            id="optional-without-credential",
+        ),
+    ],
+)
+def test_preflight_does_not_count_unavailable_plugin_declarations(
+    tmp_path, offline_plugin_preflight, plugin_options, config_options, plugin_error
+):
+    options = {
+        "servers": [_http_server("https://records.example.test/mcp")],
+        **plugin_options,
+    }
+    _write_plugin(
+        tmp_path,
+        plugin_id="regional-public-records",
+        mcp=True,
+        skills=[("records", "Public records", "Check the registry.")],
+        **options,
+    )
+    report = run_preflight(
+        _plugin_preflight_config(tmp_path, **config_options), check_database=False
+    )
+    assert report.level == ERROR
+    assert any(
+        check.name == "conflict" and "no external research interface" in check.detail
+        for check in report.errors
+    )
+    plugin_errors = [check.detail for check in report.errors if check.name == "plugins"]
+    if plugin_error is None:
+        assert not plugin_errors
+    else:
+        [detail] = plugin_errors
+        assert plugin_error in detail
+
+
+@pytest.mark.parametrize(
+    ("params", "expected_error"),
+    [
+        pytest.param({}, "requires non-empty params", id="invalid-config"),
+        pytest.param(
+            {
+                "url": "https://records.example.test/mcp",
+                "headers": {
+                    "Authorization": "Bearer ${FIXTURE_PLUGIN_TOKEN}",
+                },
+            },
+            "requires environment variables FIXTURE_PLUGIN_TOKEN",
+            id="missing-credential",
+        ),
+    ],
+)
+def test_preflight_tavily_does_not_mask_explicit_plugin_errors(
+    tmp_path, monkeypatch, offline_plugin_preflight, params, expected_error
+):
+    monkeypatch.setenv("TAVILY_API_KEY", "fixture")
+    _write_plugin(
+        tmp_path,
+        plugin_id="regional-public-records",
+        mcp=True,
+        servers=[
+            {**_http_server("https://records.example.test/mcp"), "params": params}
+        ],
+    )
+    report = run_preflight(
+        _plugin_preflight_config(tmp_path, search_api="tavily"), check_database=False
+    )
+    assert any(
+        check.name == "retrieval" and check.level == READY for check in report.checks
+    )
+    [error] = report.errors
+    assert error.name == "plugins" and expected_error in error.detail
 
 
 # 重写插件 MCP 声明，用于比较配置变化后的目录快照。
