@@ -34,7 +34,6 @@ def page(content: str, offset: int, limit: int) -> dict:
 
 @business_tool(
     domain="core",
-    effect="read",
     internal=True,
     description_override=(
         "Read a committed result by ID in this Run. Use section=markdown for the report "
@@ -175,7 +174,6 @@ def patch_progress(role: str, current: dict, patch: ProgressPatch) -> dict:
 
 @business_tool(
     domain="core",
-    effect="read",
     internal=True,
     description_override="Read your role's current Research Progress document and version.",
 )
@@ -185,7 +183,6 @@ async def get_research_progress(context: ToolContext[AgentContext]) -> dict:
 
 @business_tool(
     domain="core",
-    effect="idempotent",
     internal=True,
     description_override=(
         "Apply one versioned patch to your role's progress. Set replaces fields, "
@@ -228,7 +225,6 @@ async def update_research_progress(
 
 @business_tool(
     domain="core",
-    effect="read",
     internal=True,
     description_override=(
         "Inspect your role's original Session and active Runner history. Supply a position "
@@ -304,7 +300,6 @@ async def get_history(
 
 @business_tool(
     domain="core",
-    effect="read",
     internal=True,
     description_override="Read an offloaded tool output in this role by result_ref and character offset.",
 )

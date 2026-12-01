@@ -110,7 +110,7 @@ def stage_observations(run_id):
             ),
         )
         if event["type"] != "step_started":
-            view["settled"] = not event.get("error", {}).get("unknown_outcome")
+            view["settled"] = not event.get("error", {}).get("unsettled")
         if event["type"] in {"step_completed", "step_skipped"}:
             view["artifact"] = True
             view["usage"] = merge_budget_usage(
@@ -138,12 +138,11 @@ def holds_business_slot(run_id):
     )
 
 
-def has_unconfirmed_bills_or_effects(run_id):
+def has_pending_model_usage(run_id):
     from open_deep_research.budget import model_bill
-    from open_deep_research.web.durable import external_effects
 
     with domain_engine().connect() as db:
-        return bool(any(external_effects(db, run_id)) or model_bill(db, run_id)[1])
+        return bool(model_bill(db, run_id)[1])
 
 
 async def record_scripted_model_attempt():

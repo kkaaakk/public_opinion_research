@@ -13,9 +13,9 @@
 
 ## 1. 模块定位
 
-`ToolManager.discover()` 装配本地工具、全局 MCP 和插件，检查声明类型、名称与领域。`por.manager_catalog` 冻结模型可见的条目及 effect，恢复时重建并核对目录。`ToolManager.bind()` 通过 SDK 的 `ToolContext` 取得该次调用的 Executor。
+`ToolManager.discover()` 装配本地工具、全局 MCP 和插件，检查声明类型、名称与领域。`por.manager_catalog` 冻结工具名称、领域、描述、Schema 和内部工具标记，恢复时重建并核对目录。`ToolManager.bind()` 通过 SDK 的 `ToolContext` 取得该次调用的 Executor。
 
-普通 Python 工具用 `tools/__init__.py:business_tool` 声明：它调用官方 `@function_tool` 生成名称、描述、JSON Schema、参数校验和默认值，并自动把业务函数交给 `ToolExecutor.execute`，业务函数不再显式编排执行器。`register_tool` 仍可为已有声明只附加 domain、effect 与取消排空策略。MCP 工具由官方 `MCPServerStdio` / `MCPServerStreamableHttp` 与 `MCPUtil.to_function_tool()` 生成同等声明，并进入同一执行层。
+普通 Python 工具用 `@business_tool` 声明。官方 `@function_tool` 生成名称、描述、JSON Schema、参数校验和默认值。`ToolManager.bind()` 将 SDK 回调绑定到当前 ToolExecutor，执行器准入后调用原声明。`register_tool` 为已有声明附加可信的 `domain`、`internal` 与取消排空策略。MCP 使用同一绑定入口。
 
 `utils.py` 和 RAG 公共入口继续提供已有的 Tavily、RAG LangChain 导出，供直接调用这些工具的客户端使用。
 
@@ -78,11 +78,11 @@ Local RAG search failed: ...
 
 当 `search_api=anthropic` 时，返回 Anthropic native web search tool schema。
 
-这两个 provider-native 声明保留给兼容调用。业务 SDK Runtime 只接收本地可观测工具：这类声明没有本地领域、Effect 与持久调用，`ToolManager.discover()` 会在装配阶段以 `TypeError` 拒绝，而不是在 Runtime 里才失败。
+这两个 provider-native 声明保留给兼容调用。业务 SDK Runtime 要求工具具备本地领域与受管的执行入口。`ToolManager.discover()` 会在装配时以 `TypeError` 拒绝这类声明。
 
 ### 2.4 Agent Loop 结束
 
-业务 Agent 没有专用的反思工具或完成信号工具。模型自主决定是否继续调用检索、RAG、Skill 或 MCP 工具；当证据足够时，模型输出普通最终回复，SDK Runner 按默认 `run_llm_again` 行为结束循环。随后现有 `_finish()` 仍会整理角色研究报告并返回 `AgentRuntimeResult`。
+模型根据证据决定是否继续调用检索、RAG、Skill 或 MCP 工具。证据足够时输出原生最终成果，SDK Runner 结束循环。专业工具提取结构化成果并清算，将完整产物和模型可见摘要交给 Manager。
 
 `load_skill` 只返回研究方法，不计为外部检索能力；`has_external_research_tool()` 仅把它视为指导工具。
 
@@ -146,13 +146,13 @@ class RetrievalMode(Enum):
 - `fetch_tokens(config)`
 - `get_mcp_access_token(...)`
 
-传输使用 Agents SDK 0.24.0 官方客户端 `MCPServerStdio` / `MCPServerStreamableHttp`。`MCPServerSpec` 保存可信本地策略（`domain`、`effect`）和连接参数；发现阶段用短生命周期连接执行 `list_tools()`，再由 `MCPUtil.to_function_tool()` 生成原生 `FunctionTool` 声明。`mcp/tool_wrapper.py` 只替换 `on_invoke_tool`，让每次调用重新建立连接并进入现有 `ToolExecutor.execute()`。服务方 `annotations` 不会改变领域或 Effect。
+传输使用 Agents SDK 0.24.0 官方客户端 `MCPServerStdio` 和 `MCPServerStreamableHttp`。`MCPServerSpec` 保存可信本地领域及连接参数。发现阶段通过短生命周期连接执行 `list_tools()`，再由 `MCPUtil.to_function_tool()` 生成原生 `FunctionTool`。`mcp/tool_wrapper.py` 的调用回调校验参数并为每次调用建立独立 SDK 连接。
 
-社媒插件默认使用 Apify 的专属 Actor 工具：插件 MCP URL 的 `tools` 参数直接列出 `zen-studio/douyin-search-scraper`、`zen-studio/rednote-search-scraper`、`zhorex/weibo-scraper` 和读取 helper。MCP server 返回的工具名是 `username--actor-name`，其 `inputSchema` 就是该 Actor 的业务输入（含 `enum`、`required` 等约束）。`_load_server_tools` 将 Actor 工具标记为 `protected` 并保留 Run ID 回执路径；`get-actor-run`、`get-dataset-items`、`get-key-value-store-record` 为 `read`，`abort-actor-run` 等非 Actor 写入保持 `protected`。通用 `search-actors` / `fetch-actor-details` / `call-actor` 不再出现在社媒插件中。
+社媒插件的 MCP URL 暴露 `zen-studio/douyin-search-scraper`、`zen-studio/rednote-search-scraper`、`zhorex/weibo-scraper` 和读取工具。服务端返回的专属工具名为 `username--actor-name`，参数由各 Actor 的 Schema 指定。SDK 可以显式调用 `get-actor-run` 查询本次 Actor 的状态，再使用 `get-dataset-items` 读取结果。
 
-黑猫投诉使用同一个微博 Actor 的 `complaints` 模式。企查查官方的 `qcc-company`、`qcc-risk` 属于 `public_signal` 的 `enterprise_information` 领域。它们消耗外部积分的查询沿用通用 `protected` 操作回执和未知结果处理。 [社媒与投诉采集](../guide/social-media-skill.md) · [企查查接入](../guide/enterprise-research.md)
+黑猫投诉使用微博 Actor 的 `complaints` 模式。企查查的 `qcc-company` 和 `qcc-risk` 属于 `public_signal` 的 `enterprise_information` 领域。它们与社媒采集共用工具预算，重跑可能产生额外外部费用。 [社媒与投诉采集](../guide/social-media-skill.md) · [企查查接入](../guide/enterprise-research.md)
 
-`mcp/tool_wrapper.py` 在声明期用服务端原始 `inputSchema` 构建 `jsonschema` validator，并在每次调用进入 `ToolExecutor.execute()` 的外部操作边界前校验模型参数。校验失败作为普通工具错误返回模型，不创建 `operations`、不发起 MCP 请求，也不触发 `ExecutionControlError`；本地 Python 工具继续使用 SDK/Pydantic 校验。
+MCP 声明使用服务端原始 `inputSchema` 构建 validator，领域由本地配置确定。工具获准后校验参数，字段错误作为普通工具错误返回 SDK，外部请求只在校验通过后发出。Python 工具沿用 SDK/Pydantic 校验。
 
 兼容的单服务器配置对象（`mcp_config` 路径）：
 
@@ -180,21 +180,20 @@ class MCPConfig(BaseModel):
 - 对 MCP `interaction required` 错误做用户友好包装。
 - 连接失败时返回空工具列表，不中断主流程。
 
-业务路径使用 SDK 原生 MCP 声明取得服务方 Schema、协议状态和结构化结果。`mcp/tool_wrapper.py` 将文本、`structuredContent`、`isError`、超时和断连映射到现有执行契约；非文本多模态结果会被明确拒绝。SDK 的 `Agent.mcp_servers` 会由 Runner 直接发现并调用 MCP 工具，跳过当前的工具预算、专业 ToolExecutor 和 Operations 回执，因此业务 Agent 不直接使用该入口。 [Agents SDK 0.24.0 MCP 实现](https://github.com/openai/openai-agents-python/blob/v0.24.0/src/agents/mcp/util.py)
+SDK 原生 MCP 声明提供服务方 Schema、协议状态和结构化结果。`mcp/tool_wrapper.py` 保留文本、`structuredContent` 以及错误、超时和断连的映射。业务工具要求文本或已支持的结构化结果。业务 Agent 通过 `ToolManager.bind()` 接入 MCP，所有调用进入现有工具权限和预算。 [Agents SDK 0.24.0 MCP 实现](https://github.com/openai/openai-agents-python/blob/v0.24.0/src/agents/mcp/util.py)
 
 ## 6. 业务 Agent 中的工具执行
 
-1. Manager 的 SDK `Agent.as_tool()` 回调在 `por.manager_tool` Step 内启动独立的专业 Context 与 Executor。SDK 的原生 Runner 管理子模型、业务工具并行、参数和输出。
-2. `ToolExecutor.invoke` 复检领域，原子登记预算，委托 SDK 验参。`execute` 在真正调用受保护工具前取得 Operation，结算实际结果。相同 SDK 调用 ID 在单次尝试内去重。
-3. Manager Tool Step 提交时保留结构化输出、模型可见的摘要引用、角色记忆引用及预算增量。重放时恢复结果与 State，不运行子 Hooks 或调用供应商。子工具和子模型没有独立检查点。
-4. 未提交的专业 Step 重新推理并按实际尝试记账。外部身份含根 Run、Manager Step、工具名、规范参数和同参数的出现序号。序号区分合法重复请求，实际尝试 ID 区分账单。对已有 Apify 回执执行只读查询，直到核对完才允许发出不同的保护操作。
-5. 已确认未发出的 Operation 可以重新认领。旧返回无可再查询结果、或外部效果仍未知且无回执时停止。应用保存原始回执用于核对。 [恢复边界](dbos-deployment.md#故障恢复和用户重试)
+1. `ToolExecutor.invoke` 复检领域并原子登记预算，然后调用 SDK 声明。SDK 校验 Python 工具参数、填充默认值并运行原函数。MCP 回调校验服务方 Schema 后发起 SDK 请求。
+2. Executor 记录工具状态和结果，将普通工具错误返回 SDK，并传播数据库、预算和取消等执行控制异常。同一 SDK 调用 ID 在一次实际尝试中复用结果。
+3. Manager 的 `Agent.as_tool()` 回调在 `por.manager_tool` 内启动独立的专业 Harness 和 Executor。SDK Runner 管理专业 Agent 的推理、并行工具调用和结构化成果。
+4. 专业 Step 提交完整产物、模型可见摘要、角色记忆引用和局部预算增量。DBOS 重放该结果时恢复观察记录及预算视图。Step 未提交时，整个专业 Agent 从第一轮重跑，物理账本记录每次真实准入的调用。 [恢复边界](dbos-deployment.md#故障恢复和用户重试)
 
-SDK 取消可以早于业务收尾。Context Harness 关闭新准入，等待已实际进入 Executor 的 Future，在宽限内结算。SDK 已宣布而未进入执行器的调用终态为取消。具有未确认效果的退出标为未决。
+Context Harness 在退出时关闭新准入，在宽限内等待已启动调用。已宣布但尚未执行的 SDK 调用结为取消。DBOS Finalizer 等待负责 Executor 的退出信号再交付取消终态。
 
 ## 7. Budget Guard 对工具的影响
 
-`ToolExecutor` 和 `budget.py` 共用 `max_tool_calls` 和 `max_search_calls`。正式 Run 中每一次准入的工具调用都会写入 `por_domain.tool_calls`，预算开关只决定是否检查上限，不决定是否记账。已接纳的并发工具在首次等待前占用额度，超限调用会得到配对错误。重复调用和已提交的 Step 各自复用原结果，已记账增量随恢复回执在当前调用中重建一次。 `web_search` 与 `rag_search` 计入检索配额。受保护工具另外写入 `por_domain.operations`，并通过 `tool_call_id` 外键归属到发起它的工具调用。记忆工具以 `internal=true` 登记，保留计数并受每次 Agent 调用的数量限制。摘要模型通过同一物理账本准入，另为下一次业务模型调用保留额度。
+`ToolExecutor` 和 `budget.py` 共用 `max_tool_calls` 与 `max_search_calls`。正式 Run 的工具准入写入 `por_domain.tool_calls`，预算开关控制额度检查。并发调用在同一 Run 请求行锁下占用额度，失败或取消的已准入调用仍计费。`web_search` 与 `rag_search` 计入检索配额。记忆工具以 `internal=true` 独立记录，受每次 Agent 调用的数量限制。摘要模型走物理模型账本并保留后续业务模型的额度。
 
 ## 8. 工具提示词
 
@@ -215,5 +214,5 @@ SDK 取消可以早于业务收尾。Context Harness 关闭新准入，等待已
 ## 9. 扩展新工具
 
 1. 在对应业务模块实现工具函数。第一个参数声明为 SDK 的 `ToolContext`，其余参数用 Python 类型和默认值生成模型可见 Schema。
-2. 用 `@business_tool(domain=..., effect=...)` 声明工具。它复用官方 `@function_tool` 生成的 Schema、校验和默认值，并自动在 SDK 校验之后调用 `ToolExecutor.execute`；业务函数只实现业务逻辑。同步业务函数由 Executor 放入线程，并自动启用取消等待。需要运行配置的业务函数在函数体内通过 `context.context.tool_executor.tool_config(context)` 读取，此时受保护操作已经登记。
+2. 用 `@business_tool(domain=...)` 声明。SDK 校验参数并执行函数。同步函数由 SDK 放入线程，Executor 在取消时等待该线程收尾。业务函数从 `context.context.tool_executor.runtime_config` 读取运行配置。
 3. 将声明加入本地工具集合；`ToolManager` 按角色领域白名单筛选并绑定，无需新增第二个注册表或执行器。

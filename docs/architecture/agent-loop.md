@@ -1,6 +1,6 @@
 # 业务执行与 Agent Loop
 
-应用版本为 `por-manager-v3`，SDK Runtime 为 `sdk-manager-v3`。锁定依赖为 DBOS 3.3.0、官方 DBOSRunner 0.3.0 和 OpenAI Agents SDK 0.24.0。 [部署与恢复](dbos-deployment.md) · [迁移审计](../audits/manager-agent-finalization.md)
+应用版本为 `por-manager-v4`，SDK Runtime 为 `sdk-manager-v4`。锁定依赖为 DBOS 3.3.0、官方 DBOSRunner 0.3.0 和 OpenAI Agents SDK 0.24.0。 [部署与恢复](dbos-deployment.md) · [本轮改造审计](../audits/harness-simplification-round01.md)
 
 ## 执行架构
 
@@ -67,8 +67,8 @@ Research Progress 由模型用版本化 Patch 维护。Context Harness 在每次
 | `por.manager_tool` | 专业工具的完整产物、模型可见摘要、记忆批次引用及局部用量。 |
 | `por.agent_session` | Manager 审核通过后提交自身 Session 批次的引用。 |
 | `por_domain.agent_memory` | PostgreSQL JSONB 保存角色 Session 批次、进度版本、摘要和原始工具输出。 |
-| 业务账本 | `model_attempts`、`tool_calls` 和 `operations` 持有物理消耗、原子准入及受保护回执。 |
+| 业务账本 | `model_attempts` 和 `tool_calls` 记录原子准入、实际模型用量和工具终态。 |
 
-恢复在 SDK 中重放已提交模型及专业 Step，再从同一接收路径重建业务成果和审核。未提交的专业 Step 从子 Runner 的第一轮重新执行，起点只包含此前已提交的角色记忆。已写入且匹配原始范围的摘要可以复用。新产生的物理消耗据实入账，现有 Apify Actor Run ID 用于原次调用的只读查回，无法核实的受保护效果停止执行。人工恢复由 Finalizer 在同一根 Run ID 上应用授权切点，保留 journal 前缀。 [工具及回执策略](tools.md) · [版本与恢复](dbos-deployment.md#应用版本切换)
+DBOS 重放已提交的 Manager 模型回复及专业 Step，SDK 通过同一接收路径重建业务成果和审核。未提交的 Manager 模型调用重新执行。未提交的专业 Step 从子 Runner 的第一轮重新执行，起点包含此前已提交的角色记忆。已写入且匹配原始范围的摘要可以复用。专业 Agent 内的实际模型请求和工具调用可重复发生，每次准入据实入账。人工恢复由 Finalizer 在同一根 Run ID 上应用授权切点并保留 journal 前缀。 [工具执行与预算](tools.md) · [版本与恢复](dbos-deployment.md#应用版本切换)
 
 Manager 通过 SDK 的 `manager_max_turns` 限制模型轮次。取证和报告调用均受 `specialist_max_turns` 限制。专业协调调用和内部记忆工具分别记录，内部工具不占用外部工具和检索额度。Manager、专业 Agent 及工具内实际模型请求都走同一个物理账本。开启预算时，取证为 Manager 派工、报告生成、候选查阅和最终批准保留模型调用与 Token 余量。报告 Agent 带工具推理时先保护正文生成所需额度。原子准入拒绝工具轮次时，SDK Model 在保留的生成轮次中使用已有证据输出正文。已审核报告通过原生 Event 交付，后续查询读取同一结果。

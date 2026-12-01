@@ -103,24 +103,18 @@ def main():
     load_environment()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--initialize-only", action="store_true")
-    parser.add_argument("--migrate-domain", action="store_true")
     parser.add_argument("--executor-id", default=os.environ.get("DBOS_EXECUTOR_ID"))
     parser.add_argument("--health", action="store_true")
     parser.add_argument("--migration-check", action="store_true")
-    parser.add_argument("--reconcile-run")
-    parser.add_argument("--owner", default="operator")
-    parser.add_argument("--state-version", type=int)
-    parser.add_argument("--worker-stopped", action="store_true")
-    parser.add_argument("--note", default="")
     args = parser.parse_args()
     if args.migration_check:
         import json
 
         print(json.dumps(migration_inventory(), ensure_ascii=False, indent=2))
         return
-    if args.initialize_only or args.migrate_domain:
+    if args.initialize_only:
         DBOS.migrate(settings().url, schema=SYSTEM_SCHEMA)
-        initialize_domain(migrate_legacy=args.migrate_domain)
+        initialize_domain()
         close_connections()
         return
     if args.health:
@@ -129,18 +123,6 @@ def main():
         with domain_engine().connect() as db:
             db.execute(text("SELECT 1"))
         native_client().list_workflows(limit=1, load_input=False, load_output=False)
-        close_connections()
-        return
-    if args.reconcile_run:
-        from open_deep_research.web.durable import get_run_client
-
-        get_run_client().reconcile(
-            args.reconcile_run,
-            args.owner,
-            args.state_version,
-            worker_stopped=args.worker_stopped,
-            note=args.note,
-        )
         close_connections()
         return
     if not args.executor_id:

@@ -43,7 +43,7 @@ from open_deep_research.workflow.execution import (
 
 
 def _has_evidence(name, domain, observation) -> bool:
-    # Starting or polling a social Actor establishes a receipt, not evidence.
+    # The dataset contains the evidence collected by the social Actor.
     if domain == "core" or (domain == "social_media" and name != "get-dataset-items"):
         return False
     if not isinstance(observation, str):
@@ -164,7 +164,6 @@ def specialist_tool(
                     stage_timeout(config.workflow_step_timeout_seconds),
                     harness.invocation(),
                 ):
-                    await executor.confirm_operations(allow_lookup=True)
                     await harness.load_session(parent.harness)
                     native = native_tool(
                         session=harness.session,
@@ -172,7 +171,6 @@ def specialist_tool(
                         extract=extract,
                     )
                     output = await native.on_invoke_tool(context, arguments)
-                await executor.confirm_operations()
             except Exception as exc:
                 control = persisted_control_error(exc)
                 if child_scope is not None and child_scope.unsettled:
@@ -191,7 +189,6 @@ def specialist_tool(
                     if child_scope is not None:
                         (control or exc).model_reserve = child_scope.reserve_report
                     raise
-                await executor.confirm_operations()
             finally:
                 if child_scope is not None and child_scope.unsettled:
                     scope.unsettled = True
@@ -211,7 +208,7 @@ def specialist_tool(
         )
 
     return register_tool(
-        replace(native_tool(), on_invoke_tool=invoke), domain="core", effect="read"
+        replace(native_tool(), on_invoke_tool=invoke), domain="core"
     )
 
 

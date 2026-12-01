@@ -1,5 +1,5 @@
 # ruff: noqa: E402
-"""Real DBOS subprocess with controlled SDK inference and durable external effects."""
+"""Real DBOS subprocess with controlled SDK inference and admission."""
 
 from __future__ import annotations
 
@@ -43,7 +43,6 @@ from open_deep_research.web.executor import launch
 from open_deep_research.workflow.execution import (
     ExecutionControlError,
     admit_tool_call,
-    start_operation,
 )
 
 
@@ -86,26 +85,19 @@ async def ownership_step(request):
     directory = Path(request["directory"])
     run_id = request["run_id"]
     wf, executor = DBOS.workflow_id, DBOS.executor_id
-    await asyncio.to_thread(
+    admitted = await asyncio.to_thread(
         admit_tool_call,
         Configuration(),
         run_id,
         wf,
         executor,
         "probe-call",
-        "external_write",
+        "external_lookup",
         False,
+        generation=0,
     )
-    await asyncio.to_thread(
-        start_operation,
-        run_id,
-        wf,
-        executor,
-        "probe",
-        "probe-call",
-        "external_write",
-        "test",
-    )
+    if admitted == "duplicate":
+        raise ExecutionControlError("The probe already reached its barrier")
     (directory / "old-active").write_text(executor)
     while not (directory / "ownership.release").exists():
         await asyncio.sleep(0.05)
@@ -117,18 +109,9 @@ async def ownership_step(request):
             wf,
             executor,
             "stale-call",
-            "external_write",
+            "external_lookup",
             False,
-        )
-        await asyncio.to_thread(
-            start_operation,
-            run_id,
-            wf,
-            executor,
-            "stale",
-            "stale-call",
-            "external_write",
-            "test",
+            generation=0,
         )
     except ExecutionControlError:
         (directory / "old-denied").write_text("stale executor denied")

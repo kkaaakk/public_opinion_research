@@ -7,7 +7,7 @@ import time
 from contextlib import asynccontextmanager
 
 import pytest
-from agents import Agent, Model, function_tool
+from agents import Agent, Model
 from agents.exceptions import UserError
 from agents.items import ModelResponse
 from agents.testing import assistant_message, function_call
@@ -31,7 +31,7 @@ from open_deep_research.state import (
     ResearchResult,
     RunState,
 )
-from open_deep_research.tools import business_tool, register_tool
+from open_deep_research.tools import business_tool
 from open_deep_research.tools import manager as tools_manager
 from open_deep_research.web import durable, observations, run_data
 from open_deep_research.web.run_data import RunJSON
@@ -46,7 +46,6 @@ from open_deep_research.workflow.execution import (
     ExecutionControlError,
     StageContext,
     stage_context,
-    unconfirmed,
 )
 
 VERSION = dbos_config.VERSION
@@ -98,7 +97,6 @@ def _request():
         "owner": "alice",
         "session": "test-session",
         "cancel_requested": False,
-        "reconciliation": None,
         "data": {
             "version": VERSION,
             "created": time.time(),
@@ -142,7 +140,7 @@ def domain_facts(journal, monkeypatch):
             models[call] = None
             return call, bounds["output_tokens"]
 
-    def admit(config, run, workflow, executor, call, name, search, *, internal=False):
+    def admit(config, run, workflow, executor, call, name, search, *, generation, internal=False):
         if internal:
             assert name == "get_research_result" and not search
             return "admitted"
@@ -204,7 +202,6 @@ def domain_facts(journal, monkeypatch):
         "tool_ledger",
         lambda db, run: {"tool_calls": len(tools), "search_calls": sum(tools.values())},
     )
-    monkeypatch.setattr(durable, "external_effects", lambda db, run: (False, False))
     monkeypatch.setattr(durable, "get_run_client", durable.RunClient)
     monkeypatch.setattr(durable, "validate_request", lambda req: None)
     monkeypatch.setattr(dbos_workflow, "_interaction_now", time.time)
@@ -218,9 +215,6 @@ def domain_facts(journal, monkeypatch):
     )
     monkeypatch.setattr(tool_executor, "admit_tool_call", admit)
     monkeypatch.setattr(tool_executor, "finish_tool_call", lambda *args: True)
-    monkeypatch.setattr(
-        tool_executor, "pending_agent_operations", lambda *args, **kwargs: {}
-    )
     monkeypatch.setattr(manager, "physical_usage", current_usage)
     return request, models, tools, publications
 
@@ -356,7 +350,7 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
         plan_calls = report_calls = 0
         approved_candidate = None
 
-        @business_tool(domain="web_search", effect="read")
+        @business_tool(domain="web_search")
         async def web_search(context: ToolContext, query: str) -> str:
             contexts[query] = context.context
             if query == "left":
@@ -367,7 +361,7 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
                 await asyncio.wait_for(parallel_started.wait(), timeout=4)
             return f"Public evidence for {query} [https://example.test/news]"
 
-        @business_tool(domain="rag", effect="idempotent")
+        @business_tool(domain="rag")
         async def rag_search(context: ToolContext, query: str) -> str:
             contexts[query] = context.context
             if {"left", "right", "company"} <= contexts.keys():
@@ -625,7 +619,7 @@ def test_manager_can_deliver_using_its_reserved_final_calls(journal, domain_fact
         max_model_calls=8, enabled_business_agents=["public_signal"],
     )
 
-    @business_tool(domain="web_search", effect="read")
+    @business_tool(domain="web_search")
     async def web_search(context: ToolContext, query: str) -> str:
         return f"Official evidence for {query}"
 
@@ -685,7 +679,7 @@ def test_native_delivery_fails_closed(journal, domain_facts, monkeypatch, case):
     request, _, _, _ = domain_facts
     request["data"]["config"]["configurable"]["enabled_business_agents"] = ["public_signal"]
 
-    @business_tool(domain="web_search", effect="read")
+    @business_tool(domain="web_search")
     async def web_search(context: ToolContext, query: str) -> str:
         return f"Official notice for {query} [https://example.test/notice]"
 
@@ -752,7 +746,7 @@ def test_native_delivery_fails_closed(journal, domain_facts, monkeypatch, case):
     asyncio.run(scenario())
 
 
-def _specialist(search, *, timeout=1):
+def _specialist(search, *, timeout=1, script=None, coordination=False):
     config = Configuration(budget_enabled=False)
     shared_budget = sdk_runtime.RunBudget(initial={})
     parent = SDKContextHarness(
@@ -766,7 +760,8 @@ def _specialist(search, *, timeout=1):
     declaration = specialist_tool(
         Agent(
             name="public_signal",
-            model=_ControlledModel(infer),
+            model=_ControlledModel(script or infer),
+            output_type=ResearchResult if script is not None else None,
             tools=tools_manager.ToolManager.bind([search]),
         ),
         role="public_signal",
@@ -785,7 +780,7 @@ def _specialist(search, *, timeout=1):
         {},
         shared_budget,
         {declaration.name: declaration},
-        coordination=DBOS.workflow_id is not None,
+        coordination=coordination or DBOS.workflow_id is not None,
     )
     return parent, declaration
 
@@ -795,7 +790,7 @@ def test_cancelled_specialist_settles_and_restores_parent_context():
         started, release = asyncio.Event(), asyncio.Event()
         child = None
 
-        @business_tool(domain="web_search", effect="read", drain_on_cancel=True)
+        @business_tool(domain="web_search", drain_on_cancel=True)
         async def search(context: ToolContext):
             nonlocal child
             child = context.context.harness
@@ -836,39 +831,10 @@ def test_cancelled_specialist_settles_and_restores_parent_context():
     asyncio.run(scenario())
 
 
-def test_protected_scope_and_control_error_survive_sdk_and_sqlite(journal):
-    effect_ids, ledger_ids = [], []
-
-    @business_tool(domain="web_search", effect="protected")
+def test_tool_control_error_survives_sdk_and_sqlite(journal):
+    @business_tool(domain="web_search")
     async def search(context: ToolContext):
-        executor = context.context.tool_executor
-        record = context.context.harness.results[context.tool_call_id]
-        duplicate = tool_executor.ToolExecutor(
-            executor.role,
-            executor.allowed_domains,
-            executor.config,
-            {},
-            executor.budget,
-            executor.tools,
-        )
-        replayed = ObservedToolResult(
-            "new-invocation",
-            "different-inner-id",
-            record.tool_name,
-            record.arguments_json,
-            record.args,
-            record.model_turn,
-        )
-        effect_ids.extend(
-            [executor.operation_id(record), duplicate.operation_id(replayed)]
-        )
-        ledger_ids.extend(
-            [
-                executor.ledger_id(record.tool_call_id),
-                duplicate.ledger_id(replayed.tool_call_id),
-            ]
-        )
-        raise unconfirmed("Provider result cannot be confirmed")
+        raise ExecutionControlError("Native executor lost ownership")
 
     async def infer(call):
         return [_call("public_signal", "outer", {"task": "assignment"})]
@@ -892,9 +858,8 @@ def test_protected_scope_and_control_error_survive_sdk_and_sqlite(journal):
             await asyncio.wait_for(handle.get_result(), timeout=10)
         assert isinstance(live.value.__cause__, ExecutionControlError)
         persisted = await journal.retrieve_workflow_async("manager-control")
-        with pytest.raises(ExecutionControlError) as caught:
+        with pytest.raises(ExecutionControlError):
             await persisted.get_result()
-        assert caught.value.unknown_outcome
         steps = await journal.list_workflow_steps_async("manager-control")
         assert (
             len([step for step in steps if step["function_name"] == "_model_call_step"])
@@ -905,88 +870,97 @@ def test_protected_scope_and_control_error_survive_sdk_and_sqlite(journal):
             for step in steps
             if step["function_name"] == "por.manager_tool"
         )
-        assert isinstance(error, ExecutionControlError) and error.unknown_outcome
-        assert len(effect_ids) == len(ledger_ids) == 2
-        assert effect_ids[0] == effect_ids[1] and ledger_ids[0] != ledger_ids[1]
+        assert isinstance(error, ExecutionControlError)
 
     asyncio.run(scenario())
 
 
-def test_replayed_actor_receipt_allows_only_readback(monkeypatch):
-    async def scenario():
-        @business_tool(domain="web_search", effect="protected")
-        async def actor(context: ToolContext):
-            raise AssertionError("A recovered operation must use its Actor receipt")
+def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_result(
+    monkeypatch,
+):
+    from types import SimpleNamespace
 
-        parent, _ = _specialist(actor)
-        cfg = parent.tool_executor.config
-        executor = tool_executor.ToolExecutor(
-            "public_signal",
-            frozenset({"web_search"}),
-            cfg,
-            {},
-            parent.tool_executor.budget,
-            {actor.name: actor},
-        )
-        child = SDKContextHarness(role="public_signal", task_id="outer")
-        child.tool_executor = executor
+    bodies, models, admissions, outcomes = [], [], [], []
+    checkpoint = None
+    commit = False
+    serializer = RunJSON()
+
+    async def run_step(options, invoke):
+        nonlocal checkpoint
+        assert options == {"name": "por.manager_tool", "preemptible": True}
+        if checkpoint is not None:
+            return serializer.deserialize(checkpoint)
+        result = await invoke()
+        if commit:
+            checkpoint = serializer.serialize(result)
+        return result
+
+    def admit(*args, **kwargs):
+        admissions.append((args[4], kwargs["generation"]))
+        return "admitted"
+
+    def finish(_run, call_id, status):
+        outcomes.append((call_id, status))
+        return True
+
+    async def observe(*_args, **_kwargs):
+        pass
+
+    monkeypatch.setattr(tool_executor, "DBOS", SimpleNamespace(
+        workflow_id="run", step_id=7, executor_id="worker", run_step_async=run_step,
+    ))
+    monkeypatch.setattr(tool_executor, "admit_tool_call", admit)
+    monkeypatch.setattr(tool_executor, "finish_tool_call", finish)
+    monkeypatch.setattr(StageContext, "observe", observe)
+
+    @business_tool(domain="web_search")
+    async def search(context: ToolContext):
+        bodies.append(context.tool_call_id)
+        return "Cited evidence"
+
+    async def infer(call):
+        outputs = _outputs(call["input"])
+        models.append(bool(outputs))
+        if outputs:
+            assert outputs == {"same-inner": "Cited evidence"}
+            return _evidence("repeated")
+        return [_call(search.name, "same-inner")]
+
+    async def dispatch():
+        parent, declaration = _specialist(search, script=infer, coordination=True)
         context = ToolContext(
-            context=child.context,
-            tool_name=actor.name,
-            tool_call_id="new-inner",
-            tool_arguments='{"target": "approved"}',
+            context=parent.context,
+            tool_name=declaration.name,
+            tool_call_id="outer",
+            tool_arguments='{"task":"assignment"}',
         )
-        record = child.start_tool(context)
-        operation = executor.operation_id(record)
-        pending = {operation: "original-actor"}
-        lookups = []
-
-        def admit(*args, **kwargs):
-            assert args[3] == operation
-            return pending[operation]
-
-        def settle(run, receipt, outcome, recovered):
-            assert (receipt, outcome, recovered) == (
-                operation,
-                "returned",
-                "original-actor",
-            )
-            pending.pop(receipt)
-
-        async def lookup(reference):
-            lookups.append(reference)
-            return "Cited evidence from the existing Actor"
-
-        async def launch():
-            raise AssertionError(
-                "The old Actor must be read without launching a new one"
-            )
-
-        async def ignore(*args, **kwargs):
-            pass
-
-        monkeypatch.setattr(StageContext, "observe", ignore)
-        monkeypatch.setattr(
-            tool_executor, "pending_agent_operations", lambda *_, **__: pending.copy()
+        token = stage_context.set(
+            StageContext("run", "manager", "manager_research", 0, parent.tool_executor.config, {})
         )
-        monkeypatch.setattr(tool_executor, "start_operation", admit)
-        monkeypatch.setattr(tool_executor, "finish_operation", settle)
-        token = stage_context.set(StageContext("run", "manager", "manager", 0, cfg, {}))
         try:
-            await executor.confirm_operations(allow_lookup=True)
-            assert await executor.execute(context, launch, recover_apify=lookup) == (
-                "Cited evidence from the existing Actor"
-            )
-            await executor.confirm_operations()
-            assert lookups == ["original-actor"] and record.effect_status == "returned"
-            pending[operation] = None
-            with pytest.raises(ExecutionControlError) as error:
-                await executor.confirm_operations(allow_lookup=True)
-            assert error.value.unknown_outcome
+            sdk_tool = tools_manager.ToolManager.bind([declaration])[0]
+            result = await sdk_tool.on_invoke_tool(context, context.tool_arguments)
         finally:
             stage_context.reset(token)
+        return result, parent.results["outer"], parent.tool_executor.budget.delta
+
+    async def scenario():
+        nonlocal commit
+        first, first_record, first_budget = await dispatch()
+        assert checkpoint is None
+        commit = True
+        second, second_record, second_budget = await dispatch()
+        replay, replay_record, replay_budget = await dispatch()
+        assert first == second == replay
+        assert first_record.observation == second_record.observation == replay_record.observation
+        assert replay_record.status == "succeeded"
+        assert [used["tool_calls"] for used in (first_budget, second_budget, replay_budget)] == [1, 1, 1]
 
     asyncio.run(scenario())
+    assert models == [False, True, False, True]
+    assert bodies == ["same-inner", "same-inner"]
+    assert len(admissions) == 2 and admissions[0][0] != admissions[1][0]
+    assert outcomes == [(call_id, "returned") for call_id, _ in admissions]
 
 
 def test_finalizer_drains_active_specialist_before_cancelled_sse(
@@ -1000,7 +974,7 @@ def test_finalizer_drains_active_specialist_before_cancelled_sse(
     async def scenario():
         started, release = asyncio.Event(), asyncio.Event()
 
-        @business_tool(domain="web_search", effect="read", drain_on_cancel=True)
+        @business_tool(domain="web_search", drain_on_cancel=True)
         async def web_search(context: ToolContext):
             started.set()
             await release.wait()
@@ -1111,7 +1085,7 @@ def test_accept_rejects_stale_report_from_parallel_evidence_batch(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_root_retry_reexecutes_failed_specialist_but_reads_existing_actor(
+def test_root_retry_reexecutes_failed_specialist_and_bills_each_actor_call(
     journal,
     domain_facts,
     monkeypatch,
@@ -1121,47 +1095,22 @@ def test_root_retry_reexecutes_failed_specialist_but_reads_existing_actor(
         "public_signal"
     ]
     generation = 0
-    launches, lookups, pending = [], [], {}
+    launches = []
     child_entries = 0
 
     monkeypatch.setattr(dbos_workflow, "run_generation", lambda run: generation)
     monkeypatch.setattr(run_data, "retry_generation", lambda db, run: generation)
     monkeypatch.setattr(durable, "retry_generation", lambda db, run: generation)
 
-    async def launch():
-        launches.append("actor-1")
-        return "Cited evidence"
-
-    async def lookup(reference):
-        lookups.append(reference)
-        return "Cited evidence"
-
-    @function_tool(name_override="web_search", failure_error_function=None)
+    @business_tool(domain="web_search", name_override="web_search")
     async def actor(context: ToolContext):
-        """Get evidence from the controlled Actor."""
-        return await context.context.tool_executor.execute(
-            context, launch, recover_apify=lookup
-        )
+        launches.append(context.tool_call_id)
+        return "Cited evidence"
 
     async def catalog(_config):
-        return [register_tool(actor, domain="web_search", effect="protected")]
-
-    def begin_operation(run, workflow, executor, operation, *args, agent_step):
-        assert agent_step is not None
-        return pending.get(operation)
-
-    def finish_operation(run, operation, outcome, reference=None):
-        assert outcome == "returned"
-        pending[operation] = reference or launches[-1]
+        return [actor]
 
     monkeypatch.setattr(tools_manager, "get_all_tools", catalog)
-    monkeypatch.setattr(tool_executor, "start_operation", begin_operation)
-    monkeypatch.setattr(tool_executor, "finish_operation", finish_operation)
-    monkeypatch.setattr(
-        tool_executor,
-        "pending_agent_operations",
-        lambda *_, include_returned: (dict(pending) if include_returned else {}),
-    )
 
     async def infer(ref, call):
         nonlocal child_entries
@@ -1179,7 +1128,7 @@ def test_root_retry_reexecutes_failed_specialist_but_reads_existing_actor(
         if prompt.startswith(manager.MANAGER_PROMPT):
             if not outputs:
                 return [
-                    _call("public_signal", "outer", {"task": "check original actor"})
+                    _call("public_signal", "outer", {"task": "check the actor"})
                 ]
             by_call = {item["call_id"]: item["output"] for item in outputs}
             if "draft" not in by_call:
@@ -1189,12 +1138,12 @@ def test_root_retry_reexecutes_failed_specialist_but_reads_existing_actor(
             return _decision(json.loads(by_call["draft"])["result_id"])
         if not outputs:
             child_entries += 1
-            return [_call("web_search", f"child-{child_entries}")]
+            return [_call("web_search", "same-child-call")]
         if child_entries == 1:
             raise RuntimeError(
-                "Controlled failure after the original Actor was returned"
+                "Controlled failure after the first Actor returned"
             )
-        return _evidence("original Actor")
+        return _evidence("actor")
 
     _install_model(monkeypatch, infer)
 
@@ -1215,7 +1164,7 @@ def test_root_retry_reexecutes_failed_specialist_but_reads_existing_actor(
         with pytest.raises(Exception):
             await asyncio.wait_for(handle.get_result(), 20)
         failed = await _delivered(journal, run)
-        assert launches == ["actor-1"] and not lookups
+        assert launches == ["same-child-call"]
         assert len(tool_bills) == 1 and child_entries == 1
         facts = journal.list_workflows(workflow_ids=[run], load_input=False)[0]
         assert facts.status == "ERROR"
@@ -1234,8 +1183,8 @@ def test_root_retry_reexecutes_failed_specialist_but_reads_existing_actor(
             )
         delivery = await _delivered(journal, run, generation=1)
         assert delivery["offset"] > failed["offset"]
-        assert launches == lookups == ["actor-1"] and child_entries == 2
-        assert len(tool_bills) == 2 and len(pending) == 1
+        assert launches == ["same-child-call", "same-child-call"] and child_entries == 2
+        assert len(tool_bills) == 2
         assert len(model_bills) > model_count
         rows = durable.RunClient().read_events(run, "alice", failed["offset"], 300)
         assert rows[-1]["type"] == "done" and rows[-1]["status"] == "completed"

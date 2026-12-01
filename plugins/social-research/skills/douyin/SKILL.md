@@ -19,7 +19,7 @@ description: 通过 Apify MCP 的抖音专属 Actor 工具采集视频与评论�
 开始前确认工具列表中存在专属工具 `zen-studio--douyin-search-scraper`，以及 `get-actor-run`、`get-dataset-items`。
 
 - 如果这些工具不存在，说明 `APIFY_TOKEN` 缺失或 Apify MCP 连接未建立。必须在报告中写明“社媒数据不可用：Apify MCP 未配置或连接失败”，不得用其他平台数据或虚构视频替代。
-- 工具效果按服务级 `protected` 执行。不要为了绕过失败而重复启动同一个 Actor。
+- 每次调用都计入工具预算。再次启动 Actor 可能产生额外费用，按取证需要控制调用次数。
 
 ## 调研步骤
 

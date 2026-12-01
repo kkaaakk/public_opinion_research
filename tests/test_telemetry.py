@@ -58,7 +58,7 @@ def _tool(harness):
         strict_mode=True,
         failure_error_function=None,
     )
-    tool = register_tool(declared, domain="web_search", effect="read")
+    tool = register_tool(declared, domain="web_search")
     executor = ToolExecutor(
         harness.role,
         frozenset({"web_search"}),

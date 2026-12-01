@@ -7,10 +7,10 @@ or resource release. See the [implementation audit](../audits/langfuse-otel.md).
 | Fact | Owner and correlation |
 | --- | --- |
 | Native execution / retries / elapsed time / errors | DBOS Workflow/Step journal; root Workflow ID equals public Run ID |
-| Role invocation | Native child/unit ID plus SDK Harness `invocation_id`, role and round |
+| Role invocation | Role stage ID plus SDK Harness `invocation_id`, role and round |
 | Model usage | Actual SDK response/provider usage, plus captured single-call business-service attempts |
-| Tool effects | `por_domain.operations` stable operation ID, role/unit/native call/name and argument fingerprint; no public raw arguments |
-| Evidence | Run/role/task/round and tool call/receipt IDs link Source → Evidence → Claim → Finding |
+| Tool calls | The physical ledger records admission, search and terminal status. SDK Harness observations correlate role, invocation and SDK call ID. |
+| Evidence | Run, role, task and tool call IDs link sources and findings. |
 | Public progress | DBOS Durable Stream seq, generation and Run ID; SSE is a read projection |
 | Report and history queries | DBOS report Events and Workflow outputs, joined to owner-scoped request and usage facts by Run ID |
 | Trace hierarchy/timing | Native DBOS + OpenInference SDK spans and selected business spans exported to Langfuse |
@@ -60,7 +60,7 @@ run_submit                                API; only for a newly accepted Run
 `run_submit` measures intake. `por.run` measures execution. Independent evidence calls can overlap within Manager's SDK turn.
 Within each invocation OpenInference creates SDK trace/Agent/LLM/Tool spans.
 `sdk_invocation` also covers exit settlement and failures after Runner exits.
-Rolling compaction has a separate business span. Counts use Harness facts and effect receipts.
+Rolling compaction has a separate business span. Usage uses the physical model and tool ledgers.
 Context/compaction tokens are estimates, not provider usage.
 
 Plan, extraction, rewrite and compaction call SDK Model directly. Manager and specialist requests run through their SDK Agent loops.
@@ -161,11 +161,10 @@ There is no content-capture switch.
 
 Attributes reuse `por.run_id`, `por.workflow_id`, `por.unit_id`, `por.execution_id`,
 `por.invocation_id`, `por.role`, `por.task_id`, `por.research_round`,
-`por.generation`, `por.model_turn`, `por.tool_call_id` and
-`por.operation_id`. Only available facts are attached. `por.dbos_step_id` is native
+`por.generation`, `por.model_turn` and `por.tool_call_id`. `por.dbos_step_id` is native
 `DBOS.step_id`. `execution_id` is a digest of stage ID and retry generation. Token keys
-follow OpenInference. `por.status`, `por.failure_kind`, `por.error_type` and
-`por.effect_status` describe known observations without exception strings.
+follow OpenInference. `por.status`, `por.failure_kind` and `por.error_type` describe
+observations without exception strings.
 
 `run_id` is **not** an OTel `trace_id`. Langfuse session ID and trace metadata
 `run_id` group segments even if tracing was toggled or an old workflow lacked a
@@ -196,8 +195,7 @@ for long Runs; sample according to SLOs. Trace absence never proves missing work
 
 Rollback by setting `tracing_enabled: false` in `config.yaml` and restarting
 API/Executor on the same compatible release. No trace database cleanup or Run
-migration is needed. Preserve DBOS journals, operation receipts and PostgreSQL
-domain data.
+migration is needed. Preserve DBOS journals and PostgreSQL business data.
 
 Keep `LANGSMITH_TRACING=false` for default metadata-only Langfuse operation.
 Explicitly enabling both does not double the budget, but LangSmith retains its
@@ -245,7 +243,7 @@ process preserved research completion and did not replay model/tool work.
 All parent links and the sensitive-data egress check passed. These are validated
 local features and local capacity results. Trace export remains best-effort:
 failed OTLP batches and SIGKILL/crash/power-loss memory tails can be lost.
-DBOS journals and operation receipts remain the execution authority.
+DBOS journals remain authoritative for execution.
 
 Long-running production load, HA, disaster recovery and real cloud-model quality,
 cost and latency remain unverified. The existing markitdown-mcp/mcp pip-check

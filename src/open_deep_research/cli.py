@@ -236,8 +236,7 @@ def _observation_counts(events):
         elif kind == "tool_result":
             name = str(event.get("name") or "tool")
             tool_calls[name] = tool_calls.get(name, 0) + 1
-            # The Harness records ``succeeded`` for a completed tool. ``returned``
-            # is the separate external-effect receipt state, not the tool status.
+            # The Harness records ``succeeded`` for a completed tool.
             if event.get("status") != "succeeded":
                 tool_failures[name] = tool_failures.get(name, 0) + 1
         if event.get("status") == "failed":

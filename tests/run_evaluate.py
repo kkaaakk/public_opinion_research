@@ -75,7 +75,7 @@ async def target(
                 break
             await asyncio.sleep(1)
     if run["status"] != "completed":
-        raise RuntimeError("Evaluation Run requires reconciliation: " + run_id)
+        raise RuntimeError("Evaluation Run was interrupted: " + run_id)
     return {
         "final_report": run["report"],
         "raw_notes": [stage["content"] for stage in run["role_reports"]],

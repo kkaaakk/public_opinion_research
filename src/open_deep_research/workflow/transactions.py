@@ -6,8 +6,8 @@ database transaction. A recovered execution therefore replays the committed
 outcome instead of writing a second time, and a crash before the commit leaves
 no partial stage transition behind.
 
-These transactions never perform network I/O. Model calls, tool calls and
-provider receipts stay in their own ledgers.
+These transactions commit business rows and native messages. Model and tool
+usage stays in its own ledgers.
 """
 
 from __future__ import annotations

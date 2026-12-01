@@ -27,7 +27,7 @@ from open_deep_research.tools.registry import get_all_tools, rag_requested
 LOGGER = logging.getLogger(__name__)
 
 # Only the SDK declaration path is verified. Hosted/native search declarations
-# carry no local domain, effect or durable invocation, so they are rejected here
+# carry no local domain or durable invocation, so they are rejected here
 # instead of failing later inside the executor.
 _DECLARATION_ERROR = (
     "SDK business runtime requires BusinessTool declarations; "

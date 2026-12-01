@@ -23,7 +23,7 @@ def _discover(config, role):
 def _declared(name: str, domain: str = "") -> BusinessTool:
     """A genuine declaration; an empty domain models an unlabelled tool."""
 
-    @business_tool(domain=domain, effect="read", name_override=name)
+    @business_tool(domain=domain, name_override=name)
     async def fixture(context: ToolContext, query: str) -> str:
         return query
 
@@ -258,20 +258,19 @@ def test_native_catalog_fences_definition_changes():
         return keywords
 
     available = [
-        register_tool(search_actors, domain="social_media", effect="protected")
+        register_tool(search_actors, domain="social_media")
     ]
     catalog = business_agent_module._tool_catalog(available)
-    assert catalog[0]["effect"] == "protected"
+    assert catalog[0]["domain"] == "social_media"
     assert business_agent_module.validate_catalog(catalog, available) is None
     with pytest.raises(ValueError, match="definitions changed"):
         business_agent_module.validate_catalog(
-            catalog, [replace(available[0], effect="read")]
+            catalog, [replace(available[0], domain="web_search")]
         )
 
-    # A catalog without the effect cannot come from a recoverable journal: the
-    # field predates the DBOS Application Version this Executor recovers.
+    # A v3 manifest belongs to its original application version.
     for old_catalog in (
-        [{key: value for key, value in catalog[0].items() if key != "effect"}],
+        [{**catalog[0], "effect": "protected"}],
         [{**catalog[0], "schema": {}}],
     ):
         with pytest.raises(ValueError, match="definitions changed"):

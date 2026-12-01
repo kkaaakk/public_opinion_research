@@ -52,7 +52,6 @@ def _declared(name="search"):
             body, name_override=name, strict_mode=True, failure_error_function=None
         ),
         domain="web_search",
-        effect="read",
     )
 
 
@@ -142,7 +141,6 @@ def test_tool_validation_is_recorded_as_failure(arguments):
             search, name_override="search", strict_mode=True, failure_error_function=None
         ),
         domain="web_search",
-        effect="read",
     )
     executor = _executor(tool)
     harness.tool_executor = executor
@@ -186,13 +184,12 @@ def test_tool_records_are_restored_and_conflicts_rejected():
             "args": {"query": "q"},
             "model_turn": 1,
             "status": "succeeded",
-            "observation": None,
+            "observation": "restored result",
             "error_type": None,
-            "operation_id": "op-1",
-            "effect_status": "returned",
         }
     )
-    assert harness.results["call-1"].operation_id == "op-1"
+    assert harness.results["call-1"].observation == "restored result"
+    assert harness.results["call-1"].status == "succeeded"
     with pytest.raises(ExecutionControlError, match="does not match"):
         harness.restore_tool(
             {
@@ -285,7 +282,7 @@ def test_parallel_failing_tool_settles_every_record_terminal(attempt):
         await asyncio.wait_for(started.wait(), timeout=10)
         raise ModelBudgetExceeded("Tool summary ran out of allowance")
 
-    tool = _tool(coroutine=search, effect="read")
+    tool = _tool(coroutine=search)
     model = ScriptedModel(
         [
             [
@@ -345,7 +342,6 @@ def test_max_turns_is_raised_by_the_sdk_loop():
             loop, name_override="loop", strict_mode=True, failure_error_function=None
         ),
         domain="web_search",
-        effect="read",
     )
     executor = _executor(tool, name="loop")
     harness.tool_executor = executor

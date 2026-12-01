@@ -8,7 +8,6 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from dbos_support import (
-    has_unconfirmed_bills_or_effects,
     record_scripted_model_attempt,
     retry_observed_failure,
 )
@@ -310,10 +309,7 @@ def test_concurrent_distinct_keys_authorize_one_native_failure(
         )
 
 
-@pytest.mark.parametrize("outcome", ["cancelled", "unknown"])
-def test_old_key_cannot_bypass_cancel_or_unknown_effect(
-    native_case, monkeypatch, outcome
-):
+def test_old_key_cannot_bypass_cancel(native_case, monkeypatch):
     case = native_case
     attempts = []
     entered = threading.Event()
@@ -321,89 +317,32 @@ def test_old_key_cannot_bypass_cancel_or_unknown_effect(
     async def review():
         attempts.append(1)
         if len(attempts) == 1:
-            raise RuntimeError("Safe read failure")
-        if outcome == "cancelled":
-            entered.set()
-            await asyncio.Event().wait()
+            raise RuntimeError("First provider failure")
+        entered.set()
+        await asyncio.Event().wait()
 
-    async def uncertain_external_write():
-        from dbos import DBOS
-
-        from open_deep_research.configuration import Configuration
-        from open_deep_research.workflow.execution import (
-            admit_tool_call,
-            finish_operation,
-            stage_context,
-            start_operation,
-            unconfirmed,
-        )
-
-        run_id = stage_context.get().run_id
-        await asyncio.to_thread(
-            admit_tool_call,
-            Configuration(),
-            run_id,
-            DBOS.workflow_id,
-            DBOS.executor_id,
-            "opaque-call",
-            "external_tool",
-            False,
-        )
-        await asyncio.to_thread(
-            start_operation,
-            run_id,
-            DBOS.workflow_id,
-            DBOS.executor_id,
-            "opaque-before-ack",
-            "opaque-call",
-            "external_tool",
-            "fingerprint",
-        )
-        with domain_engine().begin() as db:
-            db.execute(text("CREATE TABLE external_retry_effects(id text PRIMARY KEY)"))
-            db.execute(text("INSERT INTO external_retry_effects VALUES ('one')"))
-        await asyncio.to_thread(
-            finish_operation, run_id, "opaque-before-ack", "unknown"
-        )
-        raise unconfirmed("Actual committed external effect, acknowledgement unknown")
-
-    if outcome == "unknown":
-        before_report_model(monkeypatch, uncertain_external_write)
     before_report_model(monkeypatch, review)
     run = case.create()
     failed = wait_delivered(case, run, "failed", 0)
     failed = retry_observed_failure(case, run, "only-grant", failed)
-    if outcome == "cancelled":
-        assert entered.wait(15)
-        assert case.client.get(run["run_id"], "alice")["retry_requested"]
-        case.client.retry(run["run_id"], "alice", "only-grant", failed["state_version"])
-        case.client.cancel(run["run_id"], "alice")
-    expected = "cancelled" if outcome == "cancelled" else "interrupted"
-    result = wait_delivered(case, run, expected, 1)
+    assert entered.wait(15)
+    assert case.client.get(run["run_id"], "alice")["retry_requested"]
+    case.client.retry(run["run_id"], "alice", "only-grant", failed["state_version"])
+    case.client.cancel(run["run_id"], "alice")
+    result = wait_delivered(case, run, "cancelled", 1)
     native_version = case.client.native(run["run_id"]).updated_at
     for _ in range(3):
         current = case.client.retry(
             run["run_id"], "alice", "only-grant", failed["state_version"]
         )
-        assert current["status"] == expected
+        assert current["status"] == "cancelled"
         assert current["usage"] == result["usage"]
     assert case.client.native(run["run_id"]).updated_at == native_version
     assert len(attempts) == 2
     assert not result["retry_safe"]
     with pytest.raises(RunConflict):
         case.client.retry(run["run_id"], "alice", "unsafe-new", result["state_version"])
-    if outcome == "unknown":
-        assert result["settlement"] == "unresolved"
-        assert has_unconfirmed_bills_or_effects(run["run_id"])
-        with domain_engine().connect() as db:
-            assert (
-                db.execute(
-                    text("SELECT count(*) FROM external_retry_effects")
-                ).scalar_one()
-                == 1
-            )
-    else:
-        assert_consistent(case, run, result)
+    assert_consistent(case, run, result)
 
 
 def test_terminal_receipt_advancement_preserves_retry_cas(native_case, monkeypatch):

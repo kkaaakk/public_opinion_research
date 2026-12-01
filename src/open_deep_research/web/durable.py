@@ -60,6 +60,7 @@ from open_deep_research.workflow.dbos_config import (
     CONTROL,
     FINALIZE,
     MANAGER_JOURNAL_VERSIONS,
+    REPORT_AGENT_JOURNAL_VERSIONS,
     SDK_VERSION,
     SETTLEMENT_GRACE_SECONDS,
     VERSION,
@@ -113,37 +114,8 @@ def validate_request(request):
         )
 
 
-def external_effects(db, run_id):
-    return db.execute(
-        text("""
-        SELECT EXISTS (SELECT 1 FROM por_domain.operations WHERE run_id=:r AND outcome IS NULL),
-               EXISTS (SELECT 1 FROM por_domain.operations WHERE run_id=:r AND outcome='unknown')
-        """),
-        {"r": run_id},
-    ).one()
-
-
-def check_retry_target(db, req, target):
-    """Check the failed call. ToolExecutor still protects effects reached later."""
-    name = db.scalar(
-        text("""
-        SELECT name FROM por_domain.operations
-        WHERE run_id=:r AND workflow_id=:workflow AND outcome IS DISTINCT FROM 'not_executed'
-          AND (step_id IS NULL OR step_id>:step OR (step_id=:step AND apify_run_id IS NULL))
-        LIMIT 1
-        """),
-        {
-            "r": req["id"],
-            "workflow": target["workflow_id"],
-            "step": target["start_step"],
-        },
-    )
-    if name:
-        raise RunConflict(
-            f"Protected tool '{name}' has no reusable result at the recovery point. "
-            "Verify the original operation before resuming."
-        )
-
+def check_retry_budget(db, req, target):
+    """Check whether the remaining physical model budget can fund the failed step."""
     if (reserve_report := target["model_reserve"]) is not None:
         data = req["data"]
         config = Configuration.from_runnable_config(data["config"])
@@ -242,44 +214,24 @@ class RunClient:
     def _check_session(self, db, owner, session_id, *, excluding=None):
         requests = db.execute(
             text(
-                "SELECT id, owner, reconciliation FROM por_domain.requests WHERE session=:s"
+                "SELECT id, owner FROM por_domain.requests WHERE session=:s"
             ),
             {"s": session_id},
         ).all()
         if not requests or any(row.owner != owner for row in requests):
             raise RunNotFound("Session not found")
         ids = [row.id for row in requests if row.id != excluding]
-        statuses = (
-            {
-                wf.workflow_id: wf
-                for wf in self.client.list_workflows(
-                    workflow_ids=ids, load_input=False, load_output=False
-                )
-            }
-            if ids
-            else {}
-        )
-        if any(wf.status in ACTIVE for wf in statuses.values()):
+        if ids and any(
+            wf.status in ACTIVE
+            for wf in self.client.list_workflows(
+                workflow_ids=ids, load_input=False, load_output=False
+            )
+        ):
             raise RunConflict("Session already has an active research Run")
-        for run_id, _, reconciliation in requests:
-            if run_id == excluding:
-                continue
+        for run_id in ids:
             generation = retry_generation(db, run_id)
             if self._retry_pending(run_id, generation):
                 raise RunConflict("Session has a recovery request in progress")
-            if reconciliation and not generation:
-                continue
-            if any(external_effects(db, run_id)) or (
-                statuses.get(run_id) is not None
-                and statuses[run_id].app_version != VERSION
-                and (
-                    model_bill(db, run_id)[1]
-                    or self._unconfirmed_stage(statuses[run_id])
-                )
-            ):
-                raise RunConflict(
-                    "Session has a retry or external effect awaiting settlement"
-                )
 
     def check_index_maintenance(self, db):
         """Fence maintenance against new Runs and accepted but unapplied retries."""
@@ -674,19 +626,6 @@ class RunClient:
             has_more=len(rows) > limit,
         )
 
-    def _unconfirmed_stage(self, workflow):
-        if workflow is None or workflow.status == "SUCCESS":
-            return False
-        if workflow.app_version not in NATIVE_RESULT_VERSIONS:
-            old = self.client.get_event(
-                workflow.workflow_id + ":events", "projection", 0
-            )
-            return bool(old and old.get("error", {}).get("unknown_outcome"))
-        return any(
-            error.get("unknown_outcome")
-            for error in stage_errors(self.client, workflow.workflow_id, workflow.app_version)
-        )
-
     def _old_results(self, run_id, view):
         """Read retained relay indexes and artifacts from drained releases."""
         report = view.get("legacy_report", "")
@@ -747,20 +686,22 @@ class RunClient:
         with self.engine.connect() as db:
             generation = retry_generation(db, run_id)
             tool_counts: dict[str, int] = {}
+            historical_unsettled = False
+            pending_usage = False
             if version not in DOMAIN_LEDGER_VERSIONS:
-                historic, charges, unknown = legacy_projection(db, run_id)
+                historic, charges, historical_unsettled = legacy_projection(db, run_id)
                 old |= historic
-                open_effect, complete = False, not unknown
+                complete = not historical_unsettled
             else:
                 charges, pending_model, complete = model_bill(db, run_id)
                 tool_counts = tool_ledger(db, run_id)
-                open_effect, unknown = external_effects(db, run_id)
-                if legacy_settlement or (manager_journal and native.status == "CANCELLED"):
-                    open_effect = bool(open_effect or pending_model)
+                pending_usage = bool(pending_model) and (
+                    legacy_settlement or (manager_journal and native.status == "CANCELLED")
+                )
             expired = (
                 terminal
                 and native.completed_at is not None
-                and open_effect
+                and pending_usage
                 and (
                     db_time(db) - native.completed_at / 1000 >= SETTLEMENT_GRACE_SECONDS
                 )
@@ -775,20 +716,21 @@ class RunClient:
             else []
         )
         error = dict(next(iter(errors), {}))
-        error.pop("unknown_outcome", None)
+        error.pop("unknown_outcome", None)  # Internal field from historical error events.
         error.pop("invalid_model_output", None)
         error.pop("model_reserve", None)
-        missing_checkpoint = any(err.get("unknown_outcome") for err in errors)
+        unsettled = bool(error.pop("unsettled", False)) or historical_unsettled
         if manager_journal and native.status == "CANCELLED":
-            missing_checkpoint |= bool(self.client.get_event(
+            unsettled |= bool(self.client.get_event(
                 finalizer_id(run_id, generation), "unconfirmed_exit", 0
             ))
-        unconfirmed_effect = bool(unknown or open_effect)
-        pending = open_effect and not (
-            missing_checkpoint or (req["reconciliation"] and not generation) or expired
+        historic_interruption = (
+            terminal and version != VERSION
+            and self._delivered_status(run_id, version, generation) == "interrupted"
         )
-        unknown = bool(unknown or missing_checkpoint or open_effect)
-        settlement = "pending" if pending else "unresolved" if unknown else "settled"
+        pending = pending_usage and not (unsettled or expired or historic_interruption)
+        unresolved = unsettled or pending_usage or historic_interruption
+        settlement = "pending" if pending else "unresolved" if unresolved else "settled"
         status = {
             "ENQUEUED": "queued",
             "DELAYED": "queued",
@@ -806,15 +748,17 @@ class RunClient:
                 status = "cancelling"
             elif applied.get("outcome") == "cancelled":
                 status = "cancelled"
-        interrupted = unknown if manager_journal or legacy_settlement else unconfirmed_effect
-        if terminal and interrupted and not pending:
+        if terminal and unresolved and not pending:
             status = "interrupted"
-            error.setdefault("kind", "unconfirmed_effect" if unconfirmed_effect else "unconfirmed_exit")
+            if pending_usage:
+                error.setdefault("kind", "unsettled_model_usage")
+            else:
+                error.setdefault("kind", "unconfirmed_exit" if unsettled else "execution_interrupted")
         elif status == "failed":
             error.setdefault("kind", "execution_error")
-        if error or unknown:
+        if error or unresolved:
             error["usage_complete"] = (
-                complete and not unknown if legacy_settlement else complete
+                complete and not unresolved if legacy_settlement else complete
             )
 
         view = (
@@ -957,7 +901,7 @@ class RunClient:
             and (native.status not in NATIVE_TERMINAL or result["retry_requested"]),
             enabled_roles=[
                 *(config.get("enabled_business_agents") or []),
-                *(["report_agent"] if version == VERSION else []),
+                *(["report_agent"] if version in REPORT_AGENT_JOURNAL_VERSIONS else []),
             ],
             budget_limits={
                 name: config[name]
@@ -1263,7 +1207,7 @@ class RunClient:
         if self._retry_pending(run_id, generation):
             raise RunConflict("A recovery request is already pending")
         target = failure_target(native)
-        check_retry_target(db, req, target)
+        check_retry_budget(db, req, target)
         self._admit(db, req["owner"], req["session"], excluding=run_id)
         return target
 
@@ -1318,40 +1262,6 @@ class RunClient:
                     target,
                 )
         return self.get(run_id, owner)
-
-    def reconcile(self, run_id, owner, expected_version, *, worker_stopped, note):
-        with self.engine.begin() as db:
-            admission_lock(db)
-            req = read_request(run_id, owner, db=db, lock=True)
-            result = self.get(run_id, owner)
-            if (
-                req["reconciliation"]
-                or not worker_stopped
-                or not note.strip()
-                or len(note) > 2000
-                or result["state_version"] != expected_version
-                or result["status"] != "interrupted"
-                or result["retry_requested"]
-            ):
-                raise RunConflict(
-                    "Verify executor death and authoritative effects for the observed interrupted Run"
-                )
-            db.execute(
-                text(
-                    "UPDATE por_domain.requests SET reconciliation=:receipt WHERE id=:id"
-                ),
-                dict(
-                    id=run_id,
-                    receipt=dumps(
-                        {"owner": owner, "note": note, "worker_stopped": True}
-                    ),
-                ),
-            )
-            # The note releases Session admission. Original external evidence remains available.
-            if not result["events_complete"] and result["workflow_version"] == VERSION:
-                publish_event(db, run_id, "reconciled", retry_safe=False)
-        return self.get(run_id, owner)
-
 
 @lru_cache(maxsize=1)
 def get_run_client():

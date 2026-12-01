@@ -1,10 +1,11 @@
-# 验证模型、工具与外部操作的调用记录各自只有一处权威来源。
+# 验证模型和工具调用记录的权威来源。
 """Call-ledger contracts: one row per real call, and one owner per number."""
 
 import asyncio
 from types import SimpleNamespace
 
 import pytest
+from dbos import error as dbos_error
 from sqlalchemy.exc import SQLAlchemyError
 from test_tool_budget import _executor
 
@@ -79,7 +80,7 @@ class _Tx:
 
 def _install(monkeypatch, db):
     monkeypatch.setattr(execution, "domain_engine", lambda: _Engine(db))
-    monkeypatch.setattr(execution, "require_live_effect", lambda *_args: None)
+    monkeypatch.setattr(execution, "require_live_execution", lambda *_args: None)
     return db
 
 
@@ -91,7 +92,8 @@ def test_admission_records_a_call_when_budget_checks_are_off(monkeypatch):
     db = _install(monkeypatch, _DB())
 
     admitted = execution.admit_tool_call(
-        _config(budget_enabled=False), "run", "wf", "executor", "call-1", "web_search", True
+        _config(budget_enabled=False), "run", "wf", "executor", "call-1", "web_search", True,
+        generation=0,
     )
 
     assert admitted == "admitted"
@@ -115,6 +117,7 @@ def test_a_rejected_call_is_never_recorded_as_admitted(monkeypatch):
         "call-2",
         "load_skill",
         False,
+        generation=0,
     )
 
     assert admitted == "rejected"
@@ -132,10 +135,10 @@ def test_a_repeated_call_identity_is_reported_without_charging_again(monkeypatch
         "call-1",
         "web_search",
         True,
+        generation=0,
     )
 
-    # ``duplicate`` is the only durable evidence that an earlier attempt ran
-    # this call; the executor turns it into the duplicate-request warning.
+    # A duplicate keeps its original charge.
     assert admitted == "duplicate"
     assert not any("count(*)" in sql for sql, _ in db.statements)
 
@@ -153,17 +156,41 @@ def test_settling_a_call_keeps_its_first_outcome(monkeypatch):
 def test_a_missing_call_receipt_is_reported_without_raising(monkeypatch):
     _install(monkeypatch, _DB(updated=0, exists=None))
 
-    # The journal still owns the tool outcome; a missing status row is a gap in
-    # the ledger, not an unconfirmed external effect.
+    # The journal still owns the tool outcome if a ledger status is missing.
     assert execution.finish_tool_call("run", "call-1", "returned") is False
 
 
-def test_an_operation_records_the_tool_call_it_belongs_to(monkeypatch):
-    db = _install(monkeypatch, _DB())
+def test_live_execution_requires_current_run_generation_and_executor(monkeypatch):
+    db = _DB()
+    request = {"cancel_requested": False}
+    locks = []
+    native = SimpleNamespace(status="PENDING", executor_id="executor")
 
-    execution.start_operation("run", "wf", "executor", "op-1", "call-1", "publish", "fp")
+    def read(run_id, *, db, lock):
+        locks.append((run_id, lock))
+        return request
 
-    assert db.insert("operations")["tool_call"] == "call-1"
+    monkeypatch.setattr(execution, "read_request", read)
+    monkeypatch.setattr(execution, "retry_generation", lambda *_: 2)
+    monkeypatch.setattr(execution, "native_client", lambda: SimpleNamespace(
+        list_workflows=lambda **_: [native],
+    ))
+
+    check = execution.require_live_execution
+    assert check(db, "run", "run", "executor", 2) is native
+    assert locks == [("run", True)]
+    with pytest.raises(execution.ExecutionControlError, match="does not own"):
+        check(db, "run", "other-run", "executor", 2)
+    with pytest.raises(execution.ExecutionControlError, match="generation"):
+        check(db, "run", "run", "executor", 1)
+    with pytest.raises(execution.ExecutionControlError, match="executor"):
+        check(db, "run", "run", "other-executor", 2)
+    native.status = "CANCELLED"
+    with pytest.raises(dbos_error.DBOSWorkflowCancelledError, match="Workflow is cancelled"):
+        check(db, "run", "run", "executor", 2)
+    request["cancel_requested"] = True
+    with pytest.raises(dbos_error.DBOSWorkflowCancelledError, match="Cancellation requested"):
+        check(db, "run", "run", "executor", 2)
 
 
 def test_tool_ledger_counts_read_the_admission_table():
@@ -254,3 +281,23 @@ def test_a_settlement_write_failure_never_masks_the_tool(monkeypatch, caplog):
         stage_context.reset(token)
 
     assert "Could not record tool call outcome" in caplog.text
+
+
+def test_cancellation_after_tool_completion_propagates_after_ledger_write(monkeypatch):
+    finished = []
+    monkeypatch.setattr(
+        tool_executor, "finish_tool_call", lambda *args: finished.append(args) or True
+    )
+
+    async def owned(write, *args):
+        return write(*args), asyncio.CancelledError()
+
+    monkeypatch.setattr(tool_executor, "owned_io", owned)
+    executor = _executor(_config(budget_enabled=True, max_tool_calls=1))
+    token = stage_context.set(SimpleNamespace(run_id="run-1"))
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(executor._settle_call(_record("succeeded")))
+    finally:
+        stage_context.reset(token)
+    assert finished == [("run-1", executor.ledger_id("call-1"), "returned")]

@@ -20,7 +20,7 @@ description: 通过 Apify MCP 的微博专属 Actor 工具采集博文与评论�
 开始前确认工具列表中存在专属工具 `zhorex--weibo-scraper`，以及 `get-actor-run`、`get-dataset-items`。
 
 - 工具不可见时，记录微博取证缺口及已知的原因，比如插件未启用、凭据缺失或连接失败。
-- 专属 Actor 启动受 `protected` 保护，运行状态和数据集查询为 `read`。
+- 专属 Actor 启动、运行状态和数据集查询都计入工具调用预算。
 
 ## 调研步骤
 
@@ -44,8 +44,8 @@ description: 通过 Apify MCP 的微博专属 Actor 工具采集博文与评论�
    - `adFilter`：`all` / `organic_only` / `promo_only`；
    - `waitSecs` 为 0–45，默认 30。
    枚举值使用 Schema 中的英文标识。用 `maxResults` 控制采集条数，追加评论或其他数据前考虑其计费。
-5. **等待运行完成**：用 `get-actor-run` 查询尚未到终态的原 `runId`。`FAILED`、`TIMED-OUT`、`ABORTED` 时记录 `statusMessage` 和 `exitCode`（如有）并停止轮询。断连或超时后，有回执时查询原运行。启动结果未知且缺少回执时停止追加，交由执行保护机制核对。
-6. **读取真实结果**：用运行回执的 `storages.datasets.default.id` 调用 `get-dataset-items`，按分析需要设置 `limit`。将空数据集记为取证缺口。
+5. **等待运行完成**。用 `get-actor-run` 查询已返回且尚未到终态的 `runId`。遇到 `FAILED`、`TIMED-OUT`、`ABORTED` 时记录 `statusMessage` 和 `exitCode`（如有）并停止轮询。断连或超时后继续按已知 `runId` 查询。缺少 ID 时记录取证缺口，并根据任务需要和剩余预算决定是否重新采集。
+6. **读取真实结果**。用 Actor 返回的 `storages.datasets.default.id` 调用 `get-dataset-items`，按分析需要设置 `limit`。将空数据集记为取证缺口。
 7. **补充评论与转发**：需要评论区时再次调用 `zhorex--weibo-scraper`，使用 `mode: post_comments` 和 `postIds`。转发链与评论分别标注来源类型；是否覆盖二级评论和翻页以实际返回为准。
 8. **控制轮次**：只有当已有证据不足以还原时间线或观点分布时才追加运行；每轮说明目的和数量上限。
 

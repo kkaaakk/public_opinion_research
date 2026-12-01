@@ -1,15 +1,12 @@
-"""Admit SDK tool calls, checkpoint Manager tools and protect external effects."""
+"""Admit and observe SDK tool calls and checkpoint Manager tools."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
-from collections import Counter
-from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
-from inspect import iscoroutinefunction
 from typing import TYPE_CHECKING, Any, NoReturn
 from uuid import uuid4
 
@@ -30,25 +27,18 @@ from open_deep_research.budget import (
 from open_deep_research.configuration import Configuration
 from open_deep_research.mcp.domain_filter import get_tool_domain
 from open_deep_research.runtime.sdk_context import SpecialistSettlement
-from open_deep_research.tools import ToolNotExecuted, tool_result_text
-from open_deep_research.tools.registry import tool_effect
+from open_deep_research.tools import tool_result_text
 from open_deep_research.web.run_data import digest
 from open_deep_research.workflow.execution import (
     ExecutionControlError,
     admit_tool_call,
-    commit_receipt,
-    finish_operation,
     finish_owned,
     finish_tool_call,
     is_cancellation,
     is_execution_control_failure,
     owned_io,
-    pending_agent_operations,
     persisted_control_error,
-    record_apify_run,
     stage_context,
-    start_operation,
-    unconfirmed,
 )
 
 if TYPE_CHECKING:
@@ -144,11 +134,7 @@ class ToolExecutor:
         self.budget = budget
         self.tools = tools
         self.coordination = coordination
-        self.agent_step = DBOS.step_id
         self.attempt_id = None if coordination else uuid4().hex
-        self._occurrences: Counter[str] = Counter()
-        self._effect_keys: dict[str, str] = {}
-        self._pending_operations: set[str] = set()
         self._tool_calls: dict[str, asyncio.Future[Any]] = {}
         self._internal_calls: dict[str, int] = {}
 
@@ -238,9 +224,8 @@ class ToolExecutor:
             if not executed and call.previous is None:
                 self.budget.add(getattr(exc, "budget_usage", {}))
                 # This Step never reached ``_perform``, so the tool body did not
-                # run: no result, no allowance and no external effect. The record
-                # must not stay observed as running, because the SDK cancelled
-                # this invocation and will never finish the call.
+                # run or spend an allowance. Close its observation because the
+                # SDK cancelled the invocation before it could start.
                 call.harness.close_unexecuted(call.record, type(exc).__name__)
             raise
         if not executed:
@@ -259,6 +244,7 @@ class ToolExecutor:
         harness.mark_executing(record.tool_call_id)
         admitted = False
         internal = False
+        cancelled_while_running = None
         try:
             if harness.closing:
                 harness.record_tool(
@@ -266,20 +252,49 @@ class ToolExecutor:
                 )
                 raise asyncio.CancelledError()
             try:
-                self._authorize(record.tool_name)
-                internal = self.tools[record.tool_name].internal
+                internal = self._authorize(record.tool_name).internal
+                scope = None
                 if not self.coordination or internal:
                     cancellation = await self._admit(record, internal=internal)
                     admitted = True
                     if cancellation is not None:
                         raise cancellation
-                # The original SDK declaration validates arguments and defaults
-                # before the tool body admits a protected external operation.
-                invoked = call.tool.on_invoke_tool(call.context, call.arguments)
-                if call.drain_on_cancel:
-                    output, _ = await finish_owned(asyncio.ensure_future(invoked))
-                else:
-                    output = await invoked
+                    scope = stage_context.get()
+                if scope is not None:
+                    metadata = {
+                        "role": self.role,
+                        "name": record.tool_name,
+                        "tool_call_id": record.tool_call_id,
+                        "invocation_id": record.sdk_run_id,
+                    }
+                    event_id = self.observation_call_id(record.tool_call_id)
+                    await scope.observe(
+                        "tool",
+                        dict(
+                            metadata,
+                            status="started",
+                            **budget_from_tool_calls([{"name": record.tool_name}], self.tools),
+                        ),
+                        call_id=event_id + ":started",
+                    )
+                with budget_capture() as captured:
+                    try:
+                        invoked = call.tool.on_invoke_tool(call.context, call.arguments)
+                        if call.drain_on_cancel:
+                            output, cancelled_while_running = await finish_owned(
+                                asyncio.ensure_future(invoked)
+                            )
+                        else:
+                            output = await invoked
+                    finally:
+                        self.budget.add(captured)
+                if not isinstance(output, SpecialistSettlement):
+                    output = _result_text(record.tool_name, output)
+                    if scope is not None:
+                        await scope.observe(
+                            "tool", dict(metadata, status="returned"),
+                            call_id=event_id + ":returned",
+                        )
             except (asyncio.CancelledError, dbos_error.DBOSWorkflowCancelledError):
                 harness.record_tool(
                     call.context, "cancelled", None, error_type="CancelledError"
@@ -334,13 +349,15 @@ class ToolExecutor:
                 harness.record_tool(call.context, "succeeded", output.artifact)
                 return output.model_output
             harness.record_tool(call.context, "succeeded", output)
+            if cancelled_while_running is not None:
+                raise cancelled_while_running
             return output
         finally:
             # Only an admitted call has a ledger row to settle.
             if admitted:
                 await self._settle_call(record)
 
-    def _authorize(self, name: str) -> None:
+    def _authorize(self, name: str) -> BusinessTool:
         # Registration filters each role's tools; re-read the current domain at
         # invocation so a tool cannot keep running after its policy is revoked.
         tool = self.tools.get(name)
@@ -348,6 +365,7 @@ class ToolExecutor:
             raise _ToolRejected(
                 f"Tool {name!r} is no longer authorized for {self.role}."
             )
+        return tool
 
     def _skip(self, name: str) -> NoReturn:
         reason = f"Budget guard skipped {name}: tool or search budget exhausted."
@@ -381,6 +399,7 @@ class ToolExecutor:
                     self.ledger_id(record.tool_call_id),
                     name,
                     increment["search_calls"] > 0,
+                    generation=scope.generation,
                     **({"internal": True} if internal else {}),
                 )
             except SQLAlchemyError as exc:
@@ -403,55 +422,10 @@ class ToolExecutor:
         namespace = self.attempt_id or DBOS.step_id
         return digest((DBOS.workflow_id, namespace, call_id))
 
-    def operation_id(self, record: ObservedToolResult) -> str:
-        # The outer Step survives replay, but inner SDK IDs may change. The
-        # occurrence keeps distinct calls with the same validated arguments.
-        key = self._effect_keys.get(record.tool_call_id)
-        if key is None:
-            fingerprint = digest((record.tool_name, record.args))
-            self._occurrences[fingerprint] += 1
-            key = digest(
-                (
-                    DBOS.workflow_id,
-                    self.agent_step,
-                    fingerprint,
-                    self._occurrences[fingerprint],
-                )
-            )
-            self._effect_keys[record.tool_call_id] = key
-        return key
-
     def observation_call_id(self, call_id: str) -> str:
         return (
             f"{self.attempt_id}:{call_id}" if self.attempt_id is not None else call_id
         )
-
-    async def confirm_operations(self, *, allow_lookup: bool = False) -> None:
-        """Fence a replay or successful exit with unresolved child operations."""
-        scope = stage_context.get()
-        if scope is None or not any(
-            tool_effect(tool) == "protected" for tool in self.tools.values()
-        ):
-            return
-        try:
-            pending, cancellation = await owned_io(
-                pending_agent_operations,
-                scope.run_id,
-                DBOS.workflow_id,
-                self.agent_step,
-                include_returned=allow_lookup,
-            )
-        except SQLAlchemyError as exc:
-            raise ExecutionControlError(
-                "External tool receipt storage unavailable"
-            ) from exc
-        if (not allow_lookup and (pending or self._pending_operations)) or (
-            allow_lookup and not all(pending.values())
-        ):
-            raise unconfirmed("An Agent Tool has an unconfirmed external operation")
-        if cancellation is not None:
-            raise cancellation
-        self._pending_operations = set(pending)
 
     async def _settle_call(self, record: ObservedToolResult) -> None:
         """Persist the ledger outcome; a bookkeeping error never masks the tool.
@@ -463,7 +437,7 @@ class ToolExecutor:
         if scope is None or status is None:
             return
         try:
-            recorded, _ = await owned_io(
+            recorded, cancellation = await owned_io(
                 finish_tool_call,
                 scope.run_id,
                 self.ledger_id(record.tool_call_id),
@@ -474,183 +448,5 @@ class ToolExecutor:
             return
         if not recorded:
             LOGGER.warning("Tool call receipt was missing when its outcome settled.")
-
-    def tool_config(self, context: ToolContext[Any]) -> RunnableConfig:
-        """Give each invoker its own operation or idempotency metadata.
-
-        Read this inside the business callable: ``execute`` admits the protected
-        operation before running it, so a config built at the tool body's call
-        site would miss the operation identity.
-
-        A protected call carries the identity of its Operation row. An
-        idempotent call has no receipt; it receives the same derived identity as
-        its idempotency key, so a retry can reuse it instead of inventing a
-        second one.
-        """
-        record = context.context.harness.results[context.tool_call_id]
-        tool = self.tools.get(record.tool_name)
-        if record.operation_id is not None:
-            keys = {
-                "operation_id": record.operation_id,
-                "idempotency_key": record.operation_id,
-            }
-        elif tool is not None and tool_effect(tool) == "idempotent":
-            keys = {"idempotency_key": self.operation_id(record)}
-        else:
-            return self.runtime_config
-        return {
-            **self.runtime_config,
-            "metadata": {
-                **self.runtime_config.get("metadata", {}),
-                **keys,
-            },
-        }
-
-    async def remember_apify_run(self, context: ToolContext[Any], actor_run_id: str):
-        scope = stage_context.get()
-        record = context.context.harness.results[context.tool_call_id]
-        if scope is not None and record.operation_id is not None:
-            await commit_receipt(
-                record_apify_run, scope.run_id, record.operation_id, actor_run_id
-            )
-
-    async def execute(
-        self,
-        context: ToolContext[Any],
-        function: Callable[..., Any],
-        /,
-        *args: Any,
-        recover_apify: Callable[..., Any] | None = None,
-        **kwargs: Any,
-    ) -> str:
-        """Execute validated input and settle any external operation receipt."""
-        name, call_id = context.tool_name, context.tool_call_id
-        record = context.context.harness.results[call_id]
-        scope = stage_context.get()
-        tool = self.tools.get(name)
-        # An unlisted tool cannot prove it is safe, so it keeps the strongest
-        # protection instead of silently skipping its receipt.
-        protected = tool is None or tool_effect(tool) == "protected"
-        operation_id = None
-        actor_run_id = None
-        if scope is not None and protected:
-            operation_id = self.operation_id(record)
-            if (
-                self._pending_operations
-                and operation_id not in self._pending_operations
-            ):
-                raise unconfirmed(
-                    "Reconcile the earlier Actor run before starting a new effect"
-                )
-            try:
-                actor_run_id, cancelled = await owned_io(
-                    start_operation,
-                    scope.run_id,
-                    DBOS.workflow_id,
-                    DBOS.executor_id,
-                    operation_id,
-                    self.ledger_id(call_id),
-                    name,
-                    digest(record.args),
-                    agent_step=self.agent_step,
-                )
-            except SQLAlchemyError as exc:
-                raise ExecutionControlError(
-                    "External tool admission storage unavailable"
-                ) from exc
-            if cancelled is not None:
-                if actor_run_id is None:
-                    await commit_receipt(
-                        finish_operation, scope.run_id, operation_id, "not_executed"
-                    )
-                raise cancelled
-            if actor_run_id is not None and recover_apify is None:
-                raise unconfirmed("Apify receipt cannot be resolved by this tool")
-            record.operation_id = operation_id
-
-        metadata = {
-            "role": self.role,
-            "name": name,
-            "tool_call_id": call_id,
-            "invocation_id": record.sdk_run_id,
-            "operation_id": operation_id,
-            **({"internal": True} if tool is not None and tool.internal else {}),
-        }
-        if actor_run_id is not None:
-            metadata["reason"] = "Reading the original Apify Actor run"
-        if scope is not None:
-            try:
-                await scope.observe(
-                    "tool",
-                    dict(
-                        metadata,
-                        status="started",
-                        **budget_from_tool_calls([{"name": name}], self.tools),
-                    ),
-                    call_id=self.observation_call_id(call_id) + ":started",
-                )
-            except BaseException as exc:
-                if operation_id is not None and actor_run_id is None:
-                    await commit_receipt(
-                        finish_operation, scope.run_id, operation_id, "not_executed"
-                    )
-                if isinstance(exc, SQLAlchemyError):
-                    raise ExecutionControlError(
-                        "Tool observation storage unavailable"
-                    ) from exc
-                raise
-
-        record.effect_status = "started"
-        try:
-            with budget_capture() as captured:
-                try:
-                    if actor_run_id is not None:
-                        output = await recover_apify(actor_run_id)
-                    elif iscoroutinefunction(function):
-                        output = await function(*args, **kwargs)
-                    else:
-                        # The executor owns this task until the thread and receipt finish.
-                        output = await asyncio.to_thread(function, *args, **kwargs)
-                finally:
-                    self.budget.add(captured)
-            result = _result_text(name, output)
-        except BaseException as exc:
-            if operation_id is not None:
-                if actor_run_id is None:
-                    await commit_receipt(
-                        finish_operation,
-                        scope.run_id,
-                        operation_id,
-                        "not_executed"
-                        if isinstance(exc, ToolNotExecuted)
-                        else "unknown",
-                    )
-                if isinstance(exc, ToolNotExecuted):
-                    # The provider proved the request was rejected before it
-                    # could start. This is a normal tool error: the model may
-                    # correct the arguments in the next turn.
-                    record.effect_status = "not_executed"
-                else:
-                    record.effect_status = "uncertain"
-                    if isinstance(exc, Exception):
-                        raise unconfirmed(
-                            "External tool result requires reconciliation"
-                        ) from exc
-            raise
-        if operation_id is not None:
-            await commit_receipt(
-                finish_operation,
-                scope.run_id,
-                operation_id,
-                "returned",
-                *((actor_run_id,) if actor_run_id else ()),
-            )
-            self._pending_operations.discard(operation_id)
-        record.effect_status = "returned"
-        if scope is not None:
-            await scope.observe(
-                "tool",
-                dict(metadata, status="returned"),
-                call_id=self.observation_call_id(call_id) + ":returned",
-            )
-        return result
+        if cancellation is not None:
+            raise cancellation

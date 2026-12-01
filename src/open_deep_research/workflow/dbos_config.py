@@ -11,8 +11,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 
 APP = "public-opinion-research"
-VERSION = "por-manager-v3"
-MANAGER_JOURNAL_VERSIONS = frozenset({VERSION, "por-manager-v2", "por-manager-v1"})
+VERSION = "por-manager-v4"
+REPORT_AGENT_JOURNAL_VERSIONS = frozenset({VERSION, "por-manager-v3"})
+MANAGER_JOURNAL_VERSIONS = REPORT_AGENT_JOURNAL_VERSIONS | {"por-manager-v2", "por-manager-v1"}
 SDK_VERSION = "0.24.0"
 CONTROL = "por-control"
 BUSINESS = "por-business"

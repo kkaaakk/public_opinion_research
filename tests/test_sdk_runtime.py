@@ -48,7 +48,6 @@ def _tool(
     with_context=None,
     name=None,
     domain=None,
-    effect=None,
 ) -> BusinessTool:
     tool_name = name or (
         "web_search" if role == "public_signal" else "rag_search"
@@ -81,14 +80,11 @@ def _tool(
         query: str,
         limit: Annotated[int, Field(ge=1, le=10)] = 3,
     ) -> str:
-        return await context.context.tool_executor.execute(
-            context, run_business, context, query, limit
-        )
+        return await run_business(context, query, limit)
 
     return BusinessTool(
         declared,
         domain=tool_domain,
-        effect=effect or "protected",
     )
 
 
@@ -202,7 +198,7 @@ def test_agent_ends_naturally_after_multiple_tool_rounds():
         queries.append(query)
         return f"evidence for {query}"
 
-    tool = _tool(coroutine=search, effect="read")
+    tool = _tool(coroutine=search)
     model = ScriptedModel(
         [
             [function_call(tool.name, '{"query":"first"}', call_id="call-1")],

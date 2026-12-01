@@ -1,7 +1,7 @@
 """Contracts for ``@business_tool`` and the role ``ToolManager`` assembly.
 
 These tests stay offline: the SDK, real ``ToolExecutor`` and real
-``business_tool`` declarations are used, while native DBOS Steps and receipt
+``business_tool`` declarations are used, while native DBOS Steps and ledger
 writes are replaced by deterministic fakes.
 """
 
@@ -100,7 +100,6 @@ def _silence_observations(monkeypatch) -> None:
 def _search_tool(**options: Any) -> BusinessTool:
     @business_tool(
         domain="web_search",
-        effect="read",
         description_override="Search cited evidence",
         **options,
     )
@@ -137,7 +136,7 @@ def test_declared_tool_matches_the_official_sdk_schema() -> None:
         assert declared.sdk_tool.params_json_schema[key] == (
             official.params_json_schema[key]
         )
-    assert declared.domain == "web_search" and declared.effect == "read"
+    assert declared.domain == "web_search"
 
 
 # 验证声明后的工具自动进入 ToolExecutor，应用默认值并只执行业务函数一次。
@@ -155,8 +154,6 @@ def test_declared_tool_executes_through_the_executor_once() -> None:
 
     assert output == "result:brand:3"
     assert harness.results["call-1"].status == "succeeded"
-    assert harness.results["call-1"].effect_status == "returned"
-    assert harness.results["call-1"].operation_id is None
     assert executor.budget.delta["tool_calls"] == 1
     assert executor.budget.delta["search_calls"] == 1
 
@@ -165,29 +162,23 @@ def test_declared_tool_executes_through_the_executor_once() -> None:
 def test_declaration_requires_tool_context_first() -> None:
     with pytest.raises(TypeError, match="ToolContext"):
 
-        @business_tool(domain="web_search", effect="read")
+        @business_tool(domain="web_search")
         async def missing_context(query: str) -> str:
             return query
 
 
-# 验证 SDK 参数错误发生在业务执行之前，受保护操作不会被登记。
-def test_invalid_arguments_never_admit_a_protected_operation(
+# 验证 SDK 参数错误仍计入准入，但不执行业务函数。
+def test_invalid_arguments_are_charged_without_running_the_body(
     monkeypatch, memory_ledger
 ) -> None:
-    from open_deep_research.runtime import tool_executor
+    invoked: list[str] = []
 
-    invoked: list[Any] = []
-    starts: list[tuple] = []
-
-    @business_tool(domain="web_search", effect="protected")
+    @business_tool(domain="web_search")
     async def web_search(context: ToolContext, query: str) -> str:
         invoked.append(query)
         return "unexpected"
 
-    def start_operation(*args, **kwargs):
-        starts.append(args)
-
-    monkeypatch.setattr(tool_executor, "start_operation", start_operation)
+    _silence_observations(monkeypatch)
     harness, executor = _executor(web_search)
     scope = StageContext("run", "stage", "fixture", 0, {"configurable": {}}, {})
     token = stage_context.set(scope)
@@ -203,116 +194,71 @@ def test_invalid_arguments_never_admit_a_protected_operation(
         stage_context.reset(token)
 
     assert output.startswith("Error executing tool:")
-    assert invoked == [] and starts == []
+    assert invoked == []
     assert harness.results["call-1"].status == "failed"
+    assert executor.budget.delta["tool_calls"] == 1
 
 
-# 验证受保护工具登记并结算回执，业务失败按不确定结果上报。
-def test_protected_tool_settles_receipts_and_unknown_failure(
-    monkeypatch, memory_ledger
-) -> None:
+def test_business_failure_keeps_its_charge_and_allows_a_later_call(monkeypatch):
     from open_deep_research.runtime import tool_executor
 
-    starts: list[tuple] = []
-    finishes: list[tuple] = []
+    admissions, outcomes = [], []
 
-    def start_operation(*args, **kwargs):
-        starts.append(args)
+    def admit(*args, **kwargs):
+        admissions.append((args[4], kwargs["generation"]))
+        return "admitted"
 
-    def finish_operation(*args):
-        finishes.append(args)
+    def finish(_run, call_id, status):
+        outcomes.append((call_id, status))
+        return True
 
-    async def commit(write, *args):
-        await asyncio.to_thread(write, *args)
+    monkeypatch.setattr(tool_executor, "admit_tool_call", admit)
+    monkeypatch.setattr(tool_executor, "finish_tool_call", finish)
+    _silence_observations(monkeypatch)
 
-    async def observe(_self, _kind, _payload, *, call_id=None):
-        return None
-
-    monkeypatch.setattr(tool_executor, "start_operation", start_operation)
-    monkeypatch.setattr(tool_executor, "finish_operation", finish_operation)
-    monkeypatch.setattr(tool_executor, "commit_receipt", commit)
-    monkeypatch.setattr(StageContext, "observe", observe)
-
-    async def run(outcome: str):
-        @business_tool(domain="web_search", effect="protected")
-        async def web_search(context: ToolContext, query: str) -> str:
-            # The operation identity exists before the business function runs.
-            assert context.context.tool_executor.tool_config(context)["metadata"][
-                "operation_id"
-            ]
-            if outcome == "fail":
-                raise RuntimeError("synthetic remote failure")
-            return "ok:" + query
-
-        harness, executor = _executor(web_search)
-        scope = StageContext(
-            "run", f"stage-{outcome}", "fixture", 0, {"configurable": {}}, {}
-        )
-        token = stage_context.set(scope)
-        try:
-            return await executor.invoke(
-                web_search.sdk_tool,
-                _context(harness, web_search.name, '{"query":"q"}'),
-                '{"query":"q"}',
-            )
-        finally:
-            stage_context.reset(token)
-
-    assert asyncio.run(run("ok")) == "ok:q"
-    assert finishes[-1][-1] == "returned"
-    with pytest.raises(ExecutionControlError):
-        asyncio.run(run("fail"))
-    assert finishes[-1][-1] == "unknown"
-    assert starts and len(starts) == 2
-
-
-# 验证外部服务在启动前明确拒绝时，回执记为 not_executed 且错误返回模型。
-def test_confirmed_pre_run_rejection_settles_not_executed(
-    monkeypatch, memory_ledger
-) -> None:
-    from open_deep_research.runtime import tool_executor
-    from open_deep_research.tools import ToolNotExecuted
-
-    starts: list[tuple] = []
-    finishes: list[tuple] = []
-
-    def start_operation(*args, **kwargs):
-        starts.append(args)
-
-    def finish_operation(*args):
-        finishes.append(args)
-
-    async def commit(write, *args):
-        await asyncio.to_thread(write, *args)
-
-    async def observe(_self, _kind, _payload, *, call_id=None):
-        return None
-
-    monkeypatch.setattr(tool_executor, "start_operation", start_operation)
-    monkeypatch.setattr(tool_executor, "finish_operation", finish_operation)
-    monkeypatch.setattr(tool_executor, "commit_receipt", commit)
-    monkeypatch.setattr(StageContext, "observe", observe)
-
-    @business_tool(domain="web_search", effect="protected")
+    @business_tool(domain="web_search")
     async def web_search(context: ToolContext, query: str) -> str:
-        raise ToolNotExecuted("provider rejected the input before starting")
+        if context.tool_call_id == "first":
+            raise RuntimeError("synthetic remote failure")
+        return "ok:" + query
 
     harness, executor = _executor(web_search)
-    output = _invoke(web_search, executor, harness)
+    assert _invoke(web_search, executor, harness, call_id="first") == (
+        "Error executing tool: synthetic remote failure"
+    )
+    assert _invoke(web_search, executor, harness, call_id="second") == "ok:q"
+    assert [(call_id, generation) for call_id, generation in admissions] == [
+        (executor.ledger_id("first"), 0), (executor.ledger_id("second"), 0),
+    ]
+    assert outcomes == [
+        (executor.ledger_id("first"), "failed"), (executor.ledger_id("second"), "returned"),
+    ]
+    assert {key: item.status for key, item in harness.results.items()} == {
+        "first": "failed", "second": "succeeded",
+    }
+    assert executor.budget.delta["tool_calls"] == 2
 
-    assert output.startswith("Error executing tool:")
-    assert "provider rejected the input before starting" in output
-    assert starts and len(starts) == 1
-    assert finishes[-1][-1] == "not_executed"
+
+def test_control_failure_still_aborts_and_leaves_the_tool_charged(
+    monkeypatch, memory_ledger
+):
+    @business_tool(domain="web_search")
+    async def web_search(context: ToolContext, query: str) -> str:
+        raise ExecutionControlError("execution ownership lost")
+
+    _silence_observations(monkeypatch)
+    harness, executor = _executor(web_search)
+    with pytest.raises(ExecutionControlError, match="ownership lost"):
+        _invoke(web_search, executor, harness)
     assert harness.results["call-1"].status == "failed"
-    assert harness.results["call-1"].effect_status == "not_executed"
+    assert executor.budget.delta["tool_calls"] == 1
 
 
 # 验证同步业务函数在线程中执行，并自动启用取消等待。
 def test_sync_business_function_runs_in_a_thread_and_drains() -> None:
     observed: list[str] = []
 
-    @business_tool(domain="web_search", effect="read")
+    @business_tool(domain="web_search")
     def web_search(context: ToolContext, query: str) -> str:
         observed.append(threading.current_thread().name)
         return "sync:" + query
@@ -328,14 +274,14 @@ def test_sync_business_function_runs_in_a_thread_and_drains() -> None:
     )
 
     assert output == "sync:q"
-    assert len(observed) == 1
+    assert len(observed) == 1 and observed[0] != threading.current_thread().name
 
 
 # 验证相同 Tool Call ID 的并发调用共享一次业务执行。
 def test_duplicate_call_id_runs_the_business_function_once() -> None:
     called: list[str] = []
 
-    @business_tool(domain="web_search", effect="read")
+    @business_tool(domain="web_search")
     async def web_search(context: ToolContext, query: str) -> str:
         called.append(query)
         await asyncio.sleep(0)
@@ -362,7 +308,7 @@ def test_duplicate_call_id_runs_the_business_function_once() -> None:
 # 验证 ToolManager 按角色领域和插件授权筛选，并保持目录稳定。
 def test_tool_manager_filters_role_and_plugin_tools(monkeypatch) -> None:
     def declared(name: str, domain: str) -> BusinessTool:
-        @business_tool(domain=domain, effect="read", name_override=name)
+        @business_tool(domain=domain, name_override=name)
         async def fixture(context: ToolContext, query: str) -> str:
             return query
 
@@ -400,7 +346,7 @@ def test_tool_manager_filters_role_and_plugin_tools(monkeypatch) -> None:
 # 验证重复的工具名在装配阶段被拒绝。
 def test_tool_manager_rejects_duplicate_tool_names(monkeypatch) -> None:
     def declared(name: str) -> BusinessTool:
-        @business_tool(domain="web_search", effect="read", name_override=name)
+        @business_tool(domain="web_search", name_override=name)
         async def fixture(context: ToolContext, query: str) -> str:
             return query
 
@@ -478,15 +424,10 @@ def test_retrieval_tools_keep_catalog_identity_and_read_run_config(
     monkeypatch.setattr(tavily, "_tavily_search", fake_search)
     monkeypatch.setattr(rag_tool, "_rag_search", fake_rag)
 
-    assert (tavily.web_search.domain, tavily.web_search.effect) == (
-        "web_search",
-        "read",
+    assert tavily.web_search.domain == "web_search"
+    assert (rag_tool.rag_search_tool.name, rag_tool.rag_search_tool.domain) == (
+        "rag_search", "rag",
     )
-    assert (
-        rag_tool.rag_search_tool.name,
-        rag_tool.rag_search_tool.domain,
-        rag_tool.rag_search_tool.effect,
-    ) == ("rag_search", "rag", "idempotent")
 
     web_harness, web_executor = _executor(tavily.web_search)
     assert (
@@ -517,14 +458,12 @@ def test_retrieval_tools_keep_catalog_identity_and_read_run_config(
         )
         == "rag-evidence"
     )
-    # An idempotent tool adds only the derived key; the run config stays intact.
-    rag_query, rag_config = seen["rag"]
-    assert rag_query == "rag"
-    assert rag_config["configurable"] == {"fixture": "run"}
-    assert rag_config["metadata"]["idempotency_key"]
+    assert seen["rag"] == ("rag", {"configurable": {"fixture": "run"}})
 
 
-def test_idempotent_keys_distinguish_repeated_calls_and_survive_step_reentry(monkeypatch):
+def test_ledger_identity_deduplicates_within_an_attempt_and_changes_between_attempts(
+    monkeypatch,
+):
     from open_deep_research.runtime import tool_executor
 
     class Step:
@@ -533,19 +472,10 @@ def test_idempotent_keys_distinguish_repeated_calls_and_survive_step_reentry(mon
 
     monkeypatch.setattr(tool_executor, "DBOS", Step)
     tool = _search_tool()
-    first, executor = _executor(tool)
-    replay, restored = _executor(tool)
+    _, first = _executor(tool)
+    _, restarted = _executor(tool)
 
-    def record(harness, call_id):
-        return harness.start_tool(ToolContext(
-            context=harness.context, tool_name=tool.name, tool_call_id=call_id,
-            tool_arguments='{"query":"same"}',
-        ))
-
-    original = record(first, "one")
-    again = record(first, "two")
-    recovered = record(replay, "new-call")
-    assert executor.operation_id(original) == restored.operation_id(recovered)
-    assert executor.operation_id(again) != executor.operation_id(original)
-    assert executor.operation_id(original) == executor.operation_id(original)
-    assert executor.ledger_id("one") != restored.ledger_id("new-call")
+    original = first.ledger_id("same-sdk-call")
+    assert original == first.ledger_id("same-sdk-call")
+    assert original != first.ledger_id("another-sdk-call")
+    assert original != restarted.ledger_id("same-sdk-call")
