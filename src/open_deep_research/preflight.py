@@ -514,12 +514,19 @@ def _check_conflicts(report: PreflightReport, configuration: Configuration) -> N
         "social-research" in (configuration.enabled_plugins or [])
         and bool(os.getenv("APIFY_TOKEN"))
     )
-    if "public_signal" in agents and not (web_available or social_available):
+    enterprise_available = (
+        "enterprise-research" in (configuration.enabled_plugins or [])
+        and bool((os.getenv("QCC_API_KEY") or "").strip())
+    )
+    if "public_signal" in agents and not (
+        web_available or social_available or enterprise_available
+    ):
         report.add(
             ERROR,
             "conflict",
             "public_signal has no external research interface; enable Tavily "
-            "or the social-research plugin with APIFY_TOKEN.",
+            "or configure social-research with APIFY_TOKEN or enterprise-research "
+            "with QCC_API_KEY.",
         )
     if not {"public_signal", "internal_knowledge"} & set(agents):
         report.add(

@@ -62,12 +62,13 @@ def _patch_tool_source(monkeypatch, tools) -> None:
 _MEMORY_READS = {"get_history", "get_research_result", "get_tool_result"}
 
 
-# 验证公众信号角色仅取得核心、联网和社交工具。
-def test_public_signal_gets_only_core_web_and_social_tools(monkeypatch) -> None:
+# 验证公众信号角色仅取得核心及授权的公开取证工具。
+def test_public_signal_gets_only_core_and_public_research_tools(monkeypatch) -> None:
     """Public Signal cannot inherit database, Feishu, document, or RAG tools."""
     tools = [
         _declared("load_skill", "core"),
         _declared("web_search", "web_search"),
+        _declared("enterprise_lookup", "enterprise_information"),
         _declared("rag_search", "rag"),
         _declared("db_query", "database"),
         _declared("feishu_send", "feishu"),
@@ -87,6 +88,7 @@ def test_public_signal_gets_only_core_web_and_social_tools(monkeypatch) -> None:
         "load_skill",
         "web_search",
         "social_search",
+        "enterprise_lookup",
     } | _MEMORY_READS
     assert all(tool.internal and tool.domain == "core" for tool in filtered if tool.name in _MEMORY_READS)
     assert "db_query" not in _names(filtered)
@@ -102,6 +104,7 @@ def test_internal_knowledge_gets_only_core_and_rag(monkeypatch) -> None:
         _declared("rag_search", "rag"),
         _declared("web_search", "web_search"),
         _declared("social_search", "social_media"),
+        _declared("enterprise_lookup", "enterprise_information"),
         _declared("db_query", "database"),
         _declared("feishu_send", "feishu"),
         _declared("external_lookup", "external_mcp"),
@@ -188,7 +191,7 @@ def test_mcp_source_does_not_grant_public_signal_authorization(monkeypatch) -> N
 def test_agent_domain_allowlists_are_explicit() -> None:
     """Every business agent declares its domain permissions in its spec."""
     assert PUBLIC_OPINION_AGENT_SPECS["public_signal"].allowed_domains == frozenset(
-        {"core", "web_search", "social_media"}
+        {"core", "web_search", "social_media", "enterprise_information"}
     )
     assert PUBLIC_OPINION_AGENT_SPECS[
         "internal_knowledge"

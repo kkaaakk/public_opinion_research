@@ -119,6 +119,11 @@ DOMAIN_REGISTRY: list[DomainDef] = [
         ],
     ),
     DomainDef(
+        name="enterprise_information",
+        label="Public Enterprise Information",
+        description="Verify corporate identity, registration, ownership and public risk records.",
+    ),
+    DomainDef(
         name="external_mcp",
         label="External MCP Tools",
         description="Additional tools from legacy or custom MCP server configurations.",

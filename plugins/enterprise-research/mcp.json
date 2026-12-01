@@ -1,0 +1,28 @@
+{
+  "servers": [
+    {
+      "name": "qcc-company",
+      "transport": "streamable_http",
+      "domain": "enterprise_information",
+      "effect": "protected",
+      "params": {
+        "url": "https://agent.qcc.com/mcp/company/stream",
+        "headers": {
+          "Authorization": "Bearer ${QCC_API_KEY}"
+        }
+      }
+    },
+    {
+      "name": "qcc-risk",
+      "transport": "streamable_http",
+      "domain": "enterprise_information",
+      "effect": "protected",
+      "params": {
+        "url": "https://agent.qcc.com/mcp/risk/stream",
+        "headers": {
+          "Authorization": "Bearer ${QCC_API_KEY}"
+        }
+      }
+    }
+  ]
+}

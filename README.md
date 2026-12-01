@@ -26,10 +26,10 @@ FastAPI 和 `por run` / `por smoke` 通过同一 RunClient 和 DBOSClient 提交
 - Manager — 调度取证和补研，复核证据并审核报告
 - 内置知识库：合规文档、FAQ、历史案例、PR 预案
 
-### 📱 社媒采集（social-research 插件）
-- `social-research` 插件通过 Apify 官方托管 MCP 采集小红书、抖音、微博数据
-- 三个平台 Skill 指导 Actor 发现、Schema 核对、成本控制和证据提取
-- 社媒工具与 Tavily 通过 `BusinessTool` → `ToolExecutor`，在专业 Agent 的整体 Manager Tool Step 内执行
+### 📱 外部公开信息
+- `social-research` 通过 Apify 官方托管 MCP 采集小红书、抖音、微博和黑猫投诉
+- 显式启用 `enterprise-research` 后，可通过企查查官方 MCP 核对企业登记、股权关系和公开风险记录
+- `public_signal` 按需加载取证 Skill。插件工具与 Tavily 一起经 `BusinessTool` 进入 `ToolExecutor`
 
 ### 💰 预算管理
 - 可选的 token/调用次数预算守卫
@@ -261,12 +261,11 @@ npm --prefix frontend run dev
 
 打开 Vite 输出的地址，在系统设置中验证 `PUBLIC_OPINION_API_TOKEN`。Vite 将 `/api` 代理到本机 FastAPI。正式部署先执行 `npm --prefix frontend run build`，再启动 FastAPI，从 `/` 提供静态站点。构建产物可随 Python wheel 交付，正式部署无需运行 Node.js。CLI 可独立于前端使用。 [前端与 Web API](frontend/README.md)
 
-## 📱 社媒采集插件
+## 📱 公开信息取证插件
 
-社媒数据由 `plugins/social-research/` 声明的 Apify 官方 MCP 提供；设置 `APIFY_TOKEN` 后，
-`public_signal` 可通过 `load_skill` 加载小红书、抖音、微博方法，并按 Actor 发现、详情、
-执行、运行查询和数据集读取的顺序取证。未配置令牌时插件保留 Skills，但社媒工具不可用。
-详见 [社媒采集指南](docs/guide/social-media-skill.md)。
+在 `.env` 配置 `APIFY_TOKEN` 后，默认启用的 `social-research` 提供小红书、抖音、微博和黑猫投诉 Skill。Agent 加载对应 Skill，直接调用平台专属 Actor 工具，并以运行回执查询结果数据集。 [社媒与投诉采集指南](docs/guide/social-media-skill.md)
+
+在 `.env` 配置 `QCC_API_KEY`，再在 `config.yaml` 的 `enabled_plugins` 中加入 `enterprise-research`。其 `qichacha` Skill 指导企业主体识别、工商及公开风险取证。启用插件需要通过凭据预检。 [企查查接入与验收](docs/guide/enterprise-research.md)
 
 ## 📊 数据目录
 

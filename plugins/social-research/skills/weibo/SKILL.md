@@ -13,13 +13,14 @@ description: 通过 Apify MCP 的微博专属 Actor 工具采集博文与评论�
 - 事件、品牌或产品在微博上的话题传播与讨论结构调查。
 - 需要还原事件时间线、官方回应、媒体跟进和用户观点分布。
 - 需要区分认证账号发言、媒体账号报道和普通用户讨论。
+- 黑猫投诉平台取证使用 `load_skill(skill_name="heimao")`。微博上的投诉讨论仍按博文和评论处理。
 
 ## 工具可见性检查
 
 开始前确认工具列表中存在专属工具 `zhorex--weibo-scraper`，以及 `get-actor-run`、`get-dataset-items`。
 
-- 如果这些工具不存在，说明 `APIFY_TOKEN` 缺失或 Apify MCP 连接未建立。必须在报告中写明“社媒数据不可用：Apify MCP 未配置或连接失败”，不得用新闻或虚构博文替代。
-- 工具效果按服务级 `protected` 执行。不要为了绕过失败而重复启动同一个 Actor。
+- 工具不可见时，记录微博取证缺口及已知的原因，比如插件未启用、凭据缺失或连接失败。
+- 专属 Actor 启动受 `protected` 保护，运行状态和数据集查询为 `read`。
 
 ## 调研步骤
 
@@ -33,7 +34,7 @@ description: 通过 Apify MCP 的微博专属 Actor 工具采集博文与评论�
 4. **构造输入并执行**：先按研究问题选择 `mode`：
    - `search`（关键词搜索，默认）；`hot_search` / `hot_timeline`（热搜与时间线）；
    - `post_comments`（评论）；`post_details`（单条博文）；`user_posts` / `user_profile`（账号主页）；
-   - `complaints`（投诉类）；`hot_search_delta`（热搜变化）。
+   - `hot_search_delta`（热搜变化）。
    常用字段：
    - `searchQuery`、`searchDateFrom`、`searchDateTo`（搜索窗口）；
    - `postIds`（评论或博文详情）；
@@ -42,9 +43,9 @@ description: 通过 Apify MCP 的微博专属 Actor 工具采集博文与评论�
    - `fetchFullText`、`includeAuthorProfiles`；
    - `adFilter`：`all` / `organic_only` / `promo_only`；
    - `waitSecs` 为 0–45，默认 30。
-   枚举值必须原样复制英文标识，不要翻译成中文再传入。数量上限由 `maxResults` 控制；Apify 账户的月度配额是最终费用上限。
-5. **等待运行完成**：专属工具只返回运行状态和存储 ID。状态不是 `SUCCEEDED` 时用返回的 run ID 调用 `get-actor-run` 轮询（参数名以实际 Schema 为准）；`FAILED`、`TIMED-OUT`、`ABORTED` 时读取 `statusMessage` 和 `exitCode` 并停止，不要立刻重跑。超时或断连后先查询原有运行，确认没有已产生的数据集再决定是否继续。
-6. **读取真实结果**：用运行返回的 dataset ID（常见字段为 `defaultDatasetId`，以工具实际返回为准）调用 `get-dataset-items`，按分析需要设置 `limit`。空数据集是数据缺口，不是“没有讨论”的证据。
+   枚举值使用 Schema 中的英文标识。用 `maxResults` 控制采集条数，追加评论或其他数据前考虑其计费。
+5. **等待运行完成**：用 `get-actor-run` 查询尚未到终态的原 `runId`。`FAILED`、`TIMED-OUT`、`ABORTED` 时记录 `statusMessage` 和 `exitCode`（如有）并停止轮询。断连或超时后，有回执时查询原运行。启动结果未知且缺少回执时停止追加，交由执行保护机制核对。
+6. **读取真实结果**：用运行回执的 `storages.datasets.default.id` 调用 `get-dataset-items`，按分析需要设置 `limit`。将空数据集记为取证缺口。
 7. **补充评论与转发**：需要评论区时再次调用 `zhorex--weibo-scraper`，使用 `mode: post_comments` 和 `postIds`。转发链与评论分别标注来源类型；是否覆盖二级评论和翻页以实际返回为准。
 8. **控制轮次**：只有当已有证据不足以还原时间线或观点分布时才追加运行；每轮说明目的和数量上限。
 

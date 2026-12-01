@@ -449,12 +449,57 @@ def test_preflight_reports_missing_credentials_and_conflicts(tmp_path, monkeypat
 
 
 def test_preflight_accepts_smoke_configuration_without_external_plugins(monkeypatch):
+    monkeypatch.delenv("QCC_API_KEY", raising=False)
     monkeypatch.setenv("TAVILY_API_KEY", "fixture")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
     monkeypatch.setenv("ARK_API_KEY", "fixture")
     report = run_preflight(SMOKE_CONFIG_FILE, check_database=False)
     assert report.level in {READY, "WARNING"}
     assert not report.errors
+
+
+def test_explicit_enterprise_plugin_preflight_requires_key_and_counts_as_public_research(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("QCC_API_KEY", raising=False)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
+    monkeypatch.setenv("ARK_API_KEY", "fixture")
+    path = _temp_config(
+        tmp_path,
+        enabled_plugins=["enterprise-research"],
+        enabled_business_agents=["public_signal"],
+        search_api="none",
+        retrieval_mode="rag_only",
+        rag_enabled=True,
+        rag_embedding_provider="hash",
+        rag_vectorstore_provider="memory",
+        rag_reranker_provider="none",
+        rag_multimodal_enabled=False,
+        rag_vision_enabled=False,
+        rag_query_image_enabled=False,
+        rag_query_rewrite_enabled=False,
+    )
+    missing = run_preflight(path, check_database=False)
+    assert any(
+        check.name == "plugins" and "QCC_API_KEY" in check.detail
+        for check in missing.errors
+    )
+    assert any(
+        check.name == "conflict" and "no external research interface" in check.detail
+        for check in missing.errors
+    )
+
+    secret = "test-only-qcc-preflight-key"
+    monkeypatch.setenv("QCC_API_KEY", secret)
+    ready = run_preflight(path, check_database=False)
+    assert not ready.errors
+    assert any(
+        check.name == "plugins" and check.level == READY for check in ready.checks
+    )
+    assert secret not in json.dumps(ready.summary())
+    assert secret not in json.dumps(frozen_config(ready.configuration))
+    assert secret not in " ".join(check.detail for check in ready.checks)
 
 
 class FakeClient:
