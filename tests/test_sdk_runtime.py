@@ -379,7 +379,7 @@ def test_exhausted_model_budget_stops_without_fabricating_a_report(
     with pytest.raises(BudgetExceeded):
         asyncio.run(runtime.run("task"))
     assert len(runtime.model.calls) == runtime.budget_usage["model_calls"] == expected_calls
-    assert runtime.harness.last_settlement.succeeded
+    assert all(row["status"] == "returned" for row in budget_db.receipts("model_attempts"))
     if expected_calls:
         assert runtime.harness.results["one"].status == "succeeded"
 

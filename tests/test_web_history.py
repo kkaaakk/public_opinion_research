@@ -259,6 +259,7 @@ def test_persisted_report_reopens_in_history(native_case, monkeypatch):
 @pytest.mark.integration
 def test_failed_sse_run_preserves_nested_role_outputs(native_case, monkeypatch):
     from open_deep_research.budget import BudgetManager
+    from open_deep_research.workflow import dbos_workflow
     from open_deep_research.workflow.execution import (
         ExecutionControlError,
         stage_context,
@@ -270,11 +271,11 @@ def test_failed_sse_run_preserves_nested_role_outputs(native_case, monkeypatch):
     def lose_receipt(run_id, call_id, status, usage):
         stage = stage_context.get()
         if stage is not None and stage.name == "report_agent":
-            stage.unsettled = True
             raise ExecutionControlError("SECRET_DSN")
         return finish(run_id, call_id, status, usage)
 
     monkeypatch.setattr(BudgetManager, "_settle_model", lose_receipt)
+    monkeypatch.setattr(dbos_workflow, "SETTLEMENT_GRACE_SECONDS", 1)
     run = case.create(owner="operator")
     result = case.wait(run, lambda r: r["events_complete"])
     record = reopen_history(case, result["run_id"], monkeypatch)
@@ -336,7 +337,7 @@ def test_cancelled_run_is_readable_in_history(native_case, monkeypatch):
     assert record["status"] == result["status"] == "cancelled"
     assert record["usage"] == result["usage"]
     assert result["usage"]["usage_complete"] is False
-    assert all(rt.harness.last_settlement.succeeded for rt in case.runtimes)
+    assert result["settlement"] == "settled"
     events = case.client.read_events(run["run_id"], "operator", 0, 1000)
     assert [e["status"] for e in events if e["type"] == "done"] == ["cancelled"]
 

@@ -82,7 +82,7 @@ Local RAG search failed: ...
 
 ### 2.4 Agent Loop 结束
 
-模型根据证据决定是否继续调用检索、RAG、Skill 或 MCP 工具，并以原生最终输出结束 SDK Runner。专业工具校验成果、完成清算并保存全文。Manager 通过原生 Step 获得摘要和成果引用。
+模型根据证据决定是否继续调用检索、RAG、Skill 或 MCP 工具，并以原生最终输出结束 SDK Runner。每次模型和工具调用独立结算。专业工具校验成果并保存全文。Manager 通过原生 Step 获得摘要和成果引用。
 
 `load_skill` 只返回研究方法，不计为外部检索能力；`has_external_research_tool()` 仅把它视为指导工具。
 

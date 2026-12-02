@@ -11,20 +11,23 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 
 APP = "public-opinion-research"
-VERSION = "por-manager-v8"
+VERSION = "por-manager-v9"
 # Keep each release that writes this schema after its Journal retires.
-RUN_BUDGET_VERSIONS = frozenset({VERSION, "por-manager-v5", "por-manager-v6", "por-manager-v7"})
+RUN_BUDGET_VERSIONS = frozenset({
+    VERSION, "por-manager-v5", "por-manager-v6", "por-manager-v7", "por-manager-v8",
+})
 REPORT_AGENT_JOURNAL_VERSIONS = frozenset({
-    VERSION, "por-manager-v7", "por-manager-v6", "por-manager-v5", "por-manager-v4", "por-manager-v3",
+    *RUN_BUDGET_VERSIONS, "por-manager-v4", "por-manager-v3",
 })
 MANAGER_JOURNAL_VERSIONS = REPORT_AGENT_JOURNAL_VERSIONS | {"por-manager-v2", "por-manager-v1"}
 SDK_VERSION = "0.24.0"
 CONTROL = "por-control"
 BUSINESS = "por-business"
-FINALIZE = "por-finalize"
+LIFECYCLE = "por-lifecycle"
 RECOVERY = "por-recovery"
 FACT_WRITE_GRACE_SECONDS = 15
 SETTLEMENT_GRACE_SECONDS = 60
+LIFECYCLE_IDLE_SECONDS = 30
 SYSTEM_SCHEMA = "por_dbos"
 ACTIVE = ("ENQUEUED", "PENDING", "DELAYED")
 LEGACY_SCHEMA = "por_archive_native_recovery"

@@ -6,7 +6,7 @@
 
 FastAPI 和 `por run` / `por smoke` 通过同一 RunClient 和 DBOSClient 提交任务。`por.run` 在 owner 分区内执行图片理解、Plan、澄清及 Brief 审批。获批后，Manager 经 DBOSRunner 调度公开舆情和内部知识取证，自行复核证据并让 Report Agent 起草或修改报告。三个专业 Agent 使用 SDK 原生 Runner。根验证 Manager 的结构化审核结果，再交付终稿。
 
-`por.events` 交付原生 Stream，`por.finalize` 处理取消、清算和授权恢复。PostgreSQL 保存 Journal、请求和账本。应用版本为 `por-manager-v8`，SDK Runtime 为 `sdk-manager-v7`。旧版 Journal 由匹配发行版排空，历史报告按 Run ID 保留。 [执行架构](docs/architecture/agent-loop.md) · [部署和恢复](docs/architecture/dbos-deployment.md) · [第 04 轮审计](docs/audits/harness-simplification-round04.md)
+`por.events` 交付原生 Stream，`por.lifecycle` 确认终态、处理取消和应用授权恢复。模型和工具各自结算调用账本。PostgreSQL 保存 Journal、请求和账本。应用版本为 `por-manager-v9`，SDK Runtime 为 `sdk-manager-v8`。旧版 Journal 由匹配发行版排空，历史报告按 Run ID 保留。 [执行架构](docs/architecture/agent-loop.md) · [部署和恢复](docs/architecture/dbos-deployment.md)
 
 ## 🆕 扩展功能
 

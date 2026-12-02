@@ -1,4 +1,4 @@
-"""The Run, event relay and Finalizer registered with DBOS."""
+"""The Run, event relay and Lifecycle registered with DBOS."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from open_deep_research.web.run_data import (
     db_time,
     digest,
     dumps,
-    finalizer_id,
+    lifecycle_id,
     public_payload,
     read_request,
     retry_generation,
@@ -39,22 +39,29 @@ from open_deep_research.workflow.dbos_config import (
     ACTIVE,
     BUSINESS,
     CONTROL,
+    LIFECYCLE_IDLE_SECONDS,
     SETTLEMENT_GRACE_SECONDS,
     VERSION,
     domain_engine,
     native_client,
 )
 from open_deep_research.workflow.execution import (
+    RunCancellationRequested,
     StageContext,
+    check_cancellation,
     error_chain,
     failure_kind,
-    is_cancellation,
     owned_io,
     persisted_control_error,
     stage_context,
     stage_timeout,
 )
-from open_deep_research.workflow.transactions import commit_stage, stage_event
+from open_deep_research.workflow.transactions import (
+    REPORT_STAGE,
+    commit_stage,
+    report_delivery_committed,
+    stage_event,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -89,14 +96,14 @@ def stage_scope():
 
 
 async def publish_stage(scope, *, report=None):
-    """Commit public business output, then publish the native facts reading it.
-
-    The approved report is exposed before publishing the stage transaction, so a
-    publication failure preserves the verified artifact for recovery.
-    """
+    """Commit public business output, then publish its native read facts."""
+    if report is None:
+        await check_cancellation(scope.run_id)
+    _, cancellation = await owned_io(commit_stage, scope, "completed", report=report)
+    if cancellation is not None:
+        raise cancellation
     if report is not None:
         await DBOS.set_event_async("report", report)
-    await asyncio.to_thread(commit_stage, scope, "completed", report=report)
     steps = await DBOS.get_event_async(DBOS.workflow_id, "completed_stages", 0) or []
     await DBOS.set_event_async(
         "completed_stages", [*steps, scope.name]
@@ -143,8 +150,6 @@ async def observe_stage(
                 ):
                     yield config
             except BaseException as exc:
-                if scope.unsettled:
-                    exc.unsettled = True
                 if isinstance(exc, dbos_error.DBOSWorkflowConflictIDError):
                     raise
                 kind = failure_kind(exc)
@@ -160,13 +165,11 @@ async def observe_stage(
                 control = persisted_control_error(exc)
                 if isinstance(control, BudgetExceeded) and control.resource:
                     error["budget_resource"] = control.resource
-                if scope.unsettled:
-                    error["unsettled"] = True
                 if any(
                     isinstance(cause, ModelOutputError) for cause in error_chain(exc)
                 ):
                     error["invalid_model_output"] = True
-                if is_cancellation(exc):
+                if kind == "cancelled":
                     # DBOS cancellation revokes journal ownership before local
                     # cleanup finishes. The relay can still accept this observation.
                     with suppress(Exception):
@@ -246,12 +249,15 @@ async def approval_deadline(request):
 
 
 async def receive_interaction(topic, owner, interaction):
+    run_id = DBOS.workflow_id
     deadline = interaction["expires_at"]
     while True:
+        await check_cancellation(run_id)
         # recv replays its recorded timeout. Use the live clock if the Executor
         # stopped before arming this wait, including after discarding a message.
         remaining = deadline - await asyncio.to_thread(_interaction_now)
         command = await DBOS.recv_async(topic, timeout_seconds=max(0, remaining))
+        await check_cancellation(run_id)
         if command is None or await clock() >= deadline:
             return None
         if (
@@ -412,9 +418,9 @@ async def run_workflow(run_id):
     from open_deep_research.workflow.reporting import require_approved_report
 
     generation = await asyncio.to_thread(run_generation, run_id)
-    notify = True
     try:
         request = await load_request(run_id)
+        await check_cancellation(run_id)
         config = business_config(request)
         messages = list(request["data"]["messages"])
         brief = await prepare_research(run_id, request, messages, config)
@@ -427,7 +433,7 @@ async def run_workflow(run_id):
             decision = await run_manager(run_id, state, config)
             await publish_stage(stage_scope())
 
-        async with observe_stage(run_id, "deliver_report", config):
+        async with observe_stage(run_id, REPORT_STAGE, config):
             candidate = require_approved_report(state, decision)
             report = await DBOS.run_step_async(
                 {"name": "por.render_report"}, render_report, run_id, candidate.markdown, config
@@ -438,26 +444,25 @@ async def run_workflow(run_id):
             "report_approval": decision.model_dump(mode="json"),
             "review": candidate.review.model_dump(mode="json"),
         }
-    except BaseException as exc:
-        notify = not getattr(exc, "unsettled", False)
+    except Exception as exc:
+        if isinstance(persisted_control_error(exc), RunCancellationRequested):
+            # DBOS reserves its cancellation exception for native cancellation.
+            # Returning this marker records a cooperative exit as native SUCCESS.
+            return {"cancelled": True}
         raise
     finally:
-        # Native cancellation can revoke the journal owner before the tool
-        # commits. Report local exit even if DBOS discarded its result. The
-        # Finalizer only accepts the signal from the recorded Executor.
-        if notify:
-            try:
-                await owned_io(
-                    native_client().send,
-                    finalizer_id(run_id, generation),
-                    {"settled_by": DBOS.executor_id},
-                    topic="finalize",
-                    idempotency_key=f"{run_id}:settled:{generation}:{DBOS.executor_id}",
-                )
-            except Exception:
-                LOGGER.warning(
-                    "Could not notify the Finalizer of Run exit.", exc_info=True
-                )
+        # Native cancellation can revoke journal ownership before local exit.
+        # Send outside the root journal after its admitted work has unwound.
+        try:
+            await owned_io(
+                native_client().send,
+                lifecycle_id(run_id, generation),
+                {"command": "finished", "generation": generation, "executor": DBOS.executor_id},
+                topic="lifecycle",
+                idempotency_key=f"{run_id}:finished:{generation}:{DBOS.executor_id}",
+            )
+        except Exception:
+            LOGGER.warning("Could not notify Lifecycle of Run exit.", exc_info=True)
 
 
 def public_event(event, fallback_at):
@@ -556,30 +561,64 @@ async def completion_facts(run_id):
 
     def read():
         store = get_run_client()
-        native = store.native(run_id)
         request = read_request(run_id)
-        outcome = None
-        if native.status in NATIVE_TERMINAL:
-            view = store._outcome(request, native)
-            outcome = {
-                key: view[key]
-                for key in (
-                    "status",
-                    "native_status",
-                    "settlement",
-                    "usage",
-                    "error",
-                    "current_step",
-                )
-            }
+        native = store.native(run_id)
+        cancel_requested = request["cancel_requested"]
+        with domain_engine().connect() as db:
+            pending = native.status in NATIVE_TERMINAL and BudgetManager.has_unsettled_calls(db, run_id)
+            if cancel_requested and native.status in ACTIVE:
+                cancel_requested = not report_delivery_committed(db, run_id)
         return {
             "status": native.status,
-            "completed_at": native.completed_at,
             "executor": native.executor_id,
-            "started": store.client.get_event(run_id, "phase", 0) is not None,
-            "cancel_requested": request["cancel_requested"],
-            "outcome": outcome,
+            # DBOS 3.3 clears dequeued_at on cancellation but retains the
+            # attempt count, which dequeue increments in the claim transaction.
+            "started": native.recovery_attempts != 0,
+            "cancel_requested": cancel_requested,
+            "phase": (
+                store.client.get_event(run_id, "phase", 0)
+                if cancel_requested and native.status == "PENDING" else None
+            ),
+            "pending": pending,
         }
+
+    return await asyncio.to_thread(read)
+
+
+@DBOS.step(name="por.lifecycle_outcome", retries_allowed=True, max_attempts=5)
+async def lifecycle_outcome(run_id, native_status, interruption, retry_outcome):
+    """Freeze the Run outcome used by the API and the terminal relay."""
+    def read():
+        client = native_client()
+        error = {}
+        status = "interrupted"
+        if interruption is not None:
+            error["kind"] = interruption
+        elif retry_outcome == "cancelled" or native_status == "CANCELLED":
+            status = "cancelled"
+        elif native_status == "SUCCESS":
+            result = client.retrieve_workflow(run_id).get_result()
+            cancelled = isinstance(result, dict) and result.get("cancelled") is True
+            approval = client.get_event(run_id, "approval_end", 0)
+            status = "cancelled" if cancelled or approval in {"reject", "expired"} else "completed"
+        elif native_status == "ERROR":
+            status = "failed"
+            error = dict(client.get_event(run_id, "failure", 0) or {})
+            error.pop("invalid_model_output", None)
+            error.setdefault("kind", "execution_error")
+        else:
+            error["kind"] = "execution_interrupted"
+        with domain_engine().connect() as db:
+            usage = BudgetManager.get_usage(db, run_id)
+        if error:
+            error["usage_complete"] = usage["usage_complete"]
+        return dict(
+            status=status,
+            settlement="unresolved" if status == "interrupted" else "settled",
+            usage=usage,
+            error=error,
+            current_step=error.get("step") or client.get_event(run_id, "current_stage", 0) or "",
+        )
 
     return await asyncio.to_thread(read)
 
@@ -728,6 +767,7 @@ async def apply_retry(run_id, generation, target):
     await DBOS.set_event_async(
         "retry_applied", dict(generation=generation, outcome=outcome)
     )
+    return outcome
 
 
 def terminal_frames(result):
@@ -756,54 +796,77 @@ def terminal_frames(result):
     yield dict(type="done", status=status)
 
 
-@DBOS.workflow(name="por.finalize")
+@DBOS.workflow(name="por.lifecycle")
 @dbos_scope
-async def finalize_workflow(run_id, generation=0, target=None):
-    if target is not None:
-        await apply_retry(run_id, generation, target)
-    settled_by = set()
-    cancelled = False
-    cancelled_while_queued = False
+async def lifecycle_workflow(run_id, generation=0, target=None):
+    from open_deep_research.web.durable import HUMAN_PHASES, NATIVE_TERMINAL
+
+    retry_outcome = await apply_retry(run_id, generation, target) if target is not None else None
+    finished_executors = set()
+    deadline = None
+    forced = False
+    interruption = None
     while True:
+        # A retry declined due to cancellation already has a prior native ERROR.
+        if retry_outcome != "cancelled" or deadline is not None:
+            signal = await DBOS.recv_async(
+                "lifecycle", timeout_seconds=LIFECYCLE_IDLE_SECONDS if deadline is None else 1
+            )
+            if (
+                isinstance(signal, dict)
+                and signal.get("command") == "finished"
+                and signal.get("generation") == generation
+                and isinstance(signal.get("executor"), str)
+            ):
+                finished_executors.add(signal["executor"])
         try:
             facts = await completion_facts(run_id)
         except Exception:
+            LOGGER.warning("Could not read Lifecycle completion facts.", exc_info=True)
             await DBOS.sleep_async(5)
             continue
-        if facts["cancel_requested"] and facts["status"] in ACTIVE and not cancelled:
-            cancelled_while_queued = facts["status"] != "PENDING"
-            await DBOS.cancel_workflow_async(run_id)
-            cancelled = True
+        native_status = facts["status"]
+        finished = facts["executor"] in finished_executors
+        exited = (
+            native_status in {"SUCCESS", "ERROR"}
+            or finished
+            or (native_status == "CANCELLED" and not facts["started"])
+        )
+        if native_status in NATIVE_TERMINAL and exited and not facts["pending"]:
+            break
+
+        cancelling = facts["cancel_requested"] and native_status in ACTIVE
+        if not (cancelling or finished or native_status in NATIVE_TERMINAL):
+            # PENDING without a command or exit signal is an ordinary Run,
+            # including while DBOS is recovering an Executor.
+            deadline = None
             continue
+        now = await clock()
+        if deadline is None:
+            deadline = now + SETTLEMENT_GRACE_SECONDS
+        if cancelling and not forced and (
+            native_status != "PENDING" or facts["phase"] in HUMAN_PHASES or now >= deadline
+        ):
+            await DBOS.cancel_workflow_async(run_id)
+            if facts["phase"] in HUMAN_PHASES:
+                # Native cancellation revokes ownership without waking recv_async.
+                # Wake the parked Workflow so it observes that and runs its finally.
+                topic = "approval" if facts["phase"] == "awaiting_approval" else "clarification"
+                await DBOS.send_async(run_id, "cancel", topic=topic)
+            forced = True
+            deadline = now + SETTLEMENT_GRACE_SECONDS
+        elif now >= deadline:
+            interruption = "unsettled_calls" if exited and facts["pending"] else "unconfirmed_exit"
+            break
 
-        result = facts["outcome"]
-        if result is not None and result["settlement"] != "pending":
-            await_cleanup = (
-                facts["status"] == "CANCELLED"
-                and facts["started"]
-                and not cancelled_while_queued
-                and facts["executor"] not in settled_by
-            )
-            if not await_cleanup:
-                break
-            if await clock() >= facts["completed_at"] / 1000 + SETTLEMENT_GRACE_SECONDS:
-                await DBOS.set_event_async("unconfirmed_exit", True)
-                result = (await completion_facts(run_id))["outcome"]
-                break
-
-        # A committed cancel request and a drained Run both wake this mailbox.
-        # The idle timeout also covers a crash before the exit signal.
-        signal = await DBOS.recv_async(
-            "finalize", timeout_seconds=1 if result is not None or settled_by else 30
-        )
-        if isinstance(signal, dict) and "settled_by" in signal:
-            settled_by.add(signal["settled_by"])
-
-    if generation == await asyncio.to_thread(run_generation, run_id):
-        await send_event(
-            run_id,
-            "_terminal",
-            generation=generation,
-            frames=list(terminal_frames(result)),
-            close=result["native_status"] != "ERROR" or result["status"] == "cancelled",
-        )
+    if generation != await asyncio.to_thread(run_generation, run_id):
+        return
+    result = await lifecycle_outcome(run_id, native_status, interruption, retry_outcome)
+    await DBOS.set_event_async("outcome", result)
+    await send_event(
+        run_id,
+        "_terminal",
+        generation=generation,
+        frames=list(terminal_frames(result)),
+        close=native_status != "ERROR" or result["status"] == "cancelled",
+    )

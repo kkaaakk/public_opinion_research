@@ -4,7 +4,7 @@ import asyncio
 import threading
 
 import pytest
-from agents import Agent, function_tool
+from agents import Agent, RunConfig, Runner, function_tool
 from agents.exceptions import MaxTurnsExceeded, UserError
 from agents.testing import ModelStep, ScriptedModel, assistant_message, function_call
 from agents.tool_context import ToolContext
@@ -18,7 +18,6 @@ from open_deep_research.runtime import tool_executor
 from open_deep_research.runtime.sdk_context import (
     CONTEXT_HOOKS,
     NOT_INVOKED,
-    BatchSettlement,
     ObservedToolResult,
     SDKContextHarness,
 )
@@ -26,7 +25,10 @@ from open_deep_research.runtime.tool_executor import ToolExecutor
 from open_deep_research.tools import business_tool, register_tool
 from open_deep_research.tools.manager import ToolManager
 from open_deep_research.web.run_data import digest
-from open_deep_research.workflow.execution import ExecutionControlError
+from open_deep_research.workflow.execution import (
+    ExecutionControlError,
+    RunCancellationRequested,
+)
 
 
 def _executor(tool, name="search", domain="web_search"):
@@ -160,7 +162,6 @@ def test_tool_validation_is_recorded_as_failure(arguments):
     )
     asyncio.run(harness.run(agent, [{"role": "user", "content": "task"}]))
     assert harness.results["invalid"].status == "failed"
-    assert harness.last_settlement.succeeded
 
 
 def test_tool_records_are_restored_and_conflicts_rejected():
@@ -198,43 +199,19 @@ def test_tool_records_are_restored_and_conflicts_rejected():
         )
 
 
-def test_settlement_reports_live_and_pending_calls():
-    harness = _harness()
-    harness.results["done"] = ObservedToolResult(
-        tool_call_id="done",
-        tool_name="search",
-        arguments_json="{}",
-        model_turn=0,
-        status="succeeded",
-    )
-    harness.results["running"] = ObservedToolResult(
-        tool_call_id="running",
-        tool_name="search",
-        arguments_json="{}",
-        model_turn=0,
-        status="running",
-    )
-    # The executor entered this call, so it may still be running a body that
-    # settlement has no right to declare finished.
-    settlement = asyncio.run(harness.settle("test"))
-    assert settlement == BatchSettlement(
-        reason="test", in_flight_call_ids=("running",)
-    )
-    assert not settlement.succeeded
-
-
-def test_settlement_closes_a_call_the_executor_never_entered():
+def test_runner_exit_closes_a_call_the_executor_never_entered():
     """A hook-only observation has no invocation behind it and must not stay live."""
     tool = _declared()
     harness = _harness()
     harness.tool_executor = _executor(tool)
     context = _tool_context(harness, "ghost")
 
-    asyncio.run(CONTEXT_HOOKS.on_tool_start(context, None, tool.sdk_tool))
-    assert harness.results["ghost"].status == "pending"
+    async def scenario():
+        async with harness.invocation():
+            await CONTEXT_HOOKS.on_tool_start(context, None, tool.sdk_tool)
+            assert harness.results["ghost"].status == "pending"
 
-    settlement = asyncio.run(harness.settle("cancelled"))
-    assert settlement.succeeded
+    asyncio.run(scenario())
     record = harness.results["ghost"]
     assert (record.status, record.model_output, record.error_type) == (
         "cancelled",
@@ -243,18 +220,20 @@ def test_settlement_closes_a_call_the_executor_never_entered():
     )
 
 
-def test_observation_announced_during_settlement_is_born_terminal():
-    """A late SDK hook must not reintroduce a live record after settlement."""
+def test_observation_announced_after_runner_exit_is_born_terminal():
+    """A late SDK hook cannot reintroduce a live record after Runner exit."""
     tool = _declared()
     harness = _harness()
     harness.tool_executor = _executor(tool)
-    asyncio.run(harness.settle("exception"))
+    async def scenario():
+        with pytest.raises(RuntimeError, match="runner failed"):
+            async with harness.invocation():
+                raise RuntimeError("runner failed")
+        await CONTEXT_HOOKS.on_tool_start(_tool_context(harness, "late"), None, tool.sdk_tool)
 
-    asyncio.run(CONTEXT_HOOKS.on_tool_start(_tool_context(harness, "late"), None, tool.sdk_tool))
-
+    asyncio.run(scenario())
     assert harness.results["late"].status == "cancelled"
     assert harness.results["late"].error_type == NOT_INVOKED
-    assert asyncio.run(harness.settle("exception")).succeeded
 
 
 @pytest.mark.parametrize("coordination", [False, True])
@@ -298,56 +277,156 @@ def test_duplicate_sdk_callback_shares_execution_and_validates_arguments(monkeyp
         assert body_calls == ["q"]
         assert step_calls == (["por.manager_tool"] * 2 if coordination else [])
         assert harness.results["same"].model_output == "evidence"
-        assert harness.last_settlement.succeeded
 
     asyncio.run(scenario())
 
 
-def test_sync_tool_survives_cancel_and_drain_timeout_without_reopening_admission(budget_db):
+@pytest.mark.parametrize("protect", [False, True], ids=["sdk", "app"])
+def test_sdk_admission_failure_cancels_sibling_and_can_return_before_its_cleanup(
+    budget_db, monkeypatch, protect,
+):
+    from open_deep_research.budget import BudgetManager
+
     async def scenario():
-        loop = asyncio.get_running_loop()
-        entered, release = asyncio.Event(), threading.Event()
+        entered, cancelled, release, exited = (asyncio.Event() for _ in range(4))
+        ready = threading.Event()
 
         async def unexpected_request(_durable):
-            pytest.fail("A draining tool must not start a model request")
+            pytest.fail("A callback left by an exiting Runner must not start a model")
 
         @business_tool(domain="web_search")
-        def search(context: ToolContext, query: str) -> str:
-            loop.call_soon_threadsafe(entered.set)
-            assert release.wait(timeout=5)
-            with pytest.raises(asyncio.CancelledError):
-                asyncio.run(metered_model_response("openai:fixture", unexpected_request))
-            return f"evidence {query}"
-
-        harness = _harness(settlement_timeout=0.01)
-        harness.tool_executor = _executor(search)
-        bound, = ToolManager.bind([search])
-        current = _tool_context(harness, "running")
-        late = _tool_context(harness, "late")
-        with budget_scope(Configuration()) as scope:
+        async def keep_working(context: ToolContext):
             try:
-                with pytest.raises(ExecutionControlError, match="Unsettled SDK tool results"):
-                    async with harness.invocation():
-                        owner = asyncio.create_task(bound.on_invoke_tool(current, current.tool_arguments))
-                        await asyncio.wait_for(entered.wait(), timeout=2)
-                        owner.cancel()
-                assert not owner.done() and scope.unsettled
-                assert harness.last_settlement == BatchSettlement(
-                    "completed", ("running",), "ToolDrainTimeout"
-                )
-                assert harness.results["running"].status == "running"
-                with pytest.raises(asyncio.CancelledError):
-                    await bound.on_invoke_tool(late, late.tool_arguments)
-                assert harness.results["late"].error_type == NOT_INVOKED
-                assert budget_db.usage()["tool_calls"] == 1
+                ready.set()
+                entered.set()
+                await asyncio.Future()
+            finally:
+                cancelled.set()
+                await release.wait()
+                if protect:
+                    with pytest.raises(asyncio.CancelledError):
+                        await metered_model_response("openai:fixture", unexpected_request)
+                exited.set()
+
+        @business_tool(domain="web_search")
+        async def rejected(context: ToolContext):
+            await entered.wait()
+            if protect:
+                pytest.fail("The denied tool must not execute")
+            raise BudgetExceeded("tool_calls")
+
+        original_admit = BudgetManager.admit_tool
+
+        def admit(scope, workflow, executor, name, **options):
+            if name == "rejected":
+                assert ready.wait(3)
+                raise BudgetExceeded("tool_calls")
+            return original_admit(scope, workflow, executor, name, **options)
+
+        monkeypatch.setattr(BudgetManager, "admit_tool", admit)
+        harness = _harness()
+        declarations = {tool.name: tool for tool in (keep_working, rejected)}
+        harness.tool_executor = ToolExecutor("public_signal", frozenset({"web_search"}), {}, declarations)
+        model = ScriptedModel([[
+            function_call("keep_working", {}, call_id="working"),
+            function_call("rejected", {}, call_id="denied"),
+        ]])
+        agent = Agent(
+            name="parallel",
+            model=model,
+            tools=ToolManager.bind(list(declarations.values())) if protect else [
+                tool.sdk_tool for tool in declarations.values()
+            ],
+        )
+        with budget_scope(Configuration()):
+            run = (
+                harness.run(agent, "task")
+                if protect else Runner.run(agent, "task", context=harness.context,
+                                           run_config=RunConfig(tracing_disabled=True))
+            )
+            owner = asyncio.create_task(run)
+            try:
+                await asyncio.wait_for(cancelled.wait(), 3)
+                if protect:
+                    async with asyncio.timeout(3):
+                        while not harness.closing:
+                            await asyncio.sleep(0.01)
+                    assert not owner.done()
+                    assert [row["status"] for row in budget_db.receipts("tool_calls")] == ["admitted"]
+                else:
+                    with pytest.raises(UserError) as caught:
+                        await asyncio.wait_for(asyncio.shield(owner), 3)
+                    assert isinstance(caught.value.__cause__, BudgetExceeded)
+                assert not exited.is_set()
             finally:
                 release.set()
-            with pytest.raises(asyncio.CancelledError):
-                await asyncio.wait_for(owner, timeout=2)
-            assert harness.results["running"].status == "succeeded"
-            assert scope.unsettled and await harness.tool_executor.drain(0.1) == ()
-            assert [row["status"] for row in budget_db.receipts("tool_calls")] == ["returned"]
-            assert budget_db.usage()["model_calls"] == 0
+            await asyncio.wait_for(exited.wait(), 3)
+            if protect:
+                with pytest.raises(UserError) as caught:
+                    await asyncio.wait_for(owner, 3)
+                assert isinstance(caught.value.__cause__, BudgetExceeded)
+                assert [row["status"] for row in budget_db.receipts("tool_calls")] == ["cancelled"]
+                assert budget_db.usage()["tool_calls"] == 1
+                assert budget_db.usage()["model_calls"] == 0
+
+    asyncio.run(scenario())
+
+
+def test_sdk_cooperative_rejection_lets_admitted_sibling_return(budget_db, monkeypatch):
+    from open_deep_research.budget import BudgetManager
+
+    async def scenario():
+        entered, refused, release = (asyncio.Event() for _ in range(3))
+        started = threading.Event()
+
+        @business_tool(domain="web_search")
+        async def search(context: ToolContext):
+            entered.set()
+            started.set()
+            await release.wait()
+            return "evidence"
+
+        @business_tool(domain="web_search")
+        async def denied(context: ToolContext):
+            pytest.fail("The denied tool must not execute")
+
+        original_admit = BudgetManager.admit_tool
+        original_model = BudgetManager.admit_model
+        loop = asyncio.get_running_loop()
+
+        def admit(scope, workflow, executor, name, **options):
+            if name == "denied":
+                assert started.wait(3)
+                loop.call_soon_threadsafe(refused.set)
+                raise RunCancellationRequested()
+            return original_admit(scope, workflow, executor, name, **options)
+
+        def admit_model(*args):
+            if started.is_set():
+                raise RunCancellationRequested()
+            return original_model(*args)
+
+        model = ScriptedModel([[
+            function_call("search", {}, call_id="in-flight"),
+            function_call("denied", {}, call_id="denied"),
+        ]])
+        monkeypatch.setattr(BudgetManager, "admit_tool", admit)
+        monkeypatch.setattr(BudgetManager, "admit_model", admit_model)
+        runtime = _runtime(tools=[search, denied], model=model, budget_db=budget_db)
+        run = asyncio.create_task(runtime.run("task"))
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            await asyncio.wait_for(refused.wait(), 3)
+            assert not run.done()
+        finally:
+            release.set()
+        with pytest.raises(RunCancellationRequested):
+            await asyncio.wait_for(run, 3)
+        assert len(model.calls) == 1
+        assert [row["status"] for row in budget_db.receipts("tool_calls")] == ["returned"]
+        assert {key: record.status for key, record in runtime.harness.results.items()} == {
+            "in-flight": "succeeded", "denied": "cancelled",
+        }
 
     asyncio.run(scenario())
 
@@ -368,7 +447,6 @@ def test_exit_observation_cannot_replace_the_agent_failure(monkeypatch):
     with pytest.raises(BudgetExceeded) as error:
         asyncio.run(scenario())
     assert error.value is original
-    assert harness.last_settlement.succeeded
 
 
 @pytest.mark.parametrize("attempt", range(20))
@@ -403,8 +481,7 @@ def test_parallel_failing_tool_settles_every_record_terminal(attempt, budget_db)
     assert isinstance(caught.value.__cause__, BudgetExceeded)
 
     harness = runtime.harness
-    assert harness.last_settlement is not None
-    assert harness.last_settlement.succeeded
+    assert sorted(row["status"] for row in budget_db.receipts("tool_calls")) == ["cancelled", "failed"]
     assert {
         call_id: record.status for call_id, record in harness.results.items()
     } == {"call-blocked": "cancelled", "call-failing": "failed"}
@@ -462,4 +539,4 @@ def test_max_turns_is_raised_by_the_sdk_loop():
     )
     with pytest.raises(MaxTurnsExceeded):
         asyncio.run(harness.run(agent, "task", max_turns=2))
-    assert harness.last_settlement is not None
+    assert all(result.status == "succeeded" for result in harness.results.values())

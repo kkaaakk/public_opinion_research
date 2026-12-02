@@ -79,6 +79,17 @@ class BudgetManager:
         return usage
 
     @staticmethod
+    def has_unsettled_calls(db, run_id):
+        return bool(db.scalar(
+            text("""SELECT EXISTS (
+                SELECT 1 FROM por_domain.model_attempts WHERE run_id=:r AND status='admitted'
+                UNION ALL
+                SELECT 1 FROM por_domain.tool_calls WHERE run_id=:r AND status='admitted'
+            )"""),
+            {"r": run_id},
+        ))
+
+    @staticmethod
     def require_available(config, usage, resources):
         """Check the requested limits against already admitted or settled work."""
         if config.budget_enabled:
@@ -107,7 +118,7 @@ class BudgetManager:
                 require_live_execution(
                     db, scope.run_id, workflow_id, executor_id, scope.generation
                 )
-                yield db, cls._row(db, scope.run_id, lock=True)
+                yield db
         except SQLAlchemyError as exc:
             raise ExecutionControlError("Budget admission storage unavailable") from exc
 
@@ -115,10 +126,10 @@ class BudgetManager:
     def admit_model(cls, scope, workflow_id, executor_id):
         from open_deep_research.web.run_data import db_time
 
-        with cls._admission(scope, workflow_id, executor_id) as (db, row):
+        with cls._admission(scope, workflow_id, executor_id) as db:
             if scope.expires_at is not None and db_time(db) >= scope.expires_at:
                 raise ModelInvocationError("BriefApprovalExpired")
-            cls.require_available(scope.config, row, MODEL_LIMITS)
+            cls.require_available(scope.config, cls._row(db, scope.run_id, lock=True), MODEL_LIMITS)
             call_id = uuid4().hex
             db.execute(
                 text("""UPDATE por_domain.run_budget
@@ -135,10 +146,11 @@ class BudgetManager:
     @classmethod
     def admit_tool(cls, scope, workflow_id, executor_id, name, *, search, internal):
         search = search and not internal
-        with cls._admission(scope, workflow_id, executor_id) as (db, row):
+        with cls._admission(scope, workflow_id, executor_id) as db:
             if not internal:
                 cls.require_available(
-                    scope.config, row, TOOL_LIMITS if search else TOOL_LIMITS[:1]
+                    scope.config, cls._row(db, scope.run_id, lock=True),
+                    TOOL_LIMITS if search else TOOL_LIMITS[:1],
                 )
                 db.execute(
                     text("""UPDATE por_domain.run_budget
@@ -159,6 +171,12 @@ class BudgetManager:
                 },
             )
             return call_id
+
+    @classmethod
+    def admit_agent(cls, scope, workflow_id, executor_id):
+        """Check execution ownership without allocating a business tool receipt."""
+        with cls._admission(scope, workflow_id, executor_id):
+            pass
 
     @classmethod
     async def settle_model(cls, run_id, call_id, status, usage):

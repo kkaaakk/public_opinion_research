@@ -365,48 +365,109 @@ def test_owned_commit_drains_cancellation_before_return():
     asyncio.run(run())
 
 
-def test_finalizer_applies_authorization_and_waits_for_executor_cleanup(monkeypatch):
-    active = {"status": "PENDING", "cancel_requested": True}
-    cancelled = {
-        "status": "CANCELLED",
-        "cancel_requested": True,
-        "executor": "worker",
-        "completed_at": 1000,
-        "started": True,
-        "outcome": {
-            "status": "cancelled",
-            "native_status": "CANCELLED",
-            "settlement": "settled",
-            "usage": {"tool_calls": 2},
-            "error": {},
-        },
+@pytest.mark.parametrize(
+    "mode,expected,interruption,force",
+    [
+        ("finished", "completed", None, False),
+        ("poll", "completed", None, False),
+        ("failed", "failed", None, False),
+        ("queued", "cancelled", None, True),
+        ("approval", "cancelled", None, True),
+        ("clarification", "cancelled", None, True),
+        ("cooperative", "cancelled", None, False),
+        ("late-cancel", "completed", None, False),
+        ("force", "cancelled", None, True),
+        ("unconfirmed", "interrupted", "unconfirmed_exit", False),
+        ("unsettled", "interrupted", "unsettled_calls", False),
+    ],
+)
+def test_lifecycle_waits_for_native_status_and_receipts(
+    monkeypatch, mode, expected, interruption, force,
+):
+    base = {
+        "status": "PENDING", "cancel_requested": False, "executor": "worker",
+        "started": True, "phase": "research", "pending": False,
     }
-    completion = AsyncMock(side_effect=[active, cancelled, cancelled])
-    apply_retry = AsyncMock()
+    cancelled = dict(base, status="CANCELLED", cancel_requested=True)
+    success = dict(base, status="SUCCESS")
+    finished = {"command": "finished", "generation": 1, "executor": "worker"}
+    stale = dict(finished, generation=0)
+    wrong_executor = dict(finished, executor="previous-worker")
+    cancelling = dict(base, cancel_requested=True)
+    scenarios = {
+        "finished": [(finished, base), (None, success)],
+        "poll": [(None, base), (None, success)],
+        "failed": [(finished, dict(base, status="ERROR"))],
+        "queued": [
+            ("cancel", dict(cancelling, status="ENQUEUED", started=False)),
+            (None, dict(cancelled, started=False)),
+        ],
+        "approval": [
+            ("cancel", dict(cancelling, phase="awaiting_approval")),
+            (stale, cancelled), (wrong_executor, cancelled), (finished, cancelled),
+        ],
+        "clarification": [
+            (None, dict(cancelling, phase="awaiting_clarification")),
+            (finished, cancelled),
+        ],
+        "cooperative": [("cancel", cancelling), (finished, dict(success, cancel_requested=True))],
+        "late-cancel": [("cancel", dict(success, cancel_requested=True))],
+        "force": [("cancel", cancelling), (None, cancelling), (finished, cancelled)],
+        "unconfirmed": [(wrong_executor, cancelled), (stale, cancelled)],
+        "unsettled": [
+            (finished, dict(success, pending=True)), (None, dict(success, pending=True)),
+        ],
+    }
+    signals, observations = zip(*scenarios[mode])
+    completion = AsyncMock(side_effect=observations)
+    apply_retry = AsyncMock(return_value="applied")
     cancel = AsyncMock()
-    recv = AsyncMock(return_value={"settled_by": "worker"})
+    wake = AsyncMock()
+    recv = AsyncMock(side_effect=signals)
     publish = AsyncMock()
+    result = {
+        "status": expected,
+        "settlement": "unresolved" if interruption else "settled",
+        "usage": {"tool_calls": 2, "usage_complete": False},
+        "error": {"kind": interruption} if interruption else {},
+        "current_step": "manager_research",
+    }
+    snapshot = AsyncMock(return_value=result)
+    set_event = AsyncMock()
     monkeypatch.setattr(dbos_workflow, "apply_retry", apply_retry)
     monkeypatch.setattr(dbos_workflow, "completion_facts", completion)
-    monkeypatch.setattr(dbos_workflow, "clock", AsyncMock(return_value=2))
+    times = [0, 1, 2, 3] if mode == "approval" else [0, 70, 71, 72]
+    monkeypatch.setattr(dbos_workflow, "clock", AsyncMock(side_effect=times))
     monkeypatch.setattr(dbos_workflow, "run_generation", lambda _: 1)
+    monkeypatch.setattr(dbos_workflow, "lifecycle_outcome", snapshot)
     monkeypatch.setattr(dbos_workflow, "send_event", publish)
     monkeypatch.setattr(dbos_workflow.DBOS, "cancel_workflow_async", cancel)
+    monkeypatch.setattr(dbos_workflow.DBOS, "send_async", wake)
     monkeypatch.setattr(dbos_workflow.DBOS, "recv_async", recv)
+    monkeypatch.setattr(dbos_workflow.DBOS, "set_event_async", set_event)
 
     target = {"workflow_id": "run", "start_step": 6}
-    asyncio.run(unwrap(dbos_workflow.finalize_workflow)("run", 1, target))
+    asyncio.run(unwrap(dbos_workflow.lifecycle_workflow)("run", 1, target))
 
     apply_retry.assert_awaited_once_with("run", 1, target)
-    cancel.assert_awaited_once_with("run")
-    recv.assert_awaited_once_with("finalize", timeout_seconds=1)
-    assert completion.await_count == 3
-    assert publish.await_count == 1
+    assert cancel.await_count == int(force)
+    if mode in {"approval", "clarification"}:
+        wake.assert_awaited_once_with("run", "cancel", topic=mode)
+    else:
+        wake.assert_not_awaited()
+    assert completion.await_count == len(signals)
+    assert [call.args for call in recv.await_args_list] == [("lifecycle",)] * len(signals)
+    assert recv.await_args_list[0].kwargs == {"timeout_seconds": 30}
+    if len(signals) > 1:
+        assert recv.await_args_list[1].kwargs == {"timeout_seconds": 30 if mode == "poll" else 1}
+    snapshot.assert_awaited_once_with("run", observations[-1]["status"], interruption, "applied")
+    set_event.assert_awaited_once_with("outcome", result)
     args, kwargs = publish.await_args
     assert args == ("run", "_terminal")
-    assert kwargs["generation"] == 1 and kwargs["close"]
-    assert kwargs["frames"][0]["usage"]["tool_calls"] == 2
-    assert kwargs["frames"][-1] == {"type": "done", "status": "cancelled"}
+    assert publish.await_count == 1 and kwargs["generation"] == 1
+    assert kwargs["close"] is (expected != "failed")
+    assert kwargs["frames"][0]["usage"] == result["usage"]
+    assert kwargs["frames"][-1] == {"type": "done", "status": expected}
 
 
 def test_native_production_chain_does_not_import_old_execution_or_experimental_runner():

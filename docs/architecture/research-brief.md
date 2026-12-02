@@ -20,7 +20,7 @@ flowchart TD
   B -->|approve current version| M["Lock Brief and start Manager"]
   M --> A["Evidence collection, Review and approved report"]
   A --> R["Bounded report and native Event"]
-  R --> F["por.finalize → por.events"]
+  R --> F["por.lifecycle → por.events"]
 ~~~
 
 The root retains the Business Queue slot during human interaction on the
@@ -79,7 +79,7 @@ must have empty answers. Unknown information stays unspecified. Each challenge
 gets its own `RUN_APPROVAL_SECONDS` deadline. Brief approval gets a separate
 deadline and its edits keep that deadline. The default is up to 24 hours per
 interaction. Expiry settles as cancelled. `RUN_TIMEOUT_SECONDS` applies to the
-Manager research stage. The Finalizer consumes persisted cancellation intent.
+Manager research stage. Lifecycle consumes persisted cancellation intent.
 
 `POST .../approval` accepts `{version, decision}` and retains the `plan_version` input
 alias for existing callers. An `edit` supplies `brief_md` and publishes a new version
@@ -194,7 +194,7 @@ feedback. It combines analysis, risk assessment and response strategy in Markdow
 
 The Manager reads the candidate and returns its structured final decision.
 The root checks the approval, evidence version, Review and report structure
-before publishing. The Finalizer applies authorized recovery on the original
+before publishing. Lifecycle applies authorized recovery on the original
 Run ID and the relay retains its Stream. [Research and delivery](agent-loop.md#研究复核与终稿)
 
 ## Deployment and rollback

@@ -20,7 +20,7 @@ from open_deep_research.models.providers import parse_model_ref, sdk_api_for
 from open_deep_research.workflow.dbos_config import native_client
 from open_deep_research.workflow.execution import stage_context
 
-SDK_RUNTIME_VERSION = "sdk-manager-v7"
+SDK_RUNTIME_VERSION = "sdk-manager-v8"
 
 
 class MeteredModel(Model):
@@ -110,8 +110,8 @@ class MeteredModel(Model):
             handle = await client.retrieve_workflow_async(DBOS.workflow_id)
             await client.wait_first_async([handle])
 
-        # The official runner's model Step is not preemptible in 0.3.0.
-        # Keep its checkpoint and use DBOS's terminal wait for provider cancellation.
+        # DBOSRunner 0.3.0 uses a non-preemptible model Step. Only a native stop
+        # can wake this watcher. Persisted cooperative cancellation gates admission.
         response = asyncio.create_task(self.model.get_response(*args, **kwargs))
         stop = asyncio.create_task(wait_for_native_stop())
         try:

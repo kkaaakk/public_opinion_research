@@ -93,7 +93,7 @@ def test_clarification_same_run_keeps_queue_admission_and_resumes(
     assert c.calls == {"public_signal": 1, "internal_knowledge": 1}
     assert {
         wf.name for wf in c.client.client.list_workflows(workflow_id_prefix=run["run_id"])
-    } == {"por.run", "por.events", "por.finalize"}
+    } == {"por.run", "por.events", "por.lifecycle"}
 
 
 def waiting_for_round(case, run, number):
@@ -507,7 +507,7 @@ def test_native_revision_admission_race(
         assert done["status"] == "completed" and done["plan"]["locked"]
         assert len(c.revision_requests) == (2 if first_fails else 1)
         assert {wf.name for wf in native_client().list_workflows(workflow_id_prefix=run_id)} == {
-            "por.run", "por.events", "por.finalize",
+            "por.run", "por.events", "por.lifecycle",
         }
 
 
@@ -604,10 +604,18 @@ def test_revision_failure_keeps_old_version_and_compaction_bills_once(
 @pytest.mark.parametrize("pg_database", [{"RUN_APPROVAL_SECONDS": 5}], indirect=True)
 @pytest.mark.parametrize("mode", ["running", "cancel"])
 def test_revision_cannot_publish_after_expiry_or_cancel(native_case, mode):
-    c = native_case
+    from threading import Event
 
-    async def blocked(_):
-        await asyncio.Event().wait()
+    from open_deep_research.workflow.brief import BriefRevision
+
+    c = native_case
+    release = Event()
+
+    async def blocked(data):
+        if mode == "running":
+            await asyncio.Event().wait()
+        assert await asyncio.to_thread(release.wait, 15)
+        return BriefRevision(brief_md=data["current_brief"] + "\n\n## Competitors\nAdd competitor scope.")
 
     c.revision_response = blocked
     run = c.create(approval=True)
@@ -617,8 +625,12 @@ def test_revision_cannot_publish_after_expiry_or_cancel(native_case, mode):
     c.wait(
         run, lambda r: r["plan"]["ai_revision"]["pending"] and bool(c.revision_requests)
     )
-    if mode == "cancel":
-        c.client.cancel(run_id, "alice")
+    try:
+        if mode == "cancel":
+            pending = c.client.cancel(run_id, "alice")
+            assert pending["status"] == "cancelling" and pending["native_status"] == "PENDING"
+    finally:
+        release.set()
     done = c.wait(run, lambda r: r["events_complete"])
     assert done["status"] == "cancelled" and done["settlement"] == "settled"
     assert (
@@ -629,7 +641,7 @@ def test_revision_cannot_publish_after_expiry_or_cancel(native_case, mode):
         done["plan"]["ai_revision"]["used"] == 0
         and not done["plan"]["ai_revision"]["pending"]
     )
-    assert c.client.native(run_id).status == ("CANCELLED" if mode == "cancel" else "SUCCESS")
+    assert c.client.native(run_id).status == "SUCCESS"
     if mode == "running":
         assert c.client.client.get_event(run_id, "approval_end", 0) == "expired"
     assert not c.models and not c.calls and not holds_business_slot(run_id)

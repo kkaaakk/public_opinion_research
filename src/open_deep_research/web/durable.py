@@ -38,10 +38,10 @@ from open_deep_research.web.run_data import (
     db_time,
     digest,
     dumps,
-    finalizer_id,
     historical_call_usage,
     initial_budget,
     legacy_projection,
+    lifecycle_id,
     loads,
     public_payload,
     publish_event,
@@ -61,7 +61,7 @@ from open_deep_research.workflow.dbos_config import (
     APP,
     BUSINESS,
     CONTROL,
-    FINALIZE,
+    LIFECYCLE,
     MANAGER_JOURNAL_VERSIONS,
     REPORT_AGENT_JOURNAL_VERSIONS,
     RUN_BUDGET_VERSIONS,
@@ -258,30 +258,41 @@ class RunClient:
             if self._retry_pending(run_id, generation):
                 raise RunConflict("A research retry is pending.")
 
-    def _retry_receipt(self, run_id, generation):
+    def _lifecycle_outcome(self, run_id, generation):
+        return self.client.get_event(lifecycle_id(run_id, generation), "outcome", 0)
+
+    def _retry_receipt(self, run_id, generation, *, historical=False):
         if not generation:
             return {"generation": 0}
         receipt = self.client.get_event(
-            finalizer_id(run_id, generation), "retry_applied", timeout_seconds=0
+            lifecycle_id(run_id, generation, historical=historical),
+            "retry_applied", timeout_seconds=0,
         )
         if receipt is not None:
             return receipt
+        if not historical:
+            return {"generation": 0}
         # Previous releases delivered all recovery generations in one Workflow.
         receipt = self.client.get_event(
-            finalizer_id(run_id), "retry_applied", timeout_seconds=0
+            lifecycle_id(run_id, historical=True), "retry_applied", timeout_seconds=0
         )
         return receipt if isinstance(receipt, dict) else {"generation": receipt or 0}
 
-    def _retry_pending(self, run_id, generation, applied=None):
-        applied = applied or self._retry_receipt(run_id, generation)
+    def _retry_pending(self, run_id, generation, applied=None, *, historical=None):
+        if not generation:
+            return False
+        if historical is None:
+            historical = self.native(run_id).app_version != VERSION
+        applied = applied or self._retry_receipt(run_id, generation, historical=historical)
         if generation <= applied["generation"]:
             return False
-        # A stopped Finalizer cannot still apply an older grant.
-        current, legacy = finalizer_id(run_id, generation), finalizer_id(run_id)
+        current = lifecycle_id(run_id, generation, historical=historical)
+        legacy = lifecycle_id(run_id, historical=True)
         workflows = {
             wf.workflow_id: wf.status
             for wf in self.client.list_workflows(
-                workflow_ids=[current, legacy], load_input=False, load_output=False
+                workflow_ids=[current, legacy] if historical else [current],
+                load_input=False, load_output=False,
             )
         }
         return workflows.get(current, workflows.get(legacy)) in ACTIVE
@@ -387,17 +398,17 @@ class RunClient:
                         ],
                     )
                 with correlation(run_id=run_id), business_span("run_submit"):
-                    for suffix, name, queue in [
-                        (":events", "por.events", CONTROL),
-                        ("", "por.run", BUSINESS),
-                        (":finalize", "por.finalize", FINALIZE),
+                    for workflow_id, name, queue in [
+                        (run_id + ":events", "por.events", CONTROL),
+                        (run_id, "por.run", BUSINESS),
+                        (lifecycle_id(run_id), "por.lifecycle", LIFECYCLE),
                     ]:
                         self.client.enqueue_in_transaction(
                             db,
                             {
                                 "workflow_name": name,
                                 "queue_name": queue,
-                                "workflow_id": run_id + suffix,
+                                "workflow_id": workflow_id,
                                 "app_version": VERSION,
                                 "authenticated_user": owner,
                                 **({"queue_partition_key": owner} if queue == BUSINESS else {}),
@@ -684,9 +695,13 @@ class RunClient:
             old = self.client.get_event(run_id + ":events", "projection", 0) or {}
         with self.engine.connect() as db:
             generation = retry_generation(db, run_id)
+            confirmed = self._lifecycle_outcome(run_id, generation) if version == VERSION else None
             historical_unsettled = False
             pending_usage = False
-            if version in RUN_BUDGET_VERSIONS:
+            if confirmed:
+                usage = confirmed["usage"]
+                complete = usage["usage_complete"]
+            elif version in RUN_BUDGET_VERSIONS:
                 usage = BudgetManager.get_usage(db, run_id)
                 complete = usage["usage_complete"]
             elif version in DOMAIN_LEDGER_VERSIONS:
@@ -707,10 +722,10 @@ class RunClient:
                 )
             )
 
-        applied = self._retry_receipt(run_id, generation)
+        applied = self._retry_receipt(run_id, generation, historical=version != VERSION)
         errors = (
             stage_errors(self.client, run_id, version)
-            if version in NATIVE_RESULT_VERSIONS and terminal
+            if version != VERSION and version in NATIVE_RESULT_VERSIONS and terminal
             else [old["error"]]
             if old.get("error")
             else []
@@ -721,9 +736,9 @@ class RunClient:
         if version != VERSION:
             error.pop("model_reserve", None)
         unsettled = bool(error.pop("unsettled", False)) or historical_unsettled
-        if manager_journal and native.status == "CANCELLED":
+        if version != VERSION and manager_journal and native.status == "CANCELLED":
             unsettled |= bool(self.client.get_event(
-                finalizer_id(run_id, generation), "unconfirmed_exit", 0
+                lifecycle_id(run_id, generation, historical=True), "unconfirmed_exit", 0
             ))
         historic_interruption = (
             terminal and version != VERSION
@@ -740,7 +755,7 @@ class RunClient:
             "ERROR": "failed",
             "CANCELLED": "cancelled",
         }.get(native.status, "interrupted")
-        if native.status == "SUCCESS" and self.client.get_event(
+        if version != VERSION and native.status == "SUCCESS" and self.client.get_event(
             run_id, "approval_end", 0
         ) in {"reject", "expired"}:
             status = "cancelled"
@@ -761,6 +776,12 @@ class RunClient:
             error["usage_complete"] = (
                 complete and not unresolved if legacy_settlement else complete
             )
+        if confirmed:
+            status, settlement, error = confirmed["status"], confirmed["settlement"], confirmed["error"]
+        elif version == VERSION and (terminal or req["cancel_requested"]):
+            if terminal:
+                status = "cancelling" if req["cancel_requested"] or native.status == "CANCELLED" else "running"
+            settlement, error = "pending", {}
 
         view = (
             stage_results(self.client, run_id, version)
@@ -779,7 +800,7 @@ class RunClient:
             if not complete:
                 usage["usage_complete"] = False
         settled_at = native.completed_at or native.updated_at or 0
-        retry_requested = self._retry_pending(run_id, generation, applied)
+        retry_requested = self._retry_pending(run_id, generation, applied, historical=version != VERSION)
         if retry_requested and native.status == "ERROR" and not req["cancel_requested"]:
             status = "running" if view["current_step"] else "queued"
         return dict(
@@ -791,7 +812,7 @@ class RunClient:
             error=error,
             current_step=""
             if status == "completed"
-            else view["current_step"] or error.get("step", ""),
+            else (confirmed or {}).get("current_step") or view["current_step"] or error.get("step", ""),
             owner=req["owner"],
             research_session_id=req["session"],
             generation=generation,
@@ -865,7 +886,7 @@ class RunClient:
             and not (same_generation and delivery.get("terminal"))
         ):
             result.update(status="cancelling", settlement="pending")
-        if result["status"] == "running" and phase in HUMAN_PHASES:
+        if result["status"] == "running" and native.status == "PENDING" and phase in HUMAN_PHASES:
             result["status"] = phase
         clarification = None
         can_approve = False
@@ -893,8 +914,9 @@ class RunClient:
             approval_required=version in MANAGER_JOURNAL_VERSIONS or bool(config.get("allow_plan_feedback")),
             can_approve=can_approve,
             can_clarify=native.app_version == VERSION and clarification is not None,
-            can_cancel=(native.app_version == VERSION or result["retry_requested"])
+            can_cancel=native.app_version == VERSION
             and not req["cancel_requested"]
+            and result["status"] not in TERMINAL
             and (native.status not in NATIVE_TERMINAL or result["retry_requested"]),
             enabled_roles=[
                 *(config.get("enabled_business_agents") or []),
@@ -1163,22 +1185,23 @@ class RunClient:
             req = read_request(run_id, owner, db=db, lock=True)
             native = self.native(run_id)
             generation = retry_generation(db, run_id)
-            recovering = self._retry_pending(run_id, generation)
+            recovering = self._retry_pending(run_id, generation, historical=native.app_version != VERSION)
             if not req["cancel_requested"] and (
                 native.status not in NATIVE_TERMINAL or recovering
             ):
-                if native.app_version != VERSION and not recovering:
+                if native.app_version != VERSION:
                     raise RunConflict("Cancel using the original application release")
-                db.execute(
-                    text(
-                        "UPDATE por_domain.requests SET cancel_requested=true WHERE id=:id"
-                    ),
-                    {"id": run_id},
-                )
-                self.client.send_in_transaction(
-                    db, finalizer_id(run_id, generation), "cancel",
-                    topic="finalize", idempotency_key=f"{run_id}:cancel:{generation}",
-                )
+                if not self._lifecycle_outcome(run_id, generation):
+                    db.execute(
+                        text(
+                            "UPDATE por_domain.requests SET cancel_requested=true WHERE id=:id"
+                        ),
+                        {"id": run_id},
+                    )
+                    self.client.send_in_transaction(
+                        db, lifecycle_id(run_id, generation), "cancel",
+                        topic="lifecycle", idempotency_key=f"{run_id}:cancel:{generation}",
+                    )
         return self.get(run_id, owner)
 
     def _retry_plan(self, db, req, native, generation, *, lock_budget=False):
@@ -1192,8 +1215,14 @@ class RunClient:
         if native.app_version != VERSION:
             raise RunConflict("This release cannot rewind the native journal")
         run_id = req["id"]
-        if self._retry_pending(run_id, generation):
+        if self._retry_pending(run_id, generation, historical=False):
             raise RunConflict("A recovery request is already pending")
+        confirmed = self._lifecycle_outcome(run_id, generation)
+        if not confirmed or confirmed["status"] != "failed":
+            raise RunConflict("Recovery requires a confirmed failed Run")
+        delivery = self._delivery(run_id, VERSION)
+        if delivery["generation"] != generation or not delivery.get("terminal"):
+            raise RunConflict("The previous Run outcome is still being delivered")
         target = failure_target(native)
         check_retry_budget(db, req, target, lock=lock_budget)
         self._admit(db, req["owner"], req["session"], excluding=run_id)
@@ -1239,9 +1268,9 @@ class RunClient:
                 self.client.enqueue_in_transaction(
                     db,
                     {
-                        "workflow_name": "por.finalize",
-                        "queue_name": FINALIZE,
-                        "workflow_id": finalizer_id(run_id, generation),
+                        "workflow_name": "por.lifecycle",
+                        "queue_name": LIFECYCLE,
+                        "workflow_id": lifecycle_id(run_id, generation),
                         "app_version": VERSION,
                         "authenticated_user": owner,
                     },

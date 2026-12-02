@@ -296,8 +296,9 @@ def retry_generation(db, run_id):
     )
 
 
-def finalizer_id(run_id, generation=0):
-    return f"{run_id}:finalize:{generation}" if generation else run_id + ":finalize"
+def lifecycle_id(run_id, generation=0, *, historical=False):
+    suffix = "finalize" if historical else "lifecycle"
+    return f"{run_id}:{suffix}:{generation}" if generation else f"{run_id}:{suffix}"
 
 
 def result_budget(result):

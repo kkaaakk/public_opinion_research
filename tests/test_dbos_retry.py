@@ -195,9 +195,9 @@ def test_old_retry_key_never_grants_a_later_failure_and_new_key_can_retry(
             (stale, dict(stale, generation=2), dict(stale, key="forged"))
         ):
             case.client.client.send(
-                run["run_id"] + ":finalize",
+                run["run_id"] + ":lifecycle",
                 cmd,
-                topic="retry",
+                topic="lifecycle",
                 idempotency_key="stale-" + str(i),
             )
         with pytest.raises(RunConflict):

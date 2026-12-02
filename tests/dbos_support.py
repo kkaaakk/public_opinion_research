@@ -187,6 +187,12 @@ class NativeCase:
         self.mode = mode
         from manager_sdk_support import install_sdk
 
+        from open_deep_research.workflow import dbos_workflow
+
+        if mode == "cancel":
+            # The fixture provider deliberately never returns in this mode.
+            patch.setattr(dbos_workflow, "SETTLEMENT_GRACE_SECONDS", 2)
+
         self.plan_prompts = []
         self.revision_requests = []
         self.revision_response = None
@@ -246,7 +252,7 @@ class NativeCase:
         raise AssertionError(
             "Native workflow timed out: "
             + str(
-                {k: value[k] for k in ("status", "error", "current_step", "settlement")}
+                {k: value[k] for k in ("status", "native_status", "error", "current_step", "settlement")}
             )
         )
 

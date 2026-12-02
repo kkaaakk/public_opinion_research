@@ -1,6 +1,6 @@
 # 业务执行与 Agent Loop
 
-应用版本为 `por-manager-v8`，SDK Runtime 为 `sdk-manager-v7`。锁定依赖为 DBOS 3.3.0、官方 DBOSRunner 0.3.0 和 OpenAI Agents SDK 0.24.0。 [部署与恢复](dbos-deployment.md) · [第 04 轮审计](../audits/harness-simplification-round04.md)
+应用版本为 `por-manager-v9`，SDK Runtime 为 `sdk-manager-v8`。锁定依赖为 DBOS 3.3.0、官方 DBOSRunner 0.3.0 和 OpenAI Agents SDK 0.24.0。 [部署与恢复](dbos-deployment.md)
 
 ## 执行架构
 
@@ -9,7 +9,7 @@ flowchart TD
     Entry["FastAPI / por CLI"] --> Client["RunClient · DBOSClient"]
     Client --> Run
     Client --> Events["por.events · 原生 Event / Stream"]
-    Client --> Finalize["por.finalize · 取消、授权恢复与终态"]
+    Client --> Lifecycle["por.lifecycle · 终态确认、取消与授权恢复"]
     subgraph Run["por.run · por-business（owner 分区）"]
         Intake["图片理解、Plan、澄清、Brief 编辑与人工审批"]
         Manager["Manager · DBOSRunner"]
@@ -22,8 +22,8 @@ flowchart TD
     Public --> Tools["ToolExecutor · Tavily / MCP / Skills"]
     Knowledge --> RAG["ToolExecutor · RAG"]
     Run --> Events
-    Run --> Finalize
-    Finalize --> Events
+    Run -->|"finished"| Lifecycle
+    Lifecycle --> Events
     Events --> Output["Run 查询、History、SSE"]
 ~~~
 
@@ -31,7 +31,7 @@ flowchart TD
 | --- | --- |
 | `por.run` | 根据冻结请求处理图片、Plan 和人工交互，锁定获批 Brief，启动 Manager 并交付通过审核的报告。 |
 | `por.events` | 单写者按原生 offset 写入 Stream，保留取证产物索引、等待边界和代次终态。 |
-| `por.finalize` | 接收取消意图并调用原生取消，执行已授权的一次 rewind，清算后交付终态。 |
+| `por.lifecycle` | 根据原生状态、退出证据和调用账本确认终态，将结果交给事件流。处理显式取消和已授权的单代次 rewind。 |
 
 ## 研究、复核与终稿
 
@@ -45,7 +45,7 @@ Plan 的消息只用于前置规划。根以 `DBOS.recv_async` 等待 owner 与�
 
 Manager 决定何时并行取证、补研、结束取证、要求修改报告及结束运行。结束取证的 Review 可以列出未解决的问题、冲突和局限。Report Agent 综合证据，完成舆情分析、风险评估和企业响应方案。
 
-`RunState` 保存获批 Brief、按 SDK call ID 保存的完整研究产物、绑定证据版本的 Review、当前候选和最终 Manager 审核。专业工具在各自的 Context 中完成并清算。Manager 的动态 `instructions` 在 SDK 汇合后接收成功提交或重放的结果，按模型轮次、取证优先及调用 ID 依次写入。新研究成果清除旧 Review、候选和审核。同批报告按证据版本校验。Manager 通过 `get_research_result(section=markdown)` 读取候选全文。正文页可并行读取，批准前程序校验当前候选的字符区间已经全部返回。
+`RunState` 保存获批 Brief、按 SDK call ID 保存的完整研究产物、绑定证据版本的 Review、当前候选和最终 Manager 审核。专业工具在各自的 Context 中完成。Manager 的动态 `instructions` 在 SDK 汇合后接收成功提交或重放的结果，按模型轮次、取证优先及调用 ID 依次写入。新研究成果清除旧 Review、候选和审核。同批报告按证据版本校验。Manager 通过 `get_research_result(section=markdown)` 读取候选全文。正文页可并行读取，批准前程序校验当前候选的字符区间已经全部返回。
 
 SDK 正常退出后 Manager 再接收一次结果，从 `RunResult.final_output` 读取 `ManagerResult(approved, report_id, reason)`。交付需要明确批准、当前候选 ID、当前证据版本和 Review，以及实质 Markdown 段落。根在报告正文之后附上实际账本摘要。Brief 的人工审批发生在研究启动前。
 
@@ -65,11 +65,11 @@ L2 的游标绑定 SDK 输入前缀，模型看到压缩视图，Runner 保留�
 
 ## Agent 退出与状态
 
-每个专业工具从 SDK 的 `ToolContext` 安装该次调用独有的 `AgentContext` 和 Harness，退出时恢复父级上下文。`StageContext` 负责 Run、阶段和代次、配置、审批期限、负责取消的任务、输出限制及未确认退出状态。已接受成果正文属于 `RunState` 的业务判断和 `agent_memory` 的查询存储。
+每个专业工具从 SDK 的 `ToolContext` 安装该次调用独有的 `AgentContext` 和 Harness，退出时恢复父级上下文。`StageContext` 关联 Run、阶段、代次、配置、审批期限、负责取消的任务和输出上限。已接受成果由 `RunState` 判定，全文通过 `agent_memory` 查询。
 
 SDK Hooks 记录原生 Agent、模型和工具生命周期。模型完成响应提供完整轮次边界，模型开始轮次用于确定性接收成果。SDK 工具结束事件报告执行器记录的状态，SDK 用量只用于展示。
 
-Harness 退出时关闭当前调用的新准入。子调用和已进入线程的工具也能看到当前调用及其父级的关闭状态。受保护的等待允许既有工具及账本写入完成。仅被 SDK 宣布的调用记为取消。超时保留在途调用 ID，子调用把未确认退出传回父级阶段，根据此决定是否向 Finalizer 发送退出确认。专业成果只有在退出确认后才写入 `agent_memory` 并返回给父 Step。 [取消与终态](dbos-deployment.md#故障恢复和用户重试)
+模型和工具在自己的 `finally` 内写入调用状态，模型同时结算已知 Usage。工具侧的协作式拒绝完成本批回调，已准入的兄弟调用可以自然收尾。后续模型准入或 Agent 返回边界完成协作退出。SDK 0.24.0 会在工具回调抛错时取消同批调用，并可能先于回调清理返回。Harness 在异常退出时等待现有去重 Future，关闭迟到的回调和线程准入。同步工具退出保护等待已开始的线程，账本提交保护处理准入提交与任务取消的竞争。专业成果通过取消检查后写入 `agent_memory` 并返回给父 Step。 [取消与终态](dbos-deployment.md#故障恢复和用户重试)
 
 ## 持久化和恢复
 
@@ -82,6 +82,8 @@ Harness 退出时关闭当前调用的新准入。子调用和已进入线程的
 | `por_domain.agent_memory` | Run 和角色范围内的完整工具原文、研究成果和报告候选。 |
 | 业务预算 | `run_budget` 保存当前 Run 汇总。 `model_attempts` 和 `tool_calls` 保存物理调用审计及结算状态。 |
 
-DBOS 重放已提交的 Manager 输入窗口、模型回复及专业 Step。已提交输入窗口重放直接复用压缩状态。未提交的 Manager 模型调用重新执行，未提交的专业 Step 用当前任务从子 Runner 的第一轮重新执行。每次实际发出的模型请求和业务工具调用据实准入。失败尝试遗留的行需要本次调用的成功回执或 Manager 接受的成果才能查询。人工恢复由 Finalizer 在同一根 Run ID 上应用授权切点并保留 Journal 前缀。 [工具执行与预算](tools.md) · [版本与恢复](dbos-deployment.md#应用版本切换)
+图片预处理在线程中运行。它提交模型 Step 时回到所属 Workflow 的事件循环，使 DBOS 的共享线程池由原生 Executor 管理。
 
-Manager 使用 SDK 的 `manager_max_turns`。取证和报告使用 `specialist_max_turns`。所有真实 Run 模型请求，包括 L2 与工具内请求，都通过 `metered_model_response` 访问 BudgetManager。模型、业务工具及搜索次数采用硬上限，Input 和 Output Token 使用已经结算的软上限。专业 Agent Tool 和内部记忆工具免占业务工具及搜索额度。BudgetManager 拒绝准入时，控制异常经 SDK 和根 Workflow 交给 Finalizer，终态标记为 `budget_exhausted`。已通过 Manager 审核的报告由根 Workflow 读取 `run_budget` 后附上用量摘要，经原生 Event 交付。
+DBOS 重放已提交的 Manager 输入窗口、模型回复及专业 Step。已提交输入窗口重放直接复用压缩状态。未提交的 Manager 模型调用重新执行，未提交的专业 Step 用当前任务从子 Runner 的第一轮重新执行。每次实际发出的模型请求和业务工具调用据实准入。失败尝试遗留的行需要本次调用的成功回执或 Manager 接受的成果才能查询。人工恢复由 Lifecycle 在同一根 Run ID 上应用授权切点并保留 Journal 前缀。 [工具执行与预算](tools.md) · [版本与恢复](dbos-deployment.md#应用版本切换)
+
+Manager 使用 SDK 的 `manager_max_turns`。取证和报告使用 `specialist_max_turns`。所有真实 Run 模型请求，包括 L2 与工具内请求，都通过 `metered_model_response` 访问 BudgetManager。模型、业务工具及搜索次数采用硬上限，Input 和 Output Token 使用已经结算的软上限。专业 Agent Tool 和内部记忆工具检查取消及现行执行权，免占业务工具及搜索额度。根记录预算耗尽错误，Lifecycle 确认终态。已通过 Manager 审核的报告由根 Workflow 读取 `run_budget` 后附上用量摘要，报告交付事务与取消事务使用同一请求行锁。

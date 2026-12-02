@@ -1,4 +1,4 @@
-"""Own parallel tasks until every child has returned or completed its cleanup."""
+"""Run execution identity, admission and cancellation-safe writes."""
 
 from __future__ import annotations
 
@@ -37,9 +37,37 @@ class ExecutionControlError(RuntimeError):
     """Abort SDK execution when the application cannot continue safely."""
 
 
+class RunCancellationRequested(ExecutionControlError):
+    """The Run reached a cooperative cancellation boundary."""
+
+
+def require_no_cancellation(request):
+    if request["cancel_requested"]:
+        raise RunCancellationRequested("Cancellation requested")
+
+
+async def check_cancellation(run_id):
+    def check():
+        request = read_request(run_id)
+        if not request["cancel_requested"]:
+            return
+        from open_deep_research.workflow.transactions import report_delivery_committed
+
+        # Replay can revisit a live cancellation check in the committed prefix.
+        with domain_engine().connect() as db:
+            if not report_delivery_committed(db, run_id):
+                require_no_cancellation(request)
+
+    await asyncio.to_thread(check)
+
+
+def stage_execution_id(stage_id, generation):
+    return digest((stage_id, generation))
+
+
 @contextmanager
 def agent_execution(is_closing: Callable[[], bool]):
-    """Keep the live admission check visible to SDK tasks and owned threads."""
+    """Fence late SDK callbacks and worker threads after local Runner exit."""
     parent = _agent_closing.get()
     token = _agent_closing.set(is_closing if parent is None else lambda: is_closing() or parent())
     try:
@@ -85,6 +113,7 @@ def is_cancellation(error):
             asyncio.CancelledError,
             dbos_error.DBOSWorkflowCancelledError,
             dbos_error.DBOSAwaitedWorkflowCancelledError,
+            RunCancellationRequested,
         ),
     )
 
@@ -133,6 +162,9 @@ def persisted_control_error(error):
     """Recover the POR control error that the SDK may have wrapped."""
     causes = list(error_chain(error))
     for cause in causes:
+        if isinstance(cause, RunCancellationRequested):
+            return cause
+    for cause in causes:
         if isinstance(cause, BudgetExceeded):
             return cause
     for cause in causes:
@@ -148,6 +180,8 @@ def failure_kind(error):
     from open_deep_research.llm.errors import ModelInvocationError
 
     control = persisted_control_error(error)
+    if isinstance(control, RunCancellationRequested):
+        return "cancelled"
     if isinstance(control, BudgetExceeded):
         return "budget_exhausted"
     if control is not None:
@@ -225,7 +259,6 @@ class StageContext:
     expires_at: float | None = None
     owner_task: asyncio.Task | None = None
     max_model_output_tokens: int | None = None
-    unsettled: bool = False
 
     def for_tool(self, name, call_id):
         return replace(
@@ -236,7 +269,7 @@ class StageContext:
 
     @property
     def execution_id(self):
-        return digest((self.stage_id, self.generation))
+        return stage_execution_id(self.stage_id, self.generation)
 
     def observation_id(self, kind, payload):
         """Name one observation by the business facts it reports.
@@ -293,8 +326,7 @@ def require_live_execution(db, run_id, workflow_id, executor_id, generation):
         request = read_request(run_id, db=db, lock=True)
     except RunNotFound as exc:
         raise ExecutionControlError("Run no longer owns execution") from exc
-    if request["cancel_requested"]:
-        raise dbos_error.DBOSWorkflowCancelledError("Cancellation requested")
+    require_no_cancellation(request)
     if retry_generation(db, run_id) != generation:
         raise ExecutionControlError("Run generation no longer owns execution")
     workflows = native_client().list_workflows(

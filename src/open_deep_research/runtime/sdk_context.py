@@ -2,10 +2,7 @@
 
 The SDK owns the agent loop and ToolExecutor owns the durable tool lifecycle.
 This harness records the tool results the executor hands back, keeps the native
-protocol pairing intact, checkpoints bounded history compaction, and drains the
-tool calls it observed when the invocation exits. Exit settlement is ordinary
-in-process business handling: it is not a DBOS Step, and its record of which
-observed calls were still live is not restored by a replay.
+protocol pairing intact, and checkpoints bounded history compaction.
 """
 
 from __future__ import annotations
@@ -49,7 +46,6 @@ from open_deep_research.workflow.execution import (
     ExecutionControlError,
     agent_execution,
     agent_is_closing,
-    finish_owned,
     is_cancellation,
     is_execution_control_failure,
     native_step_available,
@@ -126,23 +122,9 @@ class ObservedToolResult:
 
 
 @dataclass(frozen=True)
-class SpecialistSettlement:
+class SpecialistResult:
     artifact: dict
     model_output: str
-
-
-@dataclass(frozen=True)
-class BatchSettlement:
-    """Report live tool calls without claiming durable execution."""
-
-    reason: str
-    in_flight_call_ids: tuple[str, ...]
-    error_type: str | None = None
-
-    @property
-    def succeeded(self) -> bool:
-        """Return whether every observed tool call reached a terminal state."""
-        return not (self.in_flight_call_ids or self.error_type)
 
 
 @dataclass(frozen=True)
@@ -248,7 +230,7 @@ class SDKContextHooks(RunHooks[AgentContext]):
     async def on_agent_end(
         self, context: RunContextWrapper[AgentContext], agent: Agent[Any], output: Any
     ) -> None:
-        """Observe final output; exit settlement remains the caller's responsibility."""
+        """Observe the Agent's final output."""
         harness = context.context.harness
         await harness._observe(
             "agent_completed",
@@ -279,12 +261,9 @@ class SDKContextHarness:
         task_id: str,
         config: Configuration | None = None,
         runtime_config: Mapping[str, Any] | None = None,
-        settlement_timeout: float = 30.0,
         attempt_id: str | None = None,
     ) -> None:
         """Configure one run-local collector for this role invocation."""
-        if settlement_timeout <= 0:
-            raise ValueError("Settlement timeout must be positive.")
         self.role = str(role)
         self.task_id = str(task_id)
         self.sdk_run_id = (
@@ -294,7 +273,6 @@ class SDKContextHarness:
         )
         if attempt_id is not None:
             self.sdk_run_id += f":{attempt_id}"
-        self.settlement_timeout = settlement_timeout
         self.config = config
         self.runtime_config = runtime_config
         self.results: dict[str, ObservedToolResult] = {}
@@ -303,7 +281,6 @@ class SDKContextHarness:
         self.accepted_artifacts: dict[str, tuple[str, tuple[str, ...]]] = {}
         self.protected_tool_call_id: str | None = None
         self.model_turn = 0
-        self.last_settlement: BatchSettlement | None = None
         self._response_starts: list[str] = []
         self.history_summary: dict | None = None
         self._summary_failed_at: int | None = None
@@ -690,52 +667,6 @@ class SDKContextHarness:
             )
         return current
 
-    async def settle(self, reason: str) -> BatchSettlement:
-        """Stop admission and wait for bounded cleanup through caller cancellation."""
-        self._closing = True
-        settlement, cancellation = await finish_owned(
-            asyncio.create_task(self._drain_tools(reason))
-        )
-        if cancellation is not None:
-            self.last_settlement = replace(settlement, reason="cancelled")
-            raise cancellation
-        return settlement
-
-    async def _drain_tools(self, reason: str) -> BatchSettlement:
-        live = ()
-        failure = None
-        try:
-            if self.tool_executor is not None:
-                live = await self.tool_executor.drain(self.settlement_timeout)
-        except BaseException as exc:
-            failure = exc
-        unexecuted = sum(record.cancel_uninvoked() for record in self.results.values())
-        running = (record.tool_call_id for record in self.results.values() if record.status == "running")
-        settlement = BatchSettlement(
-            reason=reason,
-            in_flight_call_ids=tuple(dict.fromkeys((*live, *running))),
-            error_type=type(failure).__name__ if failure else "ToolDrainTimeout" if live else None,
-        )
-        self.last_settlement = settlement
-        if not settlement.succeeded and (scope := stage_context.get()):
-            scope.unsettled = True
-        try:
-            await self._observe(
-                "harness",
-                stage="settlement",
-                reason=reason,
-                status="settled" if settlement.succeeded else "unresolved",
-                in_flight_calls=len(settlement.in_flight_call_ids),
-                unexecuted_calls=unexecuted,
-                error_type=settlement.error_type,
-            )
-        finally:
-            if failure is not None and (
-                not isinstance(failure, Exception) or is_execution_control_failure(failure)
-            ):
-                raise failure
-        return settlement
-
     @observed("sdk_invocation")
     async def run(
         self,
@@ -745,7 +676,7 @@ class SDKContextHarness:
         run_config: RunConfig | None = None,
         max_turns: int = 10,
     ) -> RunResult:
-        """Delegate one invocation to Runner and explicitly settle every exit path."""
+        """Delegate one invocation to the native SDK Runner."""
         if agent.handoffs:
             raise ValueError("Each invocation requires a single role without handoffs.")
         if any(
@@ -782,7 +713,7 @@ class SDKContextHarness:
 
     @asynccontextmanager
     async def invocation(self):
-        """Own one SDK invocation's correlation and bounded exit settlement."""
+        """Bind one invocation's context and contain detached SDK callbacks."""
         if self._started:
             raise ValueError("Create a fresh harness for each SDK invocation.")
         self._started = True
@@ -792,30 +723,19 @@ class SDKContextHarness:
             task_id=self.task_id,
             invocation_id=self.sdk_run_id,
         ):
-            failure = None
             try:
                 yield
-            except BaseException as exc:
-                failure = exc
+            except BaseException as failure:
+                self._closing = True
+                # SDK 0.24 can raise before cancelled sibling callbacks exit.
+                if self.tool_executor is not None:
+                    await self.tool_executor.wait_for_active_calls()
+                await self._observe_failure(failure)
                 raise
             finally:
-                reason = "completed"
-                if failure is not None:
-                    reason = "cancelled" if is_cancellation(failure) else "exception"
-                try:
-                    if not (await self.settle(reason)).succeeded:
-                        raise ExecutionControlError("Unsettled SDK tool results")
-                except BaseException as cleanup_error:
-                    if failure is None:
-                        failure = cleanup_error
-                        raise
-                    if hasattr(failure, "add_note"):
-                        failure.add_note(
-                            f"Context settlement interrupted: {type(cleanup_error).__name__}"
-                        )
-                finally:
-                    if failure is not None:
-                        await self._observe_failure(failure)
+                self._closing = True
+                for record in self.results.values():
+                    record.cancel_uninvoked()
 
     async def _observe_failure(self, failure: BaseException) -> None:
         reason = "cancelled" if is_cancellation(failure) else "exception"
@@ -834,7 +754,6 @@ class SDKContextHarness:
 
 
 __all__ = [
-    "BatchSettlement",
     "ObservedToolResult",
     "SDKContextHarness",
     "SDKContextLimitExceeded",

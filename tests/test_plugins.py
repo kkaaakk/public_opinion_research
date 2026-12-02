@@ -18,13 +18,14 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from agents import function_tool
+from agents.exceptions import UserError
 from agents.testing import ModelStep, ScriptedModel, assistant_message, function_call
 from agents.tool_context import ToolContext
 from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
 from test_sdk_runtime import TOKENS, _runtime
 
 import open_deep_research.tools.plugins as plugin_loader
-from open_deep_research.budget import BudgetManager
+from open_deep_research.budget import BudgetExceeded, BudgetManager
 from open_deep_research.config_file import SMOKE_CONFIG_FILE
 from open_deep_research.configuration import Configuration
 from open_deep_research.mcp import tools as mcp_tools_module
@@ -981,7 +982,6 @@ def test_heimao_and_qichacha_share_tool_ledger_and_saved_originals(
 
     def recover(call):
         visible = outputs(call)
-        assert "Budget guard skipped" in visible["over-budget"]
         reference = json.loads(visible["risk"])
         assert reference["offloaded"] and risk_url in reference["source_urls"]
         return [
@@ -1000,7 +1000,7 @@ def test_heimao_and_qichacha_share_tool_ledger_and_saved_originals(
         assert page["call_id"] == "risk" and page["tool_name"] == risk_name
         original = memory["fixture-run", "public_signal", page["result_ref"]]["output"]
         assert page["content"] == original[:200]
-        return [assistant_message("Fixture evidence retrieved.")]
+        return [function_call(company_name, company_args, call_id="over-budget")]
 
     actor_args = {
         "mode": "complaints",
@@ -1033,7 +1033,6 @@ def test_heimao_and_qichacha_share_tool_ledger_and_saved_originals(
             ],
             [function_call(company_name, company_args, call_id="company")],
             [function_call(risk_name, risk_args, call_id="risk")],
-            [function_call(company_name, company_args, call_id="over-budget")],
             ModelStep.respond(recover),
             ModelStep.respond(finish),
         ],
@@ -1066,8 +1065,13 @@ def test_heimao_and_qichacha_share_tool_ledger_and_saved_originals(
         finally:
             stage_context.reset(token)
 
-    history = asyncio.run(run()).to_input_list()
+    with pytest.raises(UserError) as stopped:
+        asyncio.run(run())
+    assert isinstance(stopped.value.__cause__, BudgetExceeded)
+    assert stopped.value.__cause__.resource == "tool_calls"
+    history = model.calls[-1].input
     records = runtime.harness.results
+    assert records["over-budget"].status == "failed"
     for key, name in (("heimao", "social-research@2.2.0"), ("qichacha", "enterprise-research@1.0.0")):
         skill = records[key]
         original = memory["fixture-run", "public_signal", skill.result_ref]["output"] if skill.result_ref else skill.model_output
@@ -1547,8 +1551,8 @@ def test_mcp_url_change_fails_closed_but_unchanged_config_passes(
 
 # 验证工具集合变化（例如 MCP tools 过滤参数改变发现结果）会失败关闭。
 def test_mcp_tool_set_change_fails_closed_during_recovery():
-    tool = _fake_tool("search-actors", "social_media", "protected")
-    extra = _fake_tool("get-dataset-items", "social_media", "protected")
+    tool = _fake_tool("search-actors", "social_media")
+    extra = _fake_tool("get-dataset-items", "social_media")
     catalog = business_agent_module._tool_catalog([tool])
 
     assert business_agent_module.validate_catalog(catalog, [tool]) is None

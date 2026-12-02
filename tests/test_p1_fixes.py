@@ -124,7 +124,8 @@ def test_web_research_requests_are_semaphore_limited(native_case):
     assert len(case.models) == 4
     case.client.cancel(waiting["run_id"], "alice")
     assert case.wait(waiting)["status"] == "cancelled"
-    assert all(rt.harness.last_settlement.succeeded for rt in case.runtimes)
+    assert case.client.get(active["run_id"], "alice")["settlement"] == "settled"
+    assert case.client.get(waiting["run_id"], "alice")["settlement"] == "settled"
 
 
 def test_markdown_report_rendering_is_sanitized() -> None:

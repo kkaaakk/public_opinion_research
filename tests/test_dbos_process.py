@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import subprocess
@@ -165,6 +166,108 @@ def test_approval_process_restart_uses_committed_plan(pg_database, tmp_path):
                 kill_owned(child)
 
 
+@pytest.mark.parametrize("report_first", [True, False], ids=["report-first", "cancel-first"])
+def test_report_and_cancel_commit_order_survives_executor_crash(
+    pg_database, tmp_path, monkeypatch, report_first,
+):
+    from fastapi.testclient import TestClient
+    from sqlalchemy import text
+    from test_dbos_datasource import business_events, checkpoints
+
+    from open_deep_research.web import runs, server
+    from open_deep_research.web.run_data import lifecycle_id
+    from open_deep_research.workflow.dbos_config import domain_engine
+
+    client = RunClient()
+    token = "test-report-crash-http-only"
+    owner = "operator"
+    monkeypatch.setattr(server, "WEB_API_TOKEN", token)
+    monkeypatch.setattr(runs, "get_run_client", lambda: client)
+    executor = "report-crash-" + uuid4().hex
+    scenario = "report-crash-after-commit" if report_first else "report-crash-before-commit"
+    process = start(tmp_path, executor, scenario)
+    restart = None
+    crash = tmp_path / "crash-executor"
+    try:
+        ready = tmp_path / "executor-ready"
+        wait(ready.exists, process, tmp_path)
+        run_id = client.create(
+            owner, "report-crash", {"topic": "brand recall"}, configuration(tmp_path), initial()
+        )[0]["run_id"]
+        wait(lambda: client.get(run_id, owner)["can_approve"], process, tmp_path)
+        plan = client.get(run_id, owner)["plan"]
+        client.approve(run_id, owner, plan["version"], "approve", key="approve")
+
+        boundary = tmp_path / "report-boundary"
+        wait(boundary.exists, process, tmp_path)
+        step = int(boundary.read_text(encoding="utf-8"))
+        assert (step in checkpoints(run_id)) is report_first
+        assert all(
+            item["function_id"] != step
+            for item in client.client.list_workflow_steps(run_id)
+        )
+        committed = [item for item in business_events(run_id) if item["type"] == "report"]
+        assert len(committed) == int(report_first)
+        assert client.client.get_event(run_id, "report", 0) is None
+        assert client.native(run_id).status == "PENDING"
+        attempts = client.native(run_id).recovery_attempts
+
+        def receipts():
+            with domain_engine().connect() as db:
+                return {
+                    table: db.execute(
+                        text(f"SELECT * FROM por_domain.{table} WHERE run_id=:r ORDER BY id"),
+                        {"r": run_id},
+                    ).all()
+                    for table in ("model_attempts", "tool_calls")
+                }
+
+        before = receipts()
+        assert all(before.values())
+        assert all(row.status == "returned" for rows in before.values() for row in rows)
+        stopped = client.cancel(run_id, owner)
+        assert stopped["cancel_requested"] and stopped["native_status"] == "PENDING"
+        crash.touch()
+        assert process.wait(timeout=15) == 73
+        assert client.native(run_id).status == "PENDING"
+
+        ready.unlink()
+        restart = start(tmp_path, executor)
+        wait(lambda: client.get(run_id, owner)["events_complete"], restart, tmp_path)
+        native = client.native(run_id)
+        assert native.recovery_attempts > attempts and native.status == "SUCCESS"
+
+        headers = {"Authorization": f"Bearer {token}"}
+        with TestClient(server.app) as http:
+            path = "/api/runs/" + run_id
+            response = http.get(path, headers=headers)
+            assert response.status_code == 200, response.text
+            snapshot = response.json()
+            stream = http.get(path + "/events", headers=headers)
+            assert stream.status_code == 200, stream.text
+        frames = [json.loads(line[6:]) for line in stream.text.splitlines() if line.startswith("data: ")]
+        outcome = client.client.get_event(lifecycle_id(run_id), "outcome", 0)
+        expected = "completed" if report_first else "cancelled"
+        assert snapshot["status"] == outcome["status"] == expected
+        assert [item["status"] for item in frames if item["type"] == "done"] == [expected]
+        assert [item["status"] for item in frames if item["type"] == "settlement"] == ["settled"]
+        assert snapshot["usage"] == outcome["usage"] == stopped["usage"]
+        assert receipts() == before
+        assert [item["content"] for item in frames if item["type"] == "report"] == [
+            item["content"] for item in committed
+        ]
+        assert snapshot["report"] == (committed[0]["content"] if report_first else "")
+    finally:
+        crash.touch()
+        (tmp_path / "stop").touch()
+        for child in (process, restart):
+            if child is not None and child.poll() is None:
+                try:
+                    child.wait(timeout=12)
+                except subprocess.TimeoutExpired:
+                    kill_owned(child)
+
+
 def test_live_old_executor_is_fenced_after_public_recovery(pg_database, tmp_path):
     from open_deep_research.workflow.dbos_config import CONTROL, RECOVERY, VERSION
 
@@ -172,7 +275,7 @@ def test_live_old_executor_is_fenced_after_public_recovery(pg_database, tmp_path
     directory = tmp_path
     old_id = "old-" + uuid4().hex
     new_id = "new-" + uuid4().hex
-    old = start(directory, old_id, queues="por-control,por-business,por-finalize")
+    old = start(directory, old_id, queues="por-control,por-business,por-lifecycle")
     new = None
     try:
         wait(lambda: (directory / "executor-ready").exists(), old, directory)

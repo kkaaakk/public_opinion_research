@@ -113,9 +113,7 @@ def test_studio_cancel_records_failed_model_and_agent_after_cancel_intent(native
     assert any(
         e["event"] == "agent_failed" and e["status"] == "cancelled" for e in cancelled
     )
-    assert any(
-        e.get("stage") == "settlement" and e["status"] == "settled" for e in cancelled
-    )
+    assert [e["status"] for e in events if e["type"] == "settlement"] == ["settled"]
     assert case.calls == {"public_signal": 1, "internal_knowledge": 1}
 
 
@@ -162,7 +160,7 @@ def test_studio_native_sdk_metadata_is_identified_replayable_and_read_only(nativ
     tools = [e for e in sdk if e["event"] == "tool_result"]
     assert len(tools) == 2 and all(e["status"] == "succeeded" for e in tools)
     assert all(e["tool_call_id"] for e in tools)
-    assert any(e.get("stage") == "settlement" and e["status"] == "settled" for e in sdk)
+    assert [e["status"] for e in events if e["type"] == "settlement"] == ["settled"]
     assert not any(
         {"prompt", "arguments", "output", "observation", "system_prompt"} & e.keys()
         for e in sdk
@@ -262,14 +260,14 @@ def test_approved_brief_reaches_two_specialists_report_audit_and_history(native_
     assert set(case.calls) == set(RESEARCH_ROLES)
     client = case.client.client
     assert {wf.name for wf in client.list_workflows(workflow_id_prefix=run_id)} == {
-        "por.run", "por.events", "por.finalize",
+        "por.run", "por.events", "por.lifecycle",
     }
     state = client.retrieve_workflow(run_id).get_result()
     assert state["report_approval"]["approved"] and state["review"]["conclusion"]["research_complete"]
     steps = client.list_workflow_steps(run_id)
     tool_steps = [step for step in steps if step["function_name"] == "por.manager_tool"]
     assert len(tool_steps) == 3 and all(step["output"] for step in tool_steps)
-    assert all(rt.harness.last_settlement.succeeded for rt in case.runtimes)
+    assert result["settlement"] == "settled"
     assert {entry["role"]: entry["content"] for entry in result["role_reports"]} == {
         record["tool_name"]: record["observation"]["result"]["report"]
         for step in tool_steps
@@ -298,7 +296,7 @@ def test_concurrent_acceptance_is_idempotent_and_conflicts_are_atomic(native_cas
     run_id = values[0][0]["run_id"]
     assert {run["run_id"] for run, _ in values} == {run_id}
     native = case.client.client.list_workflows(
-        name=["por.run", "por.events", "por.finalize"],
+        name=["por.run", "por.events", "por.lifecycle"],
         load_input=False,
         load_output=False,
     )
@@ -306,11 +304,12 @@ def test_concurrent_acceptance_is_idempotent_and_conflicts_are_atomic(native_cas
     assert {w.name: w.workflow_id for w in native} == {
         "por.run": run_id,
         "por.events": run_id + ":events",
-        "por.finalize": run_id + ":finalize",
+        "por.lifecycle": run_id + ":lifecycle",
     }
     with pytest.raises(RunConflict, match="another request"):
         case.client.create("alice", key, {"topic": "different"}, case.cfg, case.state)
-    case.wait(values[0][0])
+    case.auto_approve.add(run_id)
+    assert case.wait(values[0][0])["status"] == "completed"
 
 
 @pytest.mark.parametrize(
@@ -418,7 +417,7 @@ def test_sdk_failure_and_cancel_preserve_budget_and_settlement(native_case):
     assert result["usage"]["model_calls"] >= 1 + sum(
         len(model.calls) for model in case.models
     )
-    assert all(rt.harness.last_settlement.succeeded for rt in case.runtimes)
+    assert result["settlement"] == "settled"
     assert all(
         len(rt.harness.results) == 1
         and next(iter(rt.harness.results.values())).status == "succeeded"
@@ -619,7 +618,9 @@ def test_safe_read_retry_is_idempotent_and_reuses_successful_roles(
     case.client.retry(run["run_id"], "alice", key, failed["state_version"])
     result = case.wait(run, lambda r: r["status"] == "completed" and r["events_complete"])
     assert len(case.models) == 2
-    assert result["usage"]["model_calls"] == 10
+    # Normal execution uses ten physical requests. The first failure also
+    # sent the explicitly injected, billed safe-read probe before the rewind.
+    assert result["usage"]["model_calls"] == 11
     assert result["generation"] == 1
     latest = case.client.list_history("alice", limit=10, offset=0)["items"]
     assert [(item["run_id"], item["status"]) for item in latest] == [(run["run_id"], "completed")]
@@ -671,7 +672,7 @@ def test_domain_artifact_and_native_enqueue_rollback_are_atomic(
             == 0
         )
     assert not native_client().list_workflows(
-        name=["por.run", "por.events", "por.finalize"],
+        name=["por.run", "por.events", "por.lifecycle"],
         load_input=False,
         load_output=False,
     )
@@ -734,7 +735,7 @@ def test_manager_dispatches_only_its_selected_followup_assignments(
     artifacts = result["role_reports"]
     assert len(artifacts) == 2 + len(targets)
     assert len({entry["stage_id"] for entry in artifacts}) == len(artifacts)
-    assert all(rt.harness.last_settlement.succeeded for rt in case.runtimes)
+    assert result["settlement"] == "settled"
     steps = case.client.client.list_workflow_steps(run["run_id"])
     evidence = [
         step["output"]["observation"]
@@ -788,45 +789,179 @@ def test_api_rejects_unadmitted_parameters_before_sdk_work(
     assert not native_case.models
 
 
-def test_cancellation_during_tool_ledger_write_drains_harness(native_case, monkeypatch):
+@pytest.mark.parametrize("native_stop", [False, True], ids=["cooperative", "native-stop"])
+def test_cancellation_during_tool_ledger_write_waits_for_exit_proof(
+    native_case, monkeypatch, native_stop,
+):
     import threading
 
     from open_deep_research.budget import BudgetManager
+    from open_deep_research.workflow import dbos_workflow
     from open_deep_research.workflow.execution import stage_context
 
     case = native_case
+    if native_stop:
+        monkeypatch.setattr(dbos_workflow, "LIFECYCLE_IDLE_SECONDS", 1)
+        monkeypatch.setattr(dbos_workflow, "SETTLEMENT_GRACE_SECONDS", 2)
     original = BudgetManager.settle_tool
     entered, release = threading.Event(), threading.Event()
+    committed = threading.Event()
     held = []
 
     def finish(run_id, call_id, status):
         scope = stage_context.get()
-        if scope.name == "public_signal_agent" and status == "returned":
+        hold = scope.name == "public_signal_agent" and status == "returned"
+        if hold:
             held.append(call_id)
             entered.set()
             assert release.wait(20)
-        return original(run_id, call_id, status)
+        written = original(run_id, call_id, status)
+        if hold:
+            committed.set()
+        return written
 
     monkeypatch.setattr(BudgetManager, "settle_tool", finish)
     run = case.create()
+    run_id = run["run_id"]
     try:
-        assert entered.wait(20)
-        case.client.cancel(run["run_id"], "alice")
-        cancelling = case.wait(run, lambda r: r["native_status"] == "CANCELLED")
+        case.wait(run, lambda _: entered.is_set(), timeout=20)
+        if native_stop:
+            case.client.client.cancel_workflow(run_id)
+        else:
+            case.client.cancel(run_id, "alice")
+        cancelling = case.wait(run, lambda r: r["status"] == "cancelling")
         assert (
             cancelling["settlement"] == "pending"
-            and cancelling["status"] == "cancelling"
+            and cancelling["native_status"] == ("CANCELLED" if native_stop else "PENDING")
+            and not cancelling["events_complete"]
         )
+        if native_stop:
+            result = case.wait(run, lambda r: r["events_complete"], timeout=10)
+            assert result["status"] == "interrupted" and result["settlement"] == "unresolved"
+            assert result["error"]["kind"] == "unconfirmed_exit"
     finally:
         release.set()
     result = case.wait(run, lambda r: r["events_complete"])
-    assert result["status"] == "cancelled" and result["settlement"] == "settled"
+    if native_stop:
+        assert result["status"] == "interrupted" and result["native_status"] == "CANCELLED"
+        assert committed.wait(10)
+    else:
+        assert result["status"] == "cancelled" and result["settlement"] == "settled"
+        assert result["native_status"] == "SUCCESS"
+    assert not result["report"]
     assert case.calls["public_signal"] == 1
     with domain_engine().connect() as db:
         assert db.scalar(
             text("SELECT status FROM por_domain.tool_calls WHERE id=:id"), {"id": held[0]},
         ) == "returned"
     assert result["usage"]["model_calls"] >= 3
+
+
+@pytest.mark.parametrize("boundary", ["last-model", "report-committed"])
+def test_cancel_racing_report_delivery_follows_the_commit_order(native_case, monkeypatch, boundary):
+    from contextlib import asynccontextmanager
+    from threading import Event
+
+    from open_deep_research.budget import BudgetManager
+    from open_deep_research.web.run_data import lifecycle_id
+    from open_deep_research.workflow import dbos_workflow, manager
+
+    reached, release = Event(), Event()
+    case = native_case
+    provider = manager.sdk_model
+    publish = dbos_workflow.publish_stage
+
+    async def hold():
+        reached.set()
+        assert await asyncio.to_thread(release.wait, 15)
+
+    @asynccontextmanager
+    async def gated_provider(*args, **kwargs):
+        async with provider(*args, **kwargs) as model:
+            original = model.get_response
+
+            async def respond(**call):
+                result = await original(**call)
+                if (call["system_instructions"] or "").startswith(manager.MANAGER_PROMPT) and all(
+                    item.type != "function_call" for item in result.output
+                ):
+                    await hold()
+                return result
+
+            model.get_response = respond
+            yield model
+
+    async def gated_publish(scope, *, report=None):
+        await publish(scope, report=report)
+        if report is not None:
+            await hold()
+
+    if boundary == "last-model":
+        monkeypatch.setattr(manager, "sdk_model", gated_provider)
+    else:
+        monkeypatch.setattr(dbos_workflow, "publish_stage", gated_publish)
+        monkeypatch.setattr(dbos_workflow, "LIFECYCLE_IDLE_SECONDS", 1)
+        monkeypatch.setattr(dbos_workflow, "SETTLEMENT_GRACE_SECONDS", 1)
+
+    def lifecycle_inspections(run_id):
+        return sum(
+            step["function_name"] == "por.completion_facts"
+            for step in case.client.client.list_workflow_steps(lifecycle_id(run_id), load_output=False)
+        )
+
+    run = case.create()
+    try:
+        case.wait(run, lambda _: reached.is_set())
+        run_id = run["run_id"]
+        before = case.client.get(run_id, "alice")["usage"]
+        inspections = lifecycle_inspections(run_id) if boundary == "report-committed" else 0
+        pending = case.client.cancel(run_id, "alice")
+        assert pending["status"] == "cancelling" and pending["native_status"] == "PENDING"
+        assert pending["settlement"] == "pending" and not pending["events_complete"]
+        case.client.cancel(run_id, "alice")
+        if boundary == "report-committed":
+            # Keep the report publisher blocked across the forced-cancel grace period.
+            case.wait(run, lambda _: lifecycle_inspections(run_id) >= inspections + 3, timeout=12)
+            assert case.client.native(run_id).status == "PENDING"
+    finally:
+        release.set()
+    result = case.wait(run, lambda r: r["events_complete"])
+    events = case.client.read_events(run_id, "alice", 0, 1000)
+    cancelled = boundary == "last-model"
+    expected = "cancelled" if cancelled else "completed"
+    assert result["status"] == expected and result["native_status"] == "SUCCESS"
+    assert result["settlement"] == "settled" and result["usage"]["usage_complete"]
+    assert result["usage"]["model_calls"] == before["model_calls"]
+    assert result["usage"]["total_tokens"] - before["total_tokens"] == (14 if cancelled else 0)
+    assert [e["status"] for e in events if e["type"] == "done"] == [expected]
+    assert bool(result["report"]) is not cancelled
+    assert sum(e["type"] == "report" for e in events) == int(not cancelled)
+    with domain_engine().connect() as db:
+        assert not BudgetManager.has_unsettled_calls(db, run_id)
+
+
+def test_lifecycle_publishes_interrupted_when_tool_receipt_write_fails(native_case, monkeypatch):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from open_deep_research.budget import BudgetManager
+    from open_deep_research.workflow import dbos_workflow
+
+    case = native_case
+    monkeypatch.setattr(dbos_workflow, "SETTLEMENT_GRACE_SECONDS", 1)
+
+    def lose_receipt(*_args):
+        raise SQLAlchemyError("Synthetic failed tool receipt")
+
+    monkeypatch.setattr(BudgetManager, "settle_tool", lose_receipt)
+    run = case.create()
+    result = case.wait(run, lambda r: r["events_complete"])
+    assert result["status"] == "interrupted" and result["native_status"] == "SUCCESS"
+    assert result["settlement"] == "unresolved" and result["error"]["kind"] == "unsettled_calls"
+    assert result["usage"]["usage_complete"] and result["usage"]["tool_calls"] == 2
+    with domain_engine().connect() as db:
+        assert BudgetManager.has_unsettled_calls(db, run["run_id"])
+    events = case.client.read_events(run["run_id"], "alice", 0, 1000)
+    assert [e["status"] for e in events if e["type"] == "done"] == ["interrupted"]
 
 
 @pytest.mark.parametrize("native_case", ["cancel"], indirect=True)
@@ -1023,7 +1158,7 @@ def test_operator_approval_cannot_be_bypassed_or_replanned(native_case, monkeypa
     assert result["plan"] == dict(paused["plan"], locked=True)
 
 
-def test_paused_run_keeps_owner_slot_without_blocking_finalizer(native_case):
+def test_paused_run_keeps_owner_slot_without_blocking_lifecycle(native_case):
     from open_deep_research.workflow.dbos_config import settings
 
     case = native_case
@@ -1032,11 +1167,22 @@ def test_paused_run_keeps_owner_slot_without_blocking_finalizer(native_case):
         case.wait(run, lambda value: value["status"] == "awaiting_approval")
     queued = case.create(approval=True)
     assert case.client.native(queued["run_id"]).status == "ENQUEUED"
+    case.client.cancel(queued["run_id"], "alice")
+    cancelled = case.wait(queued, lambda value: value["events_complete"])
+    assert cancelled["status"] == "cancelled" and cancelled["native_status"] == "CANCELLED"
+    assert cancelled["usage"]["model_calls"] == 0
+    assert case.client.native(queued["run_id"]).recovery_attempts == 0
+    assert not case.client.client.get_event(queued["run_id"], "phase", 0)
+    queued = case.create(approval=True)
     run = runs[0]
     plan = case.client.get(run["run_id"], "alice")["plan"]
     case.client.approve(run["run_id"], "alice", plan["version"], "approve", key="approve")
     assert case.wait(run, lambda value: value["events_complete"])["status"] == "completed"
     case.wait(queued, lambda value: value["status"] == "awaiting_approval")
+    case.client.cancel(queued["run_id"], "alice")
+    cancelled = case.wait(queued, lambda value: value["events_complete"])
+    assert cancelled["status"] == "cancelled" and cancelled["native_status"] == "CANCELLED"
+    assert cancelled["settlement"] == "settled" and cancelled["usage"]["model_calls"] == 1
 
 
 def test_distinct_retry_keys_cannot_reaccept_one_pending_outcome(
@@ -1125,85 +1271,63 @@ def test_native_vision_attempt_and_usage_are_settled_once(native_case, monkeypat
 
 
 @pytest.mark.parametrize("provider_error", [False, True])
-def test_native_cancelled_vision_keeps_reservation_until_actual_usage_settles(
+def test_cooperative_vision_cancel_settles_the_admitted_call(
     native_case, monkeypatch, provider_error
 ):
     import threading
+    from hashlib import sha256
 
-    from langchain_core.messages import HumanMessage
     from sdk_model_support import install_inference
-    from test_query_images import _data_url
-    from test_vision_budget import BlockingVision
-
-    from open_deep_research.workflow import intake
+    from test_query_images import PNG_BYTES
+    from test_vision_budget import VisionModel
 
     case = native_case
-    owners = []
-    original_io = intake.owned_io
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+    model = VisionModel(error=provider_error)
 
-    async def record_owner(*args, **kwargs):
-        owners.append(asyncio.current_task())
-        return await original_io(*args, **kwargs)
+    async def infer(request):
+        if request.model_ref != "openai:vision-fixture":
+            return None
+        started.set()
+        try:
+            assert await asyncio.to_thread(release.wait, 15)
+            return model(request)
+        finally:
+            finished.set()
 
-    monkeypatch.setattr(intake, "owned_io", record_owner)
-    model = BlockingVision(
-        started=threading.Event(),
-        release=threading.Event(),
-        finished=threading.Event(),
-        error=provider_error,
-        wait_seconds=20,
-    )
-    install_inference(monkeypatch, model)
-    case.state["messages"] = [
-        HumanMessage(
-            content=[
-                {"type": "image_url", "image_url": {"url": _data_url()}},
-                {"type": "image_url", "image_url": {"url": _data_url()}},
-            ]
-        )
-    ]
+    install_inference(monkeypatch, infer)
     case.cfg["configurable"].update(
         rag_query_image_enabled=True,
         rag_vision_model="openai:vision-fixture",
         workflow_step_timeout_seconds=10,
     )
-    baseline = dict(case.state["runtime"]["budget"])
-    run = case.create()
+    images = [
+        {"position": index, "media_type": "image/png", "sha256": sha256(PNG_BYTES).hexdigest()}
+        for index in range(2)
+    ]
+    run, _ = case.client.create(
+        "alice", uuid4().hex, {"topic": "brand recall", "images": images}, case.cfg,
+        case.state, images=[(item["position"], item["media_type"], PNG_BYTES) for item in images],
+    )
     try:
-        assert model.started.wait(3)
-        case.client.cancel(run["run_id"], "alice")
-        # The public cancel intent precedes DBOS's asynchronous local delivery.
-        # Observe that delivery without replacing the native cancellation path.
-        deadline = time.monotonic() + 10
-        while (
-            not any(owner.cancelling() for owner in owners)
-            and time.monotonic() < deadline
-        ):
-            time.sleep(0.01)
-        assert any(owner.cancelling() for owner in owners)
-        pending = case.client.get(run["run_id"], "alice")
-        assert pending["status"] == "cancelling"
-        assert pending["settlement"] == "pending"
-        unit = next(
-            u
-            for u in stage_observations(run["run_id"])
-            if u["name"] == "enrich_query_images"
-        )
-        assert unit["settled"] is None and unit["artifact"] is None
+        assert started.wait(8)
+        pending = case.client.cancel(run["run_id"], "alice")
+        assert pending["status"] == "cancelling" and pending["native_status"] == "PENDING"
+        assert pending["settlement"] == "pending" and not pending["events_complete"]
+        assert has_pending_model_usage(run["run_id"]) and not finished.is_set()
     finally:
-        model.release.set()
+        release.set()
     result = case.wait(run, lambda r: r["events_complete"])
-    assert result["status"] == "cancelled"
+    assert result["status"] == "cancelled" and result["native_status"] == "SUCCESS"
     assert result["settlement"] == "settled"
-    assert result["usage"]["model_calls"] == baseline["model_calls"] + 1
+    assert result["usage"]["usage_complete"] is not provider_error
+    assert result["usage"]["model_calls"] == pending["usage"]["model_calls"] == 1
     for field, delta in (
         ("input_tokens", 12),
         ("output_tokens", 3),
         ("total_tokens", 15),
     ):
-        assert result["usage"][field] == baseline[field] + (
-            0 if provider_error else delta
-        )
+        assert result["usage"][field] == (0 if provider_error else delta)
     unit = next(
         u
         for u in stage_observations(run["run_id"])
@@ -1213,6 +1337,6 @@ def test_native_cancelled_vision_keeps_reservation_until_actual_usage_settles(
         run["run_id"]
     )
     assert unit["usage"]["total_tokens"] == (0 if provider_error else 15)
-    assert model.finished.is_set() and len(model.requests) == 1
+    assert finished.is_set() and len(model.requests) == 1
     assert len(case.models) == 0 and not any(case.calls.values())
     assert case.client.get(run["run_id"], "alice")["usage"] == result["usage"]

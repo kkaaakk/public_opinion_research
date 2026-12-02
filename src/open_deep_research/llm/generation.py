@@ -82,17 +82,16 @@ async def metered_model_response(
     if agent_is_closing():
         raise asyncio.CancelledError()
     scope = stage_context.get()
-    if scope is not None:
-        call_id, cancellation = await owned_io(
-            BudgetManager.admit_model, scope, DBOS.workflow_id, DBOS.executor_id
-        )
-        if cancellation is not None or agent_is_closing():
-            await BudgetManager.settle_model(scope.run_id, call_id, "cancelled", model_usage(None))
-            raise cancellation or asyncio.CancelledError()
-
+    call_id = None
     with observe_provider_completion() as completion:
         status = "returned"
         try:
+            if scope is not None:
+                call_id, cancellation = await owned_io(
+                    BudgetManager.admit_model, scope, DBOS.workflow_id, DBOS.executor_id
+                )
+                if cancellation is not None or agent_is_closing():
+                    raise cancellation or asyncio.CancelledError()
             response = await request(scope is not None)
             _retain_response_usage(response, completion)
         except BaseException as exc:
@@ -110,9 +109,9 @@ async def metered_model_response(
             )) from exc
         finally:
             usage = model_usage(completion.usage, complete=completion.usage_complete)
-            if scope is not None:
+            if call_id is not None:
                 await BudgetManager.settle_model(scope.run_id, call_id, status, usage)
-            elif on_usage is not None:
+            elif scope is None and on_usage is not None:
                 on_usage(usage)
         return response, completion
 
@@ -371,23 +370,37 @@ def generate_text_sync(
     on_usage: UsageObserver | None = None,
 ) -> str:
     """Call the same SDK path from synchronous RAG loaders and MCP handlers."""
+    from open_deep_research.workflow.execution import (
+        native_step_available,
+        stage_context,
+    )
 
-    def run():
-        return asyncio.run(
-            _generate(
-                model_ref,
-                input,
-                config=config,
-                api_key=api_key,
-                max_tokens=max_tokens,
-                component=component,
-                on_usage=on_usage,
-            )
+    def generate():
+        return _generate(
+            model_ref,
+            input,
+            config=config,
+            api_key=api_key,
+            max_tokens=max_tokens,
+            component=component,
+            on_usage=on_usage,
         )
 
+    def run():
+        return asyncio.run(generate())
+
     try:
-        asyncio.get_running_loop()
+        current_loop = asyncio.get_running_loop()
     except RuntimeError:
+        current_loop = None
+    scope = stage_context.get()
+    if scope is not None and scope.owner_task is not None and native_step_available():
+        owner_loop = scope.owner_task.get_loop()
+        if owner_loop is not current_loop and owner_loop.is_running():
+            # DBOS attaches its shared thread pool to the loop executing a Step.
+            # Closing a temporary asyncio.run loop would shut down that pool.
+            return asyncio.run_coroutine_threadsafe(generate(), owner_loop).result()
+    if current_loop is None:
         return run()
     # FastMCP can invoke its synchronous RAG tool on the server event loop.
     with ThreadPoolExecutor(max_workers=1) as worker:

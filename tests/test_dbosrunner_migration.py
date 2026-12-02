@@ -165,7 +165,7 @@ def test_cutover_requires_pre_migrated_runfacts_and_reads_retained_reports(
     client = RunClient()
     run = client.create("alice", "historical", {"topic": "a"}, config(), initial())[0]
     run_id = run["run_id"]
-    for suffix in ("", ":events", ":finalize"):
+    for suffix in ("", ":events", ":lifecycle"):
         client.client.cancel_workflow(run_id + suffix, cancel_children=True)
     unit = run_id + ":compile_final_report"
     with domain_engine().begin() as db:
@@ -244,7 +244,7 @@ def test_drained_manager_keeps_physical_usage_and_history(pg_database, old_versi
     client = RunClient()
     run, _ = client.create("alice", "old-domain", {"topic": "a"}, config(), initial())
     run_id = run["run_id"]
-    for suffix in ("", ":events", ":finalize"):
+    for suffix in ("", ":events", ":lifecycle"):
         client.client.cancel_workflow(run_id + suffix)
     with domain_engine().begin() as db:
         data = read_request(run_id, db=db)["data"] | {
