@@ -124,7 +124,7 @@ def test_native_interactions_ignore_optional_legacy_tables(native_case):
         lambda r: r["status"] == "awaiting_approval"
         and r["plan"]["version"] != plan["version"],
     )["plan"]
-    case.client.approve(run_id, "alice", revised["version"], "approve")
+    case.client.approve(run_id, "alice", revised["version"], "approve", key="approve")
     assert (
         case.wait(run, lambda r: r["events_complete"])["status"]
         == "completed"

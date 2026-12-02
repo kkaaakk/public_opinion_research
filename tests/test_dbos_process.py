@@ -146,7 +146,7 @@ def test_approval_process_restart_uses_committed_plan(pg_database, tmp_path):
         plan = client.get(run["run_id"], "alice")["plan"]
         units_before = [u["id"] for u in stage_observations(run["run_id"])]
         kill_owned(process)
-        client.approve(run["run_id"], "alice", plan["version"], "approve")
+        client.approve(run["run_id"], "alice", plan["version"], "approve", key="approve")
         (directory / "executor-ready").unlink()
         restart = start(directory, executor)
         wait(
@@ -339,7 +339,8 @@ def test_clarification_wait_survives_executor_kill_and_same_run_answer(
             versions.append(pending_at(number, process)["version"])
             if number < crash_round:
                 client.clarify(
-                    run_id, owner, versions[-1], CLARIFICATION_ANSWERS[number - 1]
+                    run_id, owner, versions[-1], CLARIFICATION_ANSWERS[number - 1],
+                    key=f"clarify-{number}",
                 )
         committed = steps(run_id, "por.llm")
         assert len(committed) == crash_round and all(step["output"] for step in committed)
@@ -361,9 +362,10 @@ def test_clarification_wait_survives_executor_kill_and_same_run_answer(
         assert client.get(run_id, owner)["clarification"]["version"] == versions[-1]
         if crash_round == 2:
             # Both identical HTTP requests arrive before the Executor can recv.
-            # DBOS accepts only one message with the derived command key.
+            # DBOS accepts only one message for the reused request Key.
             with TestClient(
-                server.app, headers={"Authorization": f"Bearer {token}"}
+                server.app,
+                headers={"Authorization": f"Bearer {token}", "Idempotency-Key": "clarify-2"},
             ) as http:
                 path = f"/api/runs/{run_id}"
                 body = {"version": versions[-1], "answers": CLARIFICATION_ANSWERS[1]}
@@ -388,12 +390,14 @@ def test_clarification_wait_survives_executor_kill_and_same_run_answer(
             assert [u["id"] for u in stage_observations(run_id)] == units
             assert len(plan_prompts(tmp_path)) == crash_round
             client.clarify(
-                run_id, owner, versions[-1], CLARIFICATION_ANSWERS[crash_round - 1]
+                run_id, owner, versions[-1], CLARIFICATION_ANSWERS[crash_round - 1],
+                key=f"clarify-{crash_round}",
             )
         for number in range(crash_round + 1, total_rounds + 1):
             versions.append(pending_at(number, restart)["version"])
             client.clarify(
-                run_id, owner, versions[-1], CLARIFICATION_ANSWERS[number - 1]
+                run_id, owner, versions[-1], CLARIFICATION_ANSWERS[number - 1],
+                key=f"clarify-{number}",
             )
 
         wait(
@@ -403,7 +407,7 @@ def test_clarification_wait_survives_executor_kill_and_same_run_answer(
         )
         assert effect_count(tmp_path) == 0
         plan = client.get(run_id, owner)["plan"]
-        client.approve(run_id, owner, plan["version"], "approve")
+        client.approve(run_id, owner, plan["version"], "approve", key="approve")
         wait(
             lambda: client.get(run_id, owner)["events_complete"],
             restart,

@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
+from uuid import uuid4
 
 import httpx
 
@@ -42,12 +44,14 @@ def main(argv=None):
         elif name == "approve":
             sub.add_argument("--plan-version", required=True)
             sub.add_argument("--decision", choices=["approve", "reject"], required=True)
+            sub.add_argument("--key", help="Idempotency-Key (default: fresh UUID).")
         elif name == "clarify":
             sub.add_argument("--version", required=True)
             sub.add_argument(
                 "--answers", default="{}", help="JSON object keyed by question ID"
             )
             sub.add_argument("--skip", action="store_true")
+            sub.add_argument("--key", help="Idempotency-Key (default: fresh UUID).")
         elif name == "retry":
             sub.add_argument("--state-version", type=int, required=True)
             sub.add_argument("--key", required=True)
@@ -93,6 +97,10 @@ def main(argv=None):
             elif args.command == "retry":
                 headers["Idempotency-Key"] = args.key
                 body = dict(state_version=args.state_version)
+    if args.command in {"approve", "clarify"}:
+        key = args.key if args.key is not None else uuid4().hex
+        headers["Idempotency-Key"] = key
+        print(f"Idempotency-Key: {key}", file=sys.stderr, flush=True)  # noqa: T201
     try:
         with httpx.Client(base_url=args.url, headers=headers, timeout=30) as client:
             if args.command == "events":

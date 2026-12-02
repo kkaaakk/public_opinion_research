@@ -1,6 +1,7 @@
 """Default admission, migration rejection and CLI contracts without inference."""
 
 import json
+from uuid import UUID
 
 import httpx
 import pytest
@@ -148,6 +149,38 @@ def test_cli_sends_default_run_and_stable_key(monkeypatch, capsys):
     assert received[0].headers["Idempotency-Key"] == "stable-key"
     assert "workflow_backend" not in json.loads(received[0].content)
     assert "cli-test-token" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "args,action,body",
+    [
+        (["approve", "run", "--plan-version", "v1", "--decision", "approve"],
+         "approval", {"plan_version": "v1", "decision": "approve"}),
+        (["clarify", "run", "--version", "c1", "--skip"],
+         "clarification", {"version": "c1", "answers": {}, "skip": True}),
+    ],
+)
+def test_http_cli_preserves_human_request_identity(monkeypatch, capsys, args, action, body):
+    received = []
+    original = httpx.Client
+
+    def respond(request):
+        received.append(request)
+        return httpx.Response(200, json={"run_id": "run"})
+
+    monkeypatch.setenv("PUBLIC_OPINION_API_TOKEN", "cli-test-token")
+    monkeypatch.setattr(
+        cli.httpx, "Client", lambda **kw: original(transport=httpx.MockTransport(respond), **kw),
+    )
+    assert cli.main(args) == 0
+    key = received[0].headers["Idempotency-Key"]
+    assert UUID(key).version == 4
+    assert cli.main(args + ["--key", key]) == 0
+    for request in received:
+        assert request.url.path == f"/api/runs/run/{action}"
+        assert request.headers["Idempotency-Key"] == key
+        assert json.loads(request.content) == body
+    assert capsys.readouterr().err.count(f"Idempotency-Key: {key}") == 2
 
 
 @pytest.mark.parametrize("terminal", [None, "completed"])

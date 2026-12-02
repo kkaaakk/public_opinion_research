@@ -254,7 +254,7 @@ def test_approved_brief_reaches_two_specialists_report_audit_and_history(native_
     pending = case.wait(run, lambda value: value["status"] == "awaiting_approval")
     assert not case.runtimes and not case.calls
     run_id = run["run_id"]
-    case.client.approve(run_id, "alice", pending["plan"]["version"], "approve")
+    case.client.approve(run_id, "alice", pending["plan"]["version"], "approve", key="approve")
     result = case.wait(run, lambda value: value["events_complete"])
     assert result["status"] == "completed", result["error"]
     assert result["plan"]["locked"]
@@ -341,13 +341,13 @@ def test_approval_immutable_once_and_no_replanning(native_case, decision):
     assert not case.runtimes
     before = [u["id"] for u in stage_observations(run["run_id"])]
     with pytest.raises(RunConflict):
-        case.client.approve(run["run_id"], "alice", "0" * 64, decision)
-    case.client.approve(run["run_id"], "alice", planned["plan"]["version"], decision)
+        case.client.approve(run["run_id"], "alice", "0" * 64, decision, key="stale-version")
+    case.client.approve(run["run_id"], "alice", planned["plan"]["version"], decision, key="decide")
     result = case.wait(run)
     assert result["status"] == ("completed" if decision == "approve" else "cancelled")
     with pytest.raises(RunConflict):
         case.client.approve(
-            run["run_id"], "alice", planned["plan"]["version"], decision
+            run["run_id"], "alice", planned["plan"]["version"], decision, key="decide",
         )
     after = [u["id"] for u in stage_observations(run["run_id"])]
     assert set(before) <= set(after)
@@ -581,7 +581,7 @@ def test_configuration_and_sdk_drift_fail_before_external_work(
         )
     # New human-control admission rejects drift before a continuation is even sent.
     with pytest.raises(RunConflict, match="Accepted configuration/version changed"):
-        case.client.approve(run["run_id"], "alice", plan["version"], "approve")
+        case.client.approve(run["run_id"], "alice", plan["version"], "approve", key="approve")
     pending = case.client.get(run["run_id"], "alice")
     assert pending["status"] == "awaiting_approval"
     assert pending["usage"]["model_calls"] == 1  # exactly one unified Plan
@@ -864,13 +864,13 @@ def test_approval_expiry_gap_before_recv_is_still_enforced(native_case, monkeypa
     c = native_case
     paused = c.wait(run, lambda r: r["status"] == "awaiting_approval")
     run_id = run["run_id"]
-    c.client.approve(run_id, "alice", paused["plan"]["version"], "approve")
+    c.client.approve(run_id, "alice", paused["plan"]["version"], "approve", key="approve")
     result = c.wait(run, lambda r: r["events_complete"])
     assert result["status"] == "cancelled" and result["settlement"] == "settled"
     assert not c.runtimes and not result["plan"]["locked"]
     assert c.client.client.get_event(run_id, "approval_end", 0) == "expired"
     with pytest.raises(RunConflict):
-        c.client.approve(run_id, "alice", paused["plan"]["version"], "approve")
+        c.client.approve(run_id, "alice", paused["plan"]["version"], "approve", key="approve")
 
 
 def test_retry_after_failed_result_publication_keeps_committed_model(
@@ -1016,7 +1016,7 @@ def test_operator_approval_cannot_be_bypassed_or_replanned(native_case, monkeypa
     paused = case.wait(run, lambda r: r["status"] == "awaiting_approval")
     assert not case.models
     monkeypatch.setenv("ALLOW_PLAN_FEEDBACK", "false")
-    case.client.approve(run["run_id"], "alice", paused["plan"]["version"], "approve")
+    case.client.approve(run["run_id"], "alice", paused["plan"]["version"], "approve", key="approve")
     result = case.wait(run)
     assert result["status"] == "completed"
     assert result["usage"]["model_calls"] > 0
@@ -1034,7 +1034,7 @@ def test_paused_run_keeps_owner_slot_without_blocking_finalizer(native_case):
     assert case.client.native(queued["run_id"]).status == "ENQUEUED"
     run = runs[0]
     plan = case.client.get(run["run_id"], "alice")["plan"]
-    case.client.approve(run["run_id"], "alice", plan["version"], "approve")
+    case.client.approve(run["run_id"], "alice", plan["version"], "approve", key="approve")
     assert case.wait(run, lambda value: value["events_complete"])["status"] == "completed"
     case.wait(queued, lambda value: value["status"] == "awaiting_approval")
 

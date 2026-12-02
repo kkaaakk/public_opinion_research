@@ -12,8 +12,8 @@ The root validates and delivers the approved report. Read [the migration audit](
 [the execution architecture](docs/architecture/agent-loop.md) and
 [deployment](docs/architecture/dbos-deployment.md) before changing those boundaries.
 
-The application version is `por-manager-v7` and SDK Runtime is `sdk-manager-v7`.
-Older journals, including v5 and v6, require their matching release to drain
+The application version is `por-manager-v8` and SDK Runtime is `sdk-manager-v7`.
+Older journals, including v5 through v7, require their matching release to drain
 or recover. Existing historical records remain available through read-only
 projections. The DBOS journal and native status own execution. Only the durable
 Finalizer may apply an authorized rewind, once per failure generation. Business

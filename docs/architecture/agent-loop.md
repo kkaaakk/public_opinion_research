@@ -1,6 +1,6 @@
 # 业务执行与 Agent Loop
 
-应用版本为 `por-manager-v7`，SDK Runtime 为 `sdk-manager-v7`。锁定依赖为 DBOS 3.3.0、官方 DBOSRunner 0.3.0 和 OpenAI Agents SDK 0.24.0。 [部署与恢复](dbos-deployment.md) · [第 04 轮审计](../audits/harness-simplification-round04.md)
+应用版本为 `por-manager-v8`，SDK Runtime 为 `sdk-manager-v7`。锁定依赖为 DBOS 3.3.0、官方 DBOSRunner 0.3.0 和 OpenAI Agents SDK 0.24.0。 [部署与恢复](dbos-deployment.md) · [第 04 轮审计](../audits/harness-simplification-round04.md)
 
 ## 执行架构
 

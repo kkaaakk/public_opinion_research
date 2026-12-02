@@ -1,6 +1,6 @@
 # DBOS 部署、数据库和恢复
 
-当前应用版本为 `por-manager-v7`，由 `workflow/dbos_config.py:VERSION` 固定，并同时用于入队与 Executor 配置。SDK Runtime 版本为 `sdk-manager-v7`。新环境使用 `--initialize-only`，旧环境先盘点并排空。 [执行架构](agent-loop.md) · [第 04 轮审计](../audits/harness-simplification-round04.md)
+当前应用版本为 `por-manager-v8`，由 `workflow/dbos_config.py:VERSION` 固定，并同时用于入队与 Executor 配置。SDK Runtime 版本为 `sdk-manager-v7`。新环境使用 `--initialize-only`，旧环境先盘点并排空。 [执行架构](agent-loop.md) · [第 04 轮审计](../audits/harness-simplification-round04.md)
 
 ## Local setup
 
@@ -77,7 +77,7 @@ PostgreSQL/DBOS。Web 准入可接受本次 Run 的 RAG 开关，模型、预算
 | PostgreSQL `por_dbos` | DBOS 维护原生 Workflow 状态、队列、输入输出、Step 结果、消息、Events 与 Streams。`workflow_status`、`operation_outputs` 等表由库管理。应用执行写入使用原生 API，运维按 API 查询和恢复。 |
 | PostgreSQL `por_archive_native_recovery` | 已迁移的 RunFacts 安装保留历史产物和计费用量。`web/run_data.py:legacy_projection` 只读历史结果和用量下限。 |
 
-v7 沿用既有业务表及复合主键。v5、v6 和 v7 的历史用量均直接读取 `run_budget`。更早版本按原有只读路径汇总明细或归档用量。
+v8 沿用既有业务表及复合主键。v5 至 v8 的用量均直接读取 `run_budget`。更早版本按原有只读路径汇总明细或归档用量。
 
 ## 历史查询与数据保留
 
@@ -89,13 +89,13 @@ v7 沿用既有业务表及复合主键。v5、v6 和 v7 的历史用量均直�
 
 ## 应用版本切换
 
-`por-manager-v7` 只执行同版 Journal。`por.manager_tool` 的工具记录和 `por.agent_context` 的窗口记录使用本版序列化契约。v5、v6 及更早的 Journal 使用对应发行版和插件目录完成控制、恢复与终态交付。终态历史通过 Run API 读取旧版原生结果、Stream 和保留的业务用量。
+`por-manager-v8` 只执行同版 Journal。v8 为所有人工交互使用统一的原生消息标识，同一次提交在 v7 与 v8 会得到不同的消息标识。切换前用匹配的 API、CLI 和 Executor 排空旧版 Run，包含等待审批、澄清和已提交的 AI 修改。终态历史通过 Run API 读取旧版原生结果、Stream 和保留的业务用量。 [人工交互协议](research-brief.md#persistent-human-interaction)
 
 1. 停止旧版新 Run 准入。保留匹配版本的 API / Executor，处理排队、运行、人工等待及已接受的重试与取消。
 2. 用 `--migration-check` 盘点旧版根 Workflow、子 Workflow、Finalizer 与 relay。已交付失败且明确放弃重试的旧 Run，可以用匹配发行版取消它的闲置 relay，保留已提交的 Stream。确认旧进程退出并备份同一时间点的 `por_dbos` 和 `por_domain`。
-3. 尚有 `por_domain.units` 的 RunFacts 安装先用支持 `--migrate-domain` 的旧发行版完成原归档流程。用 v7 执行 `--initialize-only` 校验旧 Journal 状态。v5 和 v6 安装沿用现有表与记录，早期安装在同一事务内补齐预算汇总和模型状态列，并清理适用的退役字段。新装直接建立现行 schema。 [旧版归档流程](../audits/dbos-domain-simplification.md)
+3. 尚有 `por_domain.units` 的 RunFacts 安装先用支持 `--migrate-domain` 的旧发行版完成原归档流程。用 v8 执行 `--initialize-only` 校验旧 Journal 状态。v5 至 v7 安装沿用现有表与记录，早期安装在同一事务内补齐预算汇总和模型状态列，并清理适用的退役字段。新装直接建立现行 schema。 [旧版归档流程](../audits/dbos-domain-simplification.md)
 4. 用同一新版本启动 Executor 和 API，核对就绪后开放新 Run。已交付的旧 Run 保持只读。需要再次研究时提交新请求及新键。
-5. 回滚时先停止 v7 准入。v7 接纳的任务由对应发行版和数据库完成。恢复旧服务时使用切换前成对备份的数据库及匹配发行版。
+5. 回滚时先停止 v8 准入。v8 接纳的任务由对应发行版和数据库完成。恢复旧服务时使用切换前成对备份的数据库及匹配发行版。
 
 ## 故障恢复和用户重试
 

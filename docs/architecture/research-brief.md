@@ -86,35 +86,41 @@ alias for existing callers. An `edit` supplies `brief_md` and publishes a new ve
 after validation. The user then approves that exact version in a separate command.
 Unsaved edits disable the UI approval button.
 
-RunClient checks the owner, accepted configuration and application version,
-native workflow status, phase, interaction version and deadline. It then calls
-`DBOSClient.send()`. Clarification, edit, approve and reject use a message key
-derived from the topic and canonical command, which includes the version and owner.
-DBOS deduplicates identical sends to the destination workflow and journals each
-receive. `por.run` discards messages for an earlier version or the wrong owner
-and waits within the original deadline. It checks the database clock after a
-receive because a message may be queued when the wait times out.
+Both endpoints require `Idempotency-Key` for every operation, including skip,
+reject and AI revision. Keys accept 1–128 characters from `[A-Za-z0-9_.:-]`.
+Use a new Key for each new operation. A retry uses the original Key, version
+and body.
+
+RunClient validates the Key, owner, accepted configuration, application version,
+native workflow status, phase, interaction version and deadline. It computes
+`human:<digest({run_id, owner, key})>` and passes it to `DBOSClient.send()` as
+`idempotency_key`. The `approval` and `clarification` topics route messages to
+their respective waits. DBOS retains the first message for a given Key within the
+Run and owner while its native record exists, including after consumption.
+The same rule applies if different operations use the same Key. Deduplication
+uses the Key alone. The response reflects the current Run snapshot, independent
+of any historical request body or response.
+
+DBOS journals the result of each receive. `por.run` discards messages for an
+earlier version or the wrong owner and waits within the original deadline. It
+checks the database clock after a receive because a message may be queued when
+the wait times out. The independent clarification version identifies the
+current challenge. The Brief version binds the Run, revision and content.
 
 A successful POST acknowledges native submission and returns a current snapshot.
 Admission reads and send occur separately. A request can be rejected when the
-interaction has advanced even if DBOS accepted the original message. Studio and
-Classic reread the Run after submission or refresh. After an ambiguous network
-failure they prompt the user to check the current state.
+interaction has advanced even if DBOS accepted the original message. The workbench
+rereads the Run after submission or refresh. After an ambiguous network failure,
+an explicit resend checks the latest state and uses the saved Key, version and
+body if the interaction is still available. Refresh itself only reads state.
 
 ## AI revision during approval
 
 Send `{"version":"…","decision":"revise","feedback":"Compare product quality"}`
-with an `Idempotency-Key` header to the same approval endpoint. The key accepts
-1–128 characters from `[A-Za-z0-9_.:-]`. Feedback must be nonempty after trimming
-and is limited to 4,000 characters. The Run snapshot shows the pending flag, success
-count, limit and any settled error.
-
-AI revisions use the digest of the Run, owner and request Key in the
-`approval:revise:<key_hash>` native message identity. DBOS retains the message
-that first used that identity while its native record exists. The API does not
-compare historical bodies or replay an earlier HTTP response. Each explicit
-submit or retry in Studio and Classic creates a new Key. A refresh reads current
-state and never resends a revision on its own.
+to the approval endpoint. Feedback must be nonempty after trimming and is limited
+to 4,000 characters. The Run snapshot shows the pending flag, success count,
+limit and any settled error. Starting another revision after a settled failure
+uses a new Key.
 
 Concurrent requests with different Keys can both enter the mailbox before the
 phase changes. `por.run` processes them in sequence and a new Brief version
@@ -122,9 +128,9 @@ invalidates queued commands for the old version. A settled AI failure preserves
 the version, so an already queued command for that version can still execute
 and incur usage. A fresh request during the observed revision phase is rejected.
 
-The scoped key digest also names the AI revision stage in `por.run`. The model
-sees the saved Brief, original conversation, image and clarification context,
-and feedback. A validated result creates a new Brief revision and consumes one
+The same Key digest is carried in `revision_key_hash` and names the AI revision
+stage in `por.run`. The model sees the saved Brief, original conversation, image
+and clarification context, and feedback. A validated result creates a new Brief revision and consumes one
 of the three AI successes. The user approves that exact version. Manual edits
 and clarification rounds have independent limits.
 

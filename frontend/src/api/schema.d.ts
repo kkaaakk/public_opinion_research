@@ -1388,9 +1388,8 @@ export interface operations {
     approve_api_runs__run_id__approval_post: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description Required for revise. */
-                "Idempotency-Key"?: string;
+            header: {
+                "Idempotency-Key": string;
             };
             path: {
                 run_id: string;
@@ -1607,7 +1606,9 @@ export interface operations {
     clarify_api_runs__run_id__clarification_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path: {
                 run_id: string;
             };

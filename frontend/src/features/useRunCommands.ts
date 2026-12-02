@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApi } from '@/api/auth';
-import { ApiError, TERMINAL, type Run, type RunCommand } from '@/api/client';
+import {
+  ApiError,
+  TERMINAL,
+  type Run,
+  type RunCommand,
+  type RunCommandRequest,
+} from '@/api/client';
 import type { RunEvent } from '@/api/events';
 import { newKey } from '@/lib/presentation';
 
-type Pending = {
-  command: RunCommand;
-  key?: string;
+type Pending = RunCommandRequest & {
   generation: number;
   after: number;
   previousError?: string | null;
@@ -15,7 +19,8 @@ type Pending = {
 
 function stored(storage: string): Pending | null {
   try {
-    return JSON.parse(sessionStorage.getItem(storage) ?? 'null');
+    const pending: Pending | null = JSON.parse(sessionStorage.getItem(storage) ?? 'null');
+    return pending && (pending.command.action === 'cancel' || pending.key) ? pending : null;
   } catch {
     return null;
   }
@@ -103,14 +108,18 @@ export function useRunCommands(
     setPending(value);
   }
 
-  async function send(value: Pending) {
+  async function send(value: Pending, checkLatest = false) {
     if (!run || !available(run, value.command) || sending.current) return;
     sending.current = true;
     setBusy(true);
     setError(undefined);
     try {
+      if (checkLatest) {
+        const latest = await api.run(id, AbortSignal.timeout(30_000));
+        if (acknowledged(latest, events, value) || !available(latest, value.command)) return;
+      }
       save(value, Boolean(value.key));
-      await api.command(id, value.command, value.key);
+      await api.command(id, value);
       save({ ...value, state: 'accepted' });
     } catch (failure) {
       if (failure instanceof ApiError && [400, 409, 413, 415, 422].includes(failure.status)) {
@@ -132,12 +141,9 @@ export function useRunCommands(
 
   function submit(command: RunCommand) {
     if (!run || locked) return;
-    const needsKey =
-      command.action === 'retry' ||
-      (command.action === 'approval' && command.body.decision === 'revise');
+    const request = command.action === 'cancel' ? { command } : { command, key: newKey() };
     void send({
-      command,
-      key: needsKey ? newKey() : undefined,
+      ...request,
       generation: run.generation,
       after: Math.max(run.event_cursor, events.at(-1)?.seq ?? 0),
       previousError: run.plan?.ai_revision?.error,
@@ -153,7 +159,7 @@ export function useRunCommands(
     pending: resolved ? null : pending,
     resend:
       !busy && pending?.state === 'uncertain' && run && !resolved && available(run, pending.command)
-        ? () => void send(pending)
+        ? () => void send(pending, true)
         : undefined,
   };
 }

@@ -17,7 +17,7 @@ from agents.usage import Usage
 from dbos import DBOS, DBOSClient, SetWorkflowID
 from langchain_core.messages import HumanMessage
 from sdk_model_support import install_inference
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
 from open_deep_research import budget
@@ -40,7 +40,7 @@ from open_deep_research.state import (
 from open_deep_research.tools import business_tool
 from open_deep_research.tools import manager as tools_manager
 from open_deep_research.web import durable, observations, run_data
-from open_deep_research.web.run_data import RunJSON
+from open_deep_research.web.run_data import RunConflict, RunJSON
 from open_deep_research.workflow import (
     dbos_config,
     dbos_workflow,
@@ -329,6 +329,294 @@ async def _delivered(journal, run, generation=0):
             ):
                 return delivery
             await asyncio.sleep(0.05)
+
+
+@pytest.fixture
+def hold_first_interaction(monkeypatch):
+    reached, release = threading.Event(), threading.Event()
+    receive = dbos_workflow.receive_interaction
+
+    async def hold(topic, owner, interaction):
+        reached.set()
+        assert await asyncio.to_thread(release.wait, 15)
+        return await receive(topic, owner, interaction)
+
+    monkeypatch.setattr(dbos_workflow, "receive_interaction", hold)
+    yield reached, release
+    release.set()
+
+
+async def _waiting_interaction(journal, run, event, phase, ready):
+    async with asyncio.timeout(10):
+        while True:
+            if await journal.get_event_async(run, "phase", 0) == phase:
+                value = await journal.get_event_async(run, event, 0)
+                if value is not None and ready(value):
+                    return value
+            await asyncio.sleep(0.05)
+
+
+def _mailbox(store, run):
+    with store.engine.connect() as db:
+        rows = db.execute(
+            text("SELECT message_uuid, consumed FROM notifications WHERE destination_uuid=:run"),
+            {"run": run},
+        ).all()
+    return {message_id: bool(consumed) for message_id, consumed in rows}
+
+
+def _human_message_id(run, key):
+    key_hash = run_data.digest(dict(run_id=run, owner="alice", key=key))
+    return f"human:{key_hash}::{run}"
+
+
+def test_native_clarification_deduplicates_before_and_after_consumption(
+    journal, domain_facts, hold_first_interaction, monkeypatch,
+):
+    reached, release = hold_first_interaction
+    prompts = []
+
+    async def infer(request):
+        prompts.append(request.prompt)
+        if len(prompts) <= 2:
+            return json.dumps(dict(
+                action="ask_user", brief_md="",
+                questions=[dict(id="market", text="Which market?", kind="text", options=[])],
+            ))
+        return json.dumps(dict(action="ready", questions=[], brief_md=BRIEF))
+
+    async def scenario():
+        run = "human-clarification"
+        handle = await _start(run)
+        store = durable.RunClient()
+        assert await asyncio.to_thread(reached.wait, 10)
+        first = await _event(journal, run, "clarification")
+        args = run, "alice", first["version"], {"market": "First market"}
+        await asyncio.gather(*(
+            asyncio.to_thread(store.clarify, *args, key="round-one") for _ in range(2)
+        ))
+        message_id = _human_message_id(run, "round-one")
+        assert _mailbox(store, run) == {message_id: False}
+        await asyncio.to_thread(store.clarify, *args, key="queued-old-round")
+        release.set()
+
+        second = await _waiting_interaction(
+            journal, run, "clarification", "awaiting_clarification", lambda value: value["round"] == 2,
+        )
+        assert first["version"] != second["version"]
+        with pytest.raises(RunConflict, match="version changed"):
+            await asyncio.to_thread(store.clarify, *args, key="round-one")
+        second_args = run, "alice", second["version"], {"market": "Second market"}
+        await asyncio.to_thread(store.clarify, *second_args, key="round-one")
+        states = _mailbox(store, run)
+        assert states[message_id] is True and len(states) == 2
+        await asyncio.to_thread(store.clarify, *second_args, key="round-two")
+        plan = await _waiting_interaction(journal, run, "plan", "awaiting_approval", lambda _: True)
+        assert len(prompts) == 3 and "Second market" in prompts[-1]
+        assert prompts[-1].count("First market") == 1
+
+        args = run, "alice", plan["version"], "reject"
+        await asyncio.to_thread(store.approve, *args, key="round-one")
+        assert len(_mailbox(store, run)) == 3
+        await asyncio.to_thread(store.approve, *args, key="reject")
+        assert await asyncio.wait_for(handle.get_result(), 10) == {"approval": "reject"}
+        await _delivered(journal, run)
+        steps = await journal.list_workflow_steps_async(run)
+        (reject_step,) = [
+            step for step in steps
+            if step["function_name"] == "DBOS.recv"
+            and (step["output"] or {}).get("decision") == "reject"
+        ]
+        consumed = _mailbox(store, run)
+        replay = await journal.rewind_workflow_async(
+            run, start_step=reject_step["function_id"] + 1, application_version=VERSION,
+        )
+        assert await asyncio.wait_for(replay.get_result(), 10) == {"approval": "reject"}
+        assert len(prompts) == 3 and _mailbox(store, run) == consumed
+
+        other_run = "human-other-run"
+        other = await _start(other_run)
+        other_plan = await _waiting_interaction(
+            journal, other_run, "plan", "awaiting_approval", lambda _: True,
+        )
+        await asyncio.to_thread(
+            store.approve, other_run, "alice", other_plan["version"], "reject", key="reject",
+        )
+        assert await asyncio.wait_for(other.get_result(), 10) == {"approval": "reject"}
+        assert _mailbox(store, other_run) == {_human_message_id(other_run, "reject"): True}
+
+    install_inference(monkeypatch, infer)
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("mode", ["queued-stale", "failed-resend", "failed-queued"])
+def test_native_brief_commands_preserve_version_and_failed_revision_identity(
+    journal, domain_facts, hold_first_interaction, monkeypatch, mode,
+):
+    _, models, _, _ = domain_facts
+    reached, release = hold_first_interaction
+    feedback_seen = []
+
+    async def infer(request):
+        if request.schema_name == "PlanDecision":
+            return json.dumps(dict(action="ready", questions=[], brief_md=BRIEF))
+        assert request.schema_name == "BriefRevision"
+        feedback = json.loads(request.messages[1]["content"])["feedback"]
+        feedback_seen.append(feedback)
+        if mode != "queued-stale" and len(feedback_seen) == 1:
+            raise RuntimeError("Scripted provider failure")
+        return json.dumps(dict(brief_md=BRIEF + "\n" + feedback))
+
+    async def scenario():
+        run = "human-revision-" + mode
+        handle = await _start(run)
+        store = durable.RunClient()
+        assert await asyncio.to_thread(reached.wait, 10)
+        first = await _event(journal, run, "plan")
+        assert first["revision"] == 1
+
+        async def revise(key, feedback):
+            return await asyncio.to_thread(
+                store.approve, run, "alice", first["version"], "revise", key=key, feedback=feedback,
+            )
+
+        await revise("first", "First attempt.")
+        if mode != "failed-resend":
+            await revise("second", "Second attempt.")
+            await asyncio.to_thread(store.approve, run, "alice", first["version"], "approve", key="stale")
+        release.set()
+        if mode == "failed-resend":
+            failed = await _waiting_interaction(
+                journal, run, "plan", "awaiting_approval", lambda value: value["ai_revision"]["error"],
+            )
+            assert (failed["brief"], failed["version"], failed["revision"]) == (BRIEF, first["version"], 1)
+            assert failed["ai_revision"] == {"used": 0, "error": "model_error"}
+            await revise("first", "First attempt.")
+            assert _mailbox(store, run) == {_human_message_id(run, "first"): True}
+            await revise("second", "Second attempt.")
+
+        revised = await _waiting_interaction(
+            journal, run, "plan", "awaiting_approval", lambda value: value["revision"] == 2,
+        )
+        expected = ["First attempt."] if mode == "queued-stale" else ["First attempt.", "Second attempt."]
+        assert feedback_seen == expected and len(models) == 1 + len(expected)
+        assert revised["brief"].endswith(expected[-1]) and revised["version"] != first["version"]
+        assert revised["ai_revision"]["used"] == 1 and revised["expires_at"] == first["expires_at"]
+        assert await journal.get_event_async(run, "brief_locked", 0) is None
+        await asyncio.to_thread(store.approve, run, "alice", revised["version"], "reject", key="reject")
+        assert await asyncio.wait_for(handle.get_result(), 10) == {"approval": "reject"}
+        if mode != "failed-resend":
+            steps = await journal.list_workflow_steps_async(run)
+            assert any(
+                step["function_name"] == "DBOS.recv"
+                and (step["output"] or {}).get("decision") == "approve"
+                for step in steps
+            )
+            assert await journal.get_event_async(run, "brief_locked", 0) is None
+
+    install_inference(monkeypatch, infer)
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("during_revision", [False, True])
+def test_native_approval_expiry_rejects_queued_commands_and_late_revision_results(
+    journal, domain_facts, hold_first_interaction, monkeypatch, during_revision,
+):
+    _, models, _, _ = domain_facts
+    reached, release = hold_first_interaction
+    clock_offset = 0
+    monkeypatch.setattr(dbos_workflow, "_interaction_now", lambda: time.time() + clock_offset)
+
+    async def infer(request):
+        nonlocal clock_offset
+        if request.schema_name == "PlanDecision":
+            return json.dumps(dict(action="ready", questions=[], brief_md=BRIEF))
+        assert during_revision and request.schema_name == "BriefRevision"
+        clock_offset = 60
+        return json.dumps(dict(brief_md=BRIEF + "\nLate update."))
+
+    async def scenario():
+        nonlocal clock_offset
+        run = "human-expiry-" + str(during_revision)
+        handle = await _start(run)
+        store = durable.RunClient()
+        assert await asyncio.to_thread(reached.wait, 10)
+        first = await _event(journal, run, "plan")
+        await asyncio.to_thread(
+            store.approve, run, "alice", first["version"], "revise" if during_revision else "approve",
+            key="before-expiry", feedback="Add scope." if during_revision else None,
+        )
+        if not during_revision:
+            clock_offset = 60
+        release.set()
+        assert await asyncio.wait_for(handle.get_result(), 10) == {"approval": "expired"}
+        assert len(models) == (2 if during_revision else 1)
+        assert await _event(journal, run, "plan") == first
+        assert await journal.get_event_async(run, "brief_locked", 0) is None
+
+    install_inference(monkeypatch, infer)
+    asyncio.run(scenario())
+
+
+def test_native_manual_edits_create_new_versions_and_only_one_approval_enters_manager(
+    journal, domain_facts, monkeypatch,
+):
+    _, models, _, _ = domain_facts
+    entering = []
+
+    async def start_manager(run_id, state, config):
+        entering.append(state.brief)
+        raise RuntimeError("Reached the Manager gate")
+
+    monkeypatch.setattr(manager, "run_manager", start_manager)
+    install_inference(monkeypatch, lambda _: json.dumps(dict(action="ready", questions=[], brief_md=BRIEF)))
+
+    async def scenario():
+        run = "human-approval-gate"
+        handle = await _start(run)
+        store = durable.RunClient()
+
+        async def plan_at(revision):
+            return await _waiting_interaction(
+                journal, run, "plan", "awaiting_approval", lambda value: value["revision"] == revision,
+            )
+
+        first = await plan_at(1)
+        await asyncio.to_thread(
+            store.approve, run, "alice", first["version"], "edit", BRIEF + "\nManual scope.", key="edit-b",
+        )
+        second = await plan_at(2)
+        await asyncio.to_thread(
+            store.approve, run, "alice", second["version"], "edit", BRIEF, key="edit-a",
+        )
+        third = await plan_at(3)
+        assert first["content_hash"] == third["content_hash"] != second["content_hash"]
+        assert len({plan["version"] for plan in (first, second, third)}) == 3
+        assert third["ai_revision"]["used"] == 0 and third["expires_at"] == first["expires_at"]
+        assert not entering and len(models) == 1
+
+        # Simulate two approvals that already passed admission before consumption.
+        command = dict(owner="alice", version=third["version"], decision="approve")
+        await asyncio.gather(*(
+            journal.send_async(
+                run, command, topic="approval",
+                idempotency_key=f"human:{run_data.digest(dict(run_id=run, owner='alice', key=key))}",
+            )
+            for key in ("approve-one", "approve-two")
+        ))
+        with pytest.raises(RuntimeError, match="Reached the Manager gate"):
+            await asyncio.wait_for(handle.get_result(), 10)
+        assert len(entering) == 1
+        assert entering[0].markdown == BRIEF and entering[0].version == third["version"]
+        assert await _event(journal, run, "brief_locked") == third["version"]
+        states = _mailbox(store, run)
+        assert sorted(states[_human_message_id(run, key)] for key in ("approve-one", "approve-two")) == [False, True]
+        with pytest.raises(RunConflict, match="no longer waiting"):
+            await asyncio.to_thread(
+                store.approve, run, "alice", third["version"], "edit", BRIEF, key="locked-edit",
+            )
+
+    asyncio.run(scenario())
 
 
 def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts, monkeypatch):

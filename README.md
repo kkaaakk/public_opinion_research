@@ -6,7 +6,7 @@
 
 FastAPI 和 `por run` / `por smoke` 通过同一 RunClient 和 DBOSClient 提交任务。`por.run` 在 owner 分区内执行图片理解、Plan、澄清及 Brief 审批。获批后，Manager 经 DBOSRunner 调度公开舆情和内部知识取证，自行复核证据并让 Report Agent 起草或修改报告。三个专业 Agent 使用 SDK 原生 Runner。根验证 Manager 的结构化审核结果，再交付终稿。
 
-`por.events` 交付原生 Stream，`por.finalize` 处理取消、清算和授权恢复。PostgreSQL 保存 Journal、请求和账本。应用版本为 `por-manager-v7`，SDK Runtime 为 `sdk-manager-v7`。旧版 Journal 由匹配发行版排空，历史报告按 Run ID 保留。 [执行架构](docs/architecture/agent-loop.md) · [部署和恢复](docs/architecture/dbos-deployment.md) · [第 04 轮审计](docs/audits/harness-simplification-round04.md)
+`por.events` 交付原生 Stream，`por.finalize` 处理取消、清算和授权恢复。PostgreSQL 保存 Journal、请求和账本。应用版本为 `por-manager-v8`，SDK Runtime 为 `sdk-manager-v7`。旧版 Journal 由匹配发行版排空，历史报告按 Run ID 保留。 [执行架构](docs/architecture/agent-loop.md) · [部署和恢复](docs/architecture/dbos-deployment.md) · [第 04 轮审计](docs/audits/harness-simplification-round04.md)
 
 ## 🆕 扩展功能
 
@@ -125,6 +125,11 @@ por clarify <run-id>
 por report <run-id>
 por retry <run-id>
 ```
+
+`por approve` 和 `por clarify` 默认为本次操作生成 UUID，并在发送前打印 Key 和交互版本。
+成功返回表示消息已提交。用 `por status <run-id>` 查看实际操作结果。
+需要重发时，传入原 `--key` 和 `--version`，并保留原操作参数和正文。
+AI 修改失败后若要再执行一次，使用新 Key，可省略 `--key` 让 CLI 生成。 [人工交互协议](docs/architecture/research-brief.md#persistent-human-interaction)
 
 首次真实端到端验证使用 `por smoke "调研某品牌近期舆情"`。它固定读取
 `config.smoke.yaml`，但仍然走完整的 RunClient → DBOS → Executor → Agents SDK 链路。
