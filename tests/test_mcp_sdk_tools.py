@@ -259,6 +259,8 @@ def test_invalid_mcp_arguments_never_reach_the_remote_server(
                     '{"path":"' + counter.as_posix() + '"}',
                     call_id="missing",
                 ),
+                function_call("record", "[]", call_id="non-object"),
+                function_call("record", "{", call_id="malformed"),
             ],
             [
                 function_call(
@@ -292,10 +294,14 @@ def test_invalid_mcp_arguments_never_reach_the_remote_server(
     assert missing_result.status == "failed"
     assert "query" in str(missing_result.model_output)
     assert "required" in str(missing_result.model_output)
+    for call_id in ("non-object", "malformed"):
+        result = runtime.harness.results[call_id]
+        assert result.status == "failed"
+        assert "expected a JSON object" in str(result.model_output)
     # The corrected call runs after the model receives the validation error.
     assert runtime.harness.results["valid"].status == "succeeded"
     assert counter.read_text(encoding="utf-8").splitlines() == ["ok"]
-    assert sorted(outcomes) == ["failed", "failed", "returned"]
+    assert sorted(outcomes) == ["failed"] * 4 + ["returned"]
 
 
 def test_apify_input_rejection_returns_actionable_tool_error(tmp_path):

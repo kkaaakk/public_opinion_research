@@ -15,6 +15,7 @@ import contextlib
 from typing import Any
 
 import pytest
+from budget_support import observe_model_usage
 from langchain_core.tools import StructuredTool
 from sdk_model_support import Reply, install_sequence
 
@@ -493,13 +494,21 @@ def test_graph_metadata_propagates_to_children(monkeypatch):
 # 验证追踪开关不影响预算和令牌统计。
 def test_token_accounting_is_identical_with_tracing_enabled(monkeypatch):
     journal: list[dict[str, Any]] = []
-    install_sequence(monkeypatch, Reply("done", 10, 5))
+    response = Reply("done", 10, 5)
+    install_sequence(monkeypatch, response, response)
 
-    with _enabled_langsmith(monkeypatch, journal):
-        _response, delta = asyncio.run(
+    with monkeypatch.context() as patch, observe_model_usage() as untraced:
+        patch.setattr(langsmith_module, "langsmith_enabled", lambda: False)
+        plain = asyncio.run(
+            generate_text("openai:fixture", "hi", component="token_regression")
+        )
+    with _enabled_langsmith(monkeypatch, journal), observe_model_usage() as delta:
+        traced = asyncio.run(
             generate_text("openai:fixture", "hi", component="token_regression")
         )
 
+    assert traced == plain == "done"
+    assert delta == untraced
     assert delta["model_calls"] == 1
     assert delta["input_tokens"] == 10
     assert delta["output_tokens"] == 5

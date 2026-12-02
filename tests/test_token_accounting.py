@@ -174,7 +174,11 @@ def _compact_sdk(harness, data, agent):
 
 
 def test_high_context_pressure_triggers_compaction(monkeypatch):
-    install_sequence(monkeypatch, {"rolling_summary": "compacted history"})
+    progress = "Check the most recent source."
+    install_sequence(
+        monkeypatch,
+        {"rolling_summary": "compacted history", "research_progress": progress},
+    )
     harness, data, agent = _sdk_compaction(
         Configuration(context_capacity_tokens=1800, memory={"recent_model_turns": 1})
     )
@@ -183,6 +187,7 @@ def test_high_context_pressure_triggers_compaction(monkeypatch):
     assert len(compacted.input) == 4
     assert compacted.input[0] == data.input[0]
     assert harness.history_summary["covered_history_until"] == 7
+    assert progress in compacted.input[1]["content"]
 
 
 def test_low_context_pressure_skips_compaction(monkeypatch):

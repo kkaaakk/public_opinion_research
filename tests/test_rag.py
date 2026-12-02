@@ -976,7 +976,7 @@ def test_enrich_query_images_appends_synthetic_context_once(monkeypatch):
     assert "Recognized image context from the user's question" in message.content
     assert "Uploaded UI screenshot" in message.content
     assert message.additional_kwargs["rag_query_image_context"] is True
-    assert second_result == (None, {})
+    assert second_result is None
     assert len(calls) == 1
 
 

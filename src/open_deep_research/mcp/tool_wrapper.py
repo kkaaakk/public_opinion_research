@@ -13,6 +13,7 @@ No MCP-specific executor or second registry lives here.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable
 from dataclasses import replace
@@ -103,9 +104,11 @@ def build_mcp_tool(
     validator_class.check_schema(schema)
     validator = validator_class(schema)
 
-    async def invoke(context: ToolContext[Any], _arguments: str) -> Any:
-        record = context.context.harness.results[context.tool_call_id]
-        args = record.args
+    async def invoke(context: ToolContext[Any], arguments: str) -> Any:
+        try:
+            args = json.loads(arguments)
+        except json.JSONDecodeError:
+            args = None
         if not isinstance(args, dict):
             raise MCPToolError(
                 f"MCP tool '{context.tool_name}' rejected its arguments: "

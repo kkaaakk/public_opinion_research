@@ -676,7 +676,8 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
                 assert all(text in rendered for text in ("Edited Brief", "timeline report", "company report", "Reach is unverified.", "risk assessment", "response strategy"))
                 report_calls += 1
                 if report_calls == 2:
-                    assert REPORT in rendered and "Add owners and timing" in rendered
+                    revision_input = data[0]["content"]
+                    assert REPORT in revision_input and "Add owners and timing" in revision_input
                     return REPORT + "\nAssign a response owner within 24 hours."
                 return REPORT
             if "You prepare enterprise public-opinion research" in rendered:
@@ -853,7 +854,7 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
         assert names.count("por.manager_tool") == 9
         assert names.count("_model_call_step") == 7
         stored = [
-            step["output"]["observation"]
+            step["output"]["artifact"]
             for step in steps
             if step["function_name"] == "por.manager_tool"
             and step["output"]["tool_call_id"] == "revision"

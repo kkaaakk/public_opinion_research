@@ -249,7 +249,7 @@ def test_vision_failure_keeps_workflow_running_and_processes_remaining_images(
     state = {"messages": [_image_message(_data_url(), _data_url())]}
     generate.side_effect = [
         RuntimeError("Vision unavailable"),
-        (RECOGNIZED_TEXT, {}),
+        RECOGNIZED_TEXT,
     ]
 
     message = asyncio.run(intake.enrich_query_images(state["messages"], {}))
