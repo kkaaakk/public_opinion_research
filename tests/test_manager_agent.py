@@ -23,7 +23,12 @@ from sqlalchemy.engine import URL
 from open_deep_research import budget
 from open_deep_research.configuration import Configuration
 from open_deep_research.llm.generation import ModelOutputError
-from open_deep_research.runtime import sdk_runtime, tool_executor
+from open_deep_research.runtime import (
+    agent_memory,
+    sdk_context,
+    sdk_runtime,
+    tool_executor,
+)
 from open_deep_research.runtime.agent_tool import specialist_tool
 from open_deep_research.runtime.sdk_context import ObservedToolResult, SDKContextHarness
 from open_deep_research.state import (
@@ -127,6 +132,14 @@ def domain_facts(journal, monkeypatch):
     request = _request()
     models, tools, publications = {}, {}, []
     lock = threading.Lock()
+    stored = {}
+
+    def save_memory(run, role, ref, value):
+        with lock:
+            assert stored.setdefault((run, role, ref), value) == value
+
+    monkeypatch.setattr(agent_memory, "_save", save_memory)
+    monkeypatch.setattr(agent_memory, "_load", lambda run, role, ref: stored.get((run, role, ref)))
 
     def begin(scope, workflow, executor):
         with lock:
@@ -330,8 +343,6 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
         @business_tool(domain="web_search")
         async def web_search(context: ToolContext, query: str) -> str:
             contexts[query] = context.context
-            if query == "left":
-                context.context.harness._offloaded["left-only"] = "left-only marker"
             if query in {"left", "right"}:
                 if {"left", "right", "company"} <= contexts.keys():
                     parallel_started.set()
@@ -357,7 +368,7 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
             data = call["input"]
             rendered = f"{prompt} {data}"
             if ref == "openai:report":
-                assert {tool.name for tool in call["tools"]} == {"get_research_result", "get_history", "get_tool_result"}
+                assert {tool.name for tool in call["tools"]} == {"get_research_result", "get_tool_result"}
                 assert all(text in rendered for text in ("Edited Brief", "timeline report", "company report", "Reach is unverified.", "risk assessment", "response strategy"))
                 report_calls += 1
                 if report_calls == 2:
@@ -395,7 +406,7 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
                 )
             outputs = _outputs(data)
             if prompt.startswith(manager.MANAGER_PROMPT):
-                assert {tool.name for tool in call["tools"]} == {"public_signal", "internal_knowledge", "report_agent", "get_research_result", "get_history", "get_tool_result"}
+                assert {tool.name for tool in call["tools"]} == {"public_signal", "internal_knowledge", "report_agent", "get_research_result", "get_tool_result"}
                 assert call["output_schema"].name() == "ManagerResult"
                 if not outputs:
                     return [
@@ -435,14 +446,15 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
                 return _decision(revised["result_id"])
 
             assert call["output_schema"].name() == "ResearchResult"
-            task = prompt.split("Manager's current evidence assignment:\n", 1)[1].splitlines()[0]
+            assignment = data[0]["content"]
+            task = assignment.split("Manager's current evidence assignment:\n", 1)[1].splitlines()[0]
             if task == "timeline":
-                assert "left report" in prompt and "right report" in prompt
-                assert "company report" not in prompt
+                assert assignment.count("RESEARCH_") == 2
+                assert all(report not in assignment for report in ("left report", "right report", "company report"))
             if outputs:
                 return _evidence(task)
             name = "rag_search" if task == "company" else "web_search"
-            assert {tool.name for tool in call["tools"]} == {name, "get_research_result", "get_history", "get_tool_result"}
+            assert {tool.name for tool in call["tools"]} == {name, "get_research_result", "get_tool_result"}
             return [_call(name, "shared-inner-id", {"query": task})]
 
         _install_model(monkeypatch, infer)
@@ -522,10 +534,11 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
         assert set(contexts) == {"left", "right", "company", "timeline"}
         left, right = contexts["left"], contexts["right"]
         assert left is not right and left.tool_executor is not right.tool_executor
-        assert (
-            left.harness._offloaded["left-only"] == "left-only marker"
-            and not right.harness._offloaded
-        )
+        left_source = left.harness.results["shared-inner-id"]
+        right_source = right.harness.results["shared-inner-id"]
+        assert left_source.result_ref != right_source.result_ref
+        assert "Public evidence for left" in left_source.observation
+        assert "Public evidence for right" in right_source.observation
         assert (
             left.harness.last_settlement.succeeded
             and right.harness.last_settlement.succeeded
@@ -664,12 +677,12 @@ def test_native_delivery_fails_closed(journal, domain_facts, monkeypatch, case):
         if "You prepare enterprise public-opinion research" in str(input_items):
             return json.dumps({"action": "ready", "questions": [], "brief_md": BRIEF})
         if ref == "openai:report":
-            if case == "stale" and "revise with the prior evidence" in prompt:
-                assert "first report" in prompt and "new evidence report" not in prompt
+            if case == "stale" and "revise with the prior evidence" in str(input_items):
+                assert "first report" in str(input_items) and "new evidence report" not in str(input_items)
             return "# One heading\nInsufficient." if case == "invalid-markdown" else REPORT
         outputs = _outputs(input_items)
         if not prompt.startswith(manager.MANAGER_PROMPT):
-            task = prompt.split("Manager's current evidence assignment:\n", 1)[1].splitlines()[0]
+            task = input_items[0]["content"].split("Manager's current evidence assignment:\n", 1)[1].splitlines()[0]
             return _evidence(task) if outputs else [_call("web_search", task, {"query": task})]
         if case == "missing":
             return _decision("no-candidate")
@@ -850,6 +863,7 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
     from types import SimpleNamespace
 
     bodies, models, admissions, outcomes = [], [], [], []
+    memory = {}
     checkpoint = None
     commit = False
     serializer = RunJSON()
@@ -860,8 +874,9 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
         if checkpoint is not None:
             return serializer.deserialize(checkpoint)
         result = await invoke()
-        if commit:
-            checkpoint = serializer.serialize(result)
+        if not commit:
+            raise ExecutionControlError("Journal commit lost")
+        checkpoint = serializer.serialize(result)
         return result
 
     def admit(scope, *_args, **_kwargs):
@@ -879,6 +894,8 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
     monkeypatch.setattr(tool_executor, "DBOS", SimpleNamespace(
         workflow_id="run", step_id=7, executor_id="worker", run_step_async=run_step,
     ))
+    monkeypatch.setattr(sdk_context, "DBOS", tool_executor.DBOS)
+    monkeypatch.setattr(agent_memory, "_save", lambda run, role, ref, value: memory.setdefault((run, role, ref), value))
     monkeypatch.setattr(budget.BudgetManager, "admit_tool", admit)
     monkeypatch.setattr(budget.BudgetManager, "settle_tool", finish)
     monkeypatch.setattr(StageContext, "observe", observe)
@@ -892,8 +909,10 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
         outputs = _outputs(call["input"])
         models.append(bool(outputs))
         if outputs:
-            assert outputs == {"same-inner": "Cited evidence"}
+            original = json.loads(outputs["same-inner"])
+            assert original["output"] == "Cited evidence"
             return _evidence("repeated")
+        assert len(call["input"]) == 1 and call["input"][0]["content"] == "Approved assignment"
         return [_call(search.name, "same-inner")]
 
     async def dispatch():
@@ -916,15 +935,23 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
 
     async def scenario():
         nonlocal commit
-        first, first_record, first_budget = await dispatch()
-        assert checkpoint is None
+        with pytest.raises(ExecutionControlError, match="Journal commit lost"):
+            await dispatch()
+        assert checkpoint is None and len(admissions) == 1
+        lost = {ref for _, _, ref in memory}
+        assert len(lost) == 2
         commit = True
         second, second_record, second_budget = await dispatch()
         replay, replay_record, replay_budget = await dispatch()
-        assert first == second == replay
-        assert first_record.observation == second_record.observation == replay_record.observation
+        assert second == replay
+        assert second_record.observation == replay_record.observation
+        artifact = replay_record.observation
+        [tool_ref] = artifact["tool_refs"]
+        assert {artifact["id"], tool_ref}.isdisjoint(lost)
+        assert len(memory) == 4
+        assert memory["run", "public_signal", artifact["id"]] == artifact
         assert replay_record.status == "succeeded"
-        assert (first_budget, second_budget, replay_budget) == (1, 2, 2)
+        assert (second_budget, replay_budget) == (2, 2)
 
     asyncio.run(scenario())
     assert models == [False, True, False, True]
@@ -1036,8 +1063,10 @@ def test_accept_rejects_stale_report_from_parallel_evidence_batch(monkeypatch):
             reviewed = {"research_version": state.research_version, "conclusion": review.model_dump()}
             candidate = {"id": "FIRST", "markdown": REPORT, "review": reviewed}
             harness.results["draft"] = record("draft", "report_agent", 2, candidate)
+            harness.results["parallel"] = record("parallel", "report_agent", 2, dict(candidate, id="EXTRA"))
             await research._accept(harness)
             assert state.report and state.report.id == "FIRST"
+            assert "EXTRA" not in harness.accepted_artifacts
             assert harness.protected_tool_call_id == "draft"
             state.report_approval = ManagerResult(approved=True, report_id="FIRST", reason="Reviewed")
             harness.results["a-stale"] = record("a-stale", "report_agent", 3, dict(candidate, id="STALE"))
@@ -1045,6 +1074,7 @@ def test_accept_rejects_stale_report_from_parallel_evidence_batch(monkeypatch):
             await research._accept(harness)
             await research._accept(harness)
             assert state.report is state.review is state.report_approval is None
+            assert "STALE" not in harness.accepted_artifacts
             assert harness.protected_tool_call_id is None
             assert list(state.research_results) == ["first", "z-new"]
             assert reviewed["research_version"] != state.research_version

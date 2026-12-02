@@ -205,7 +205,16 @@ rag_query_rewrite_enabled: true
 
 ### Run 内记忆
 
-正式和 smoke 配置共用 `memory` 下的 Session、Research Progress 与压缩设置。Manager 调度补研时，专业角色从本 Run 已提交的 Session 继承自己的历史。Manager 默认收到证据或报告摘要及引用，可以按需查阅完整正文。上下文达到阈值后，较早的大结果先保留原文引用，再按完整模型轮次滚动摘要。 [记忆与执行架构](docs/architecture/agent-loop.md#run-内记忆与上下文)
+每次专业调用都有自己的 SDK 历史。补研使用当前任务、获批 Brief 和已接受成果引用。Manager 收到成果摘要及引用，可分页查阅完整正文。L1 在工具返回前保存原文，L2 在模型调用前滚动生成摘要和研究进度。 [记忆与执行架构](docs/architecture/agent-loop.md#run-内记忆与上下文)
+
+| 配置 | 默认值与作用 |
+| --- | --- |
+| `memory.tool_result_max_chars` | `2400`。成功工具结果超过该字符数时以预览和引用进入 SDK。有证据价值的小结果也保存原文，并向 SDK 返回全文和引用。 |
+| `memory.tool_result_preview_chars` | `480`。大结果预览的正文字符数，须小于单次结果阈值。 |
+| `memory.compression_enabled` / `memory.compact_threshold` | `true` / `0.80`。启用 L2 并按扣除固定输出空间后的窗口计算触发占用率。 |
+| `memory.recent_model_turns` | `3`。保留的最近完整模型交互轮次。 |
+| `rolling_compaction_model` / `rolling_compaction_model_max_tokens` | 历史摘要与研究进度共用的模型和单次输出上限。 |
+| `context_capacity_tokens` | 应用上下文窗口。未设置时按模型解析，未知别名默认 `32768`。 |
 
 ### 预算和 SDK 轮次
 

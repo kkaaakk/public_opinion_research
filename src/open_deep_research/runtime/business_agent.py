@@ -24,25 +24,22 @@ from open_deep_research.tools.registry import (
 )
 
 
-def research_assignment(
-    state: RunState, role: str, task: str, *, references_only: bool = False
-) -> str:
-    """Attach the approved Brief and bounded prior evidence for this specialist."""
-    history = [
+def research_assignment(state: RunState, role: str, task: str) -> str:
+    """Attach the approved Brief and references to the specialist's accepted work."""
+    refs = [
         f"{artifact.id} — {artifact.task}"
-        + ("" if references_only else f"\n{artifact.result.report}")
         for artifact in reversed(tuple(state.research_results.values()))
         if artifact.role == role
     ]
-    prior, bounded = truncate_text_to_token_budget("\n\n".join(history), 4096)
+    prior, bounded = truncate_text_to_token_budget("\n".join(refs), 4096)
     if bounded:
         prior += "\n[Older or longer evidence remains in the accepted research artifacts.]"
     return (
-        f"Approved Brief version {state.brief.version}:\n{state.brief.markdown}\n\n"
         f"Manager's current evidence assignment:\n{task}\n\n"
+        f"Approved Brief version {state.brief.version}:\n{state.brief.markdown}\n\n"
         f"Prior results from this specialist:\n{prior or 'None'}\n\n"
-        "Read prior research with get_research_result and recover offloaded tool output "
-        "with get_tool_result. Use get_history for original messages and tool experience. "
+        "Read prior research with get_research_result. When a tool returns a preview, "
+        "use get_tool_result for the original passages or Skill instructions you need. "
         "Return the Markdown report with evidence and citations, a findings list, "
         "and an evidence_gaps list. Cite only evidence available for this assignment."
     )

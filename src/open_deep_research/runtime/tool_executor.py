@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from dataclasses import asdict, dataclass
+from itertools import islice
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -18,6 +20,7 @@ from langchain_core.runnables import RunnableConfig
 
 from open_deep_research.budget import BudgetManager, is_search_tool
 from open_deep_research.mcp.domain_filter import get_tool_domain
+from open_deep_research.runtime.agent_memory import save_memory, tool_result_reference
 from open_deep_research.runtime.sdk_context import SpecialistSettlement
 from open_deep_research.tools import tool_result_text
 from open_deep_research.workflow.execution import (
@@ -37,6 +40,7 @@ if TYPE_CHECKING:
     from open_deep_research.tools import BusinessTool
 
 LOGGER = logging.getLogger(__name__)
+_SOURCE_URL = re.compile(r"https?://[^\s\]\"<>)]+", re.IGNORECASE)
 
 # The Harness reports what the SDK observed; the ledger stores the durable
 # outcome. ``unobserved`` and ``running`` have no outcome and never settle a
@@ -96,6 +100,54 @@ def _result_text(name: str, output: Any) -> str:
     ):
         raise _ToolRejected(output)
     return tool_result_text(output)
+
+
+def _has_evidence(name: str, domain: str, output: str) -> bool:
+    # Actor launch, polling and discovery do not produce social evidence.
+    name = name.rsplit("__", 1)[-1]
+    if domain == "social_media":
+        if not re.fullmatch(r"get-dataset-items(?:_\d+)?", name):
+            return False
+    elif domain not in {"web_search", "rag", "enterprise_information"}:
+        return False
+    if name.replace("_", "-") in {"list-tools", "search-tools", "find-tools"}:
+        return False
+    return _contains_evidence(output)
+
+
+def _contains_evidence(payload: Any) -> bool:
+    if isinstance(payload, str):
+        payload = payload.strip()
+        if not payload or payload.casefold().startswith((
+            "no valid search results", "no relevant local knowledge", "no local rag",
+            "local rag retrieval is disabled", "local rag search failed:",
+            "error executing tool:", "error:", "no results", "no data",
+        )):
+            return False
+        if re.fullmatch(r"TOOL_[0-9a-f]{64}", payload):
+            return False
+        try:
+            payload = json.loads(payload)
+        except ValueError:
+            return True
+    if isinstance(payload, dict):
+        if (
+            payload.get("isError") or payload.get("error")
+            or payload.get("ok") is False or payload.get("success") is False
+            or str(payload.get("status", "")).casefold() in {"error", "failed", "cancelled", "aborted"}
+        ):
+            return False
+        for key in ("structured_content", "items", "results", "Result", "data", "content"):
+            if key in payload:
+                return _contains_evidence(payload[key])
+        return bool(payload.keys() - {
+            "status", "runId", "datasetId", "storages", "defaultDatasetId", "isError",
+            "ok", "success", "error", "message", "count", "total", "limit", "offset",
+            "result_ref", "tool_name", "call_id", "preview", "offloaded", "source_urls",
+        })
+    if isinstance(payload, list):
+        return any(_contains_evidence(item) for item in payload)
+    return bool(payload)
 
 
 class ToolExecutor:
@@ -246,6 +298,9 @@ class ToolExecutor:
                     output = await invoked
                 if not isinstance(output, SpecialistSettlement):
                     output = _result_text(record.tool_name, output)
+                    if not internal:
+                        record.evidence = _has_evidence(declaration.name, declaration.domain, output)
+                        output = await self._externalize(harness, record, output)
                     if call_id is not None:
                         await scope.observe(
                             "tool", dict(metadata, status="returned"),
@@ -284,8 +339,6 @@ class ToolExecutor:
                         f"Error executing tool: invalid {record.tool_name} arguments. "
                         "Use the declared argument schema."
                     )
-                    if record.tool_name == "update_research_progress":
-                        output += " Put the current integer expected_version inside the patch object."
                 else:
                     output = f"Error executing tool: {exc}"
                 harness.record_tool(
@@ -299,9 +352,6 @@ class ToolExecutor:
                 return output
             if isinstance(output, SpecialistSettlement):
                 record.model_output = output.model_output
-                record.session_ref = output.session_ref
-                record.progress = output.progress
-                record.summary = output.summary
                 harness.record_tool(call.context, "succeeded", output.artifact)
                 return output.model_output
             harness.record_tool(call.context, "succeeded", output)
@@ -312,6 +362,35 @@ class ToolExecutor:
             # Only an admitted call has a ledger row to settle.
             if call_id is not None:
                 await self._settle_call(scope.run_id, call_id, record.status)
+
+    async def _externalize(self, harness, record, output: str) -> str:
+        if harness.run_id is None or harness.config is None:
+            return output
+        policy = harness.config.memory
+        large = len(output) > policy.tool_result_max_chars
+        if not (record.evidence or large):
+            return output
+        original = {
+            "invocation_id": harness.sdk_run_id,
+            "call_id": record.tool_call_id,
+            "tool_name": record.tool_name,
+            "output": output,
+        }
+        ref = tool_result_reference(harness.run_id, self.role, original)
+        await save_memory(harness.run_id, self.role, ref, original)
+        record.result_ref = ref
+        if not large:
+            return tool_result_text({"result_ref": ref, "output": output})
+        urls = dict.fromkeys(
+            match.group()[:384] for match in islice(_SOURCE_URL.finditer(output), 8)
+        )
+        return tool_result_text({
+            "result_ref": ref,
+            "tool_name": record.tool_name,
+            "preview": output[:policy.tool_result_preview_chars],
+            "source_urls": list(urls)[:4],
+            "offloaded": True,
+        })
 
     def _authorize(self, name: str) -> BusinessTool:
         # Registration filters each role's tools; re-read the current domain at

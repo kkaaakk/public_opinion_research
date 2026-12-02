@@ -5,7 +5,7 @@ from agents.items import ModelResponse
 from agents.testing import assistant_message
 from agents.usage import Usage
 
-from open_deep_research.budget import BudgetExceeded, BudgetManager
+from open_deep_research.budget import BudgetExceeded, BudgetManager, model_usage
 from open_deep_research.llm.errors import ModelInvocationError, is_token_limit_exceeded
 from open_deep_research.web.run_data import (
     RunConflict,
@@ -190,25 +190,29 @@ def test_new_run_creates_one_empty_budget_in_the_enqueue_transaction(monkeypatch
     ]
 
 
-def test_current_terminal_projection_uses_budget_row_with_unsettled_usage(
-    budget_db, monkeypatch
+@pytest.mark.parametrize("version", ["por-manager-v5", "por-manager-v6"])
+def test_terminal_projection_uses_the_versioned_budget_row(
+    budget_db, monkeypatch, version
 ):
     from types import SimpleNamespace
 
     from open_deep_research.configuration import Configuration
     from open_deep_research.web import durable
-    from open_deep_research.workflow.dbos_config import VERSION
     from open_deep_research.workflow.dbos_workflow import terminal_frames
     from open_deep_research.workflow.execution import StageContext
 
-    BudgetManager.admit_model(
-        StageContext("run", "stage", "manager", 0, Configuration()), "run", "executor"
+    scope = StageContext("run", "stage", "manager", 0, Configuration())
+    settled = BudgetManager.admit_model(scope, "run", "executor")
+    BudgetManager._settle_model(
+        "run", settled, "returned", model_usage(Usage(input_tokens=7, total_tokens=7))
     )
+    BudgetManager.admit_model(scope, "run", "executor")
     failure = dict(kind="budget_exhausted", budget_resource="model_calls")
     events = {
         "failure": failure,
         "completed_stages": ["plan_research"],
         "current_stage": "manager_research",
+        "delivery": {"review": True},
     }
     store = object.__new__(durable.RunClient)
     store.engine = budget_db
@@ -218,7 +222,7 @@ def test_current_terminal_projection_uses_budget_row_with_unsettled_usage(
     request = {
         "id": "run",
         "data": {
-            "version": VERSION,
+            "version": version,
             "created": 1,
             "initial_budget": {"model_calls": 99},
         },
@@ -227,13 +231,14 @@ def test_current_terminal_projection_uses_budget_row_with_unsettled_usage(
         "cancel_requested": False,
     }
     native = SimpleNamespace(
-        app_version=VERSION, status="ERROR", completed_at=1000, updated_at=1000
+        app_version=version, status="ERROR", completed_at=1000, updated_at=1000
     )
     snapshot = store._outcome(request, native)
     assert snapshot["status"] == "failed" and snapshot["settlement"] == "settled"
-    assert snapshot["completed_steps"] == ["plan_research"]
+    assert snapshot["completed_steps"] == ["plan_research", "research_review", "report_agent"]
     assert (
-        snapshot["usage"]["model_calls"] == 1
+        snapshot["usage"]["model_calls"] == 2
+        and snapshot["usage"]["input_tokens"] == 7
         and not snapshot["usage"]["usage_complete"]
     )
     frames = list(terminal_frames(snapshot))

@@ -59,7 +59,7 @@ def _patch_tool_source(monkeypatch, tools) -> None:
     )
 
 
-_MEMORY_READS = {"get_history", "get_research_result", "get_tool_result"}
+_MEMORY_READS = {"get_research_result", "get_tool_result"}
 
 
 # 验证公众信号角色仅取得核心及授权的公开取证工具。

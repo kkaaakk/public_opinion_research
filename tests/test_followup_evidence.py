@@ -17,5 +17,5 @@ def test_manager_can_send_a_focused_followup_with_only_the_relevant_prior_result
     assignment = research_assignment(state, "public_signal", "Verify timing in the notice.")
     assert "Brief with original scope" in assignment and "lock-v2" in assignment
     assert "Verify timing in the notice." in assignment
-    assert "Public claim [https://example.test]" in assignment
-    assert "Private playbook" not in assignment
+    assert "public-1" in assignment and "get_research_result" in assignment
+    assert all(text not in assignment for text in ("Public claim", "internal-1", "Private playbook"))

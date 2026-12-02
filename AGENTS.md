@@ -12,8 +12,8 @@ The root validates and delivers the approved report. Read [the migration audit](
 [the execution architecture](docs/architecture/agent-loop.md) and
 [deployment](docs/architecture/dbos-deployment.md) before changing those boundaries.
 
-The application version is `por-manager-v5` and SDK Runtime is `sdk-manager-v5`.
-Older journals, including `por-manager-v4`, require their matching release to drain
+The application version is `por-manager-v6` and SDK Runtime is `sdk-manager-v6`.
+Older journals, including `por-manager-v5`, require their matching release to drain
 or recover. Existing historical records remain available through read-only
 projections. The DBOS journal and native status own execution. Only the durable
 Finalizer may apply an authorized rewind, once per failure generation. Business
@@ -22,7 +22,9 @@ Run totals in `por_domain.run_budget` and physical call receipts.
 
 `@business_tool` declares the SDK FunctionTool and trusted domain.
 `ToolManager` discovers and binds the catalog. `ToolExecutor` owns permission, tool invocation, observation and
-`por.manager_tool`. It uses BudgetManager to admit physical business calls.
+`por.manager_tool`. It uses BudgetManager to admit physical business calls and
+writes valuable or oversized tool results to Run-scoped `agent_memory` before
+returning the full small result or a preview with its reference to the SDK.
 DBOS journals the parent result. A committed Manager Tool replays its result.
 An uncommitted tool runs the whole child SDK Runner again and counts each actual
 attempt. The child has independent Context and bounded cleanup. Apify Actor
@@ -30,11 +32,13 @@ status and dataset reads are normal SDK tools. The single specialist invocation
 is the recovery unit.
 
 RunState carries the approved Brief, evidence by SDK call ID, the versioned
-Review, current report and final approval. Only the Manager accepts checked
-artifacts from committed Steps. The SDK assembles a role Session from committed
-batches. Research Progress, History Summary and offloaded tool results use the
-same Run-scoped domain table. The context hook checkpoints each Manager model
-window. BudgetManager shares one Run balance across all roles and the root handles the pre-approval
+Review, current report and final approval. Each specialist invocation starts a
+fresh native SDK Run. It saves its full artifact in `agent_memory` before the
+parent Step commits. The Manager accepts checked artifacts from committed Steps
+and builds the visibility index for the two paged memory tools. Rolling summaries
+and research progress live in the invocation's model input view. The context hook
+checkpoints changed Manager windows and compaction state in `por.agent_context`.
+BudgetManager shares one Run balance across all roles and the root handles the pre-approval
 transcript. Unknown
 model aliases use the configurable 32,768-token application window. RAG owns
 its indexing and retrieval. Runtime selectors validate and discard the former

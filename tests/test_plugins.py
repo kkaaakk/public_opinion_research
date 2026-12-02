@@ -453,7 +453,7 @@ def test_bulk_plugin_validation_checks_every_recipient_role(tmp_path):
         ),
         pytest.param({"servers": []}, {}, None, id="skills-only"),
         pytest.param(
-            {"servers": [], "tools": ("get_history",)},
+            {"servers": [], "tools": ("get_tool_result",)},
             {},
             None,
             id="memory-only",
@@ -916,7 +916,7 @@ def _structured(payload):
     return CallToolResult(content=[], structuredContent=payload)
 
 
-def test_heimao_and_qichacha_share_tool_ledger_and_raw_session(
+def test_heimao_and_qichacha_share_tool_ledger_and_saved_originals(
     repository_mcp, monkeypatch, budget_db
 ):
     fixture = repository_mcp
@@ -966,10 +966,8 @@ def test_heimao_and_qichacha_share_tool_ledger_and_raw_session(
     def save(run, role, ref, value):
         memory[run, role, ref] = value
 
-    def load(run, role, refs, _refs_only):
-        return {
-            ref: memory[run, role, ref] for ref in refs if (run, role, ref) in memory
-        }
+    def load(run, role, ref):
+        return memory.get((run, role, ref))
 
     monkeypatch.setattr(agent_memory, "_save", save)
     monkeypatch.setattr(agent_memory, "_load", load)
@@ -984,9 +982,6 @@ def test_heimao_and_qichacha_share_tool_ledger_and_raw_session(
     def recover(call):
         visible = outputs(call)
         assert "Budget guard skipped" in visible["over-budget"]
-        assert any(
-            "<Research Progress>" in str(item.get("content")) for item in call.input
-        )
         reference = json.loads(visible["risk"])
         assert reference["offloaded"] and risk_url in reference["source_urls"]
         return [
@@ -1003,7 +998,8 @@ def test_heimao_and_qichacha_share_tool_ledger_and_raw_session(
     def finish(call):
         page = json.loads(outputs(call)["reopen-risk"])
         assert page["call_id"] == "risk" and page["tool_name"] == risk_name
-        assert page["content"] == runtime.harness.results["risk"].observation[:200]
+        original = memory["fixture-run", "public_signal", page["result_ref"]]["output"]
+        assert page["content"] == original[:200]
         return [assistant_message("Fixture evidence retrieved.")]
 
     actor_args = {
@@ -1050,9 +1046,7 @@ def test_heimao_and_qichacha_share_tool_ledger_and_raw_session(
         max_tool_calls=7,
         specialist_max_turns=12,
         memory={
-            "session_enabled": True,
-            "working_memory_enabled": True,
-            "offload_threshold": 0.10,
+            "tool_result_max_chars": 2400,
             "compact_threshold": 0.95,
             "recent_model_turns": 1,
         },
@@ -1066,29 +1060,28 @@ def test_heimao_and_qichacha_share_tool_ledger_and_raw_session(
     async def run():
         token = stage_context.set(scope)
         try:
-            result = await runtime.run(
+            return await runtime.run(
                 "Check the complaint and the related registration record."
             )
-            ref = await runtime.harness.save_session()
-            session = await agent_memory.JournalSession.load(
-                "fixture-run", "public_signal", [ref]
-            )
-            return result, await session.get_items()
         finally:
             stage_context.reset(token)
 
-    _, history = asyncio.run(run())
+    history = asyncio.run(run()).to_input_list()
     records = runtime.harness.results
-    assert 'plugin="social-research@2.2.0"' in records["heimao"].observation
-    assert 'plugin="enterprise-research@1.0.0"' in records["qichacha"].observation
+    for key, name in (("heimao", "social-research@2.2.0"), ("qichacha", "enterprise-research@1.0.0")):
+        skill = records[key]
+        original = memory["fixture-run", "public_signal", skill.result_ref]["output"] if skill.result_ref else skill.observation
+        assert 'plugin="' + name + '"' in original
     assert source_url in records["data"].observation
-    assert json.loads(records["risk"].observation)["structured_content"] == risk_data
-    raw_risk = next(
+    risk_ref = records["risk"].result_ref
+    assert json.loads(memory["fixture-run", "public_signal", risk_ref]["output"])["structured_content"] == risk_data
+    visible_risk = next(
         item["output"]
         for item in history
         if item.get("call_id") == "risk" and item["type"] == "function_call_output"
     )
-    assert raw_risk == records["risk"].observation
+    assert visible_risk == records["risk"].observation
+    assert json.loads(visible_risk)["result_ref"] == risk_ref
     assert fixture.calls == [
         ("apify", actor_name, actor_args),
         ("apify", "get-actor-run", {"runId": "fixtureRun1"}),
