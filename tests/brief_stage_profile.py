@@ -15,12 +15,12 @@ from pathlib import Path
 
 import conftest
 import pytest
+from budget_support import observe_model_usage
 from langchain_core.messages import HumanMessage
 from sdk_model_support import install_inference, run_report_model
 from test_research_brief import BRIEF
 from test_role_reports_propagation import make_review, make_state
 
-from open_deep_research.budget import budget_capture
 from open_deep_research.configuration import Configuration
 from open_deep_research.workflow import intake, reporting
 from open_deep_research.workflow.brief import PlanDecision
@@ -44,7 +44,7 @@ async def measure(kind):
         }
     }
     start = time.perf_counter()
-    with budget_capture() as usage:
+    with observe_model_usage() as usage:
         if kind == "plan":
             await intake.plan_research(
                 [
@@ -53,7 +53,6 @@ async def measure(kind):
                     )
                 ],
                 cfg,
-                {},
             )
         else:
             state = make_state()
@@ -62,7 +61,6 @@ async def measure(kind):
                 make_review(state),
                 None,
                 Configuration.from_runnable_config(cfg),
-                {},
             )
             report = await run_report_model(
                 cfg["configurable"]["final_report_model"], prompt=prompt

@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from open_deep_research.budget import estimate_text_tokens
+from open_deep_research.llm.context import estimate_text_tokens
 
 MAX_BRIEF_TOKENS = 2500
 MAX_CLARIFICATION_ROUNDS = 3

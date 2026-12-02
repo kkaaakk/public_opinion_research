@@ -28,7 +28,7 @@ async def main() -> None:
         try:
             for attempt in range(3):
                 try:
-                    out, _ = await generate_structured(
+                    out = await generate_structured(
                         model_name,
                         "Decide: the user asked a complete question about Tesla safety. "
                         "Return need_clarification=false, question='', verification='proceed'.",
@@ -37,7 +37,7 @@ async def main() -> None:
                     print(f"  structured attempt {attempt+1}: {'PARSED' if out else 'NONE'}", out)
                 except Exception as exc:
                     print(f"  structured attempt {attempt+1}: ERROR {type(exc).__name__}: {str(exc)[:200]}")
-            plain, _ = await generate_text(model_name, "Reply with exactly: OK")
+            plain = await generate_text(model_name, "Reply with exactly: OK")
             print("  plain:", repr(plain)[:100])
         except Exception as exc:
             print(f"  init/invoke ERROR {type(exc).__name__}: {str(exc)[:300]}")

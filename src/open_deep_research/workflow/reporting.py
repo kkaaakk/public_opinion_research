@@ -2,16 +2,12 @@
 
 import re
 
-from open_deep_research.budget import (
-    REPORT_AUDIT_RESERVE,
-    ModelBudgetExceeded,
+from open_deep_research.configuration import Configuration, business_context
+from open_deep_research.llm.context import (
     estimate_text_tokens,
-    remaining_input_tokens,
-    remaining_output_tokens,
+    resolve_context_capacity,
     truncate_text_to_token_budget,
 )
-from open_deep_research.configuration import Configuration, business_context
-from open_deep_research.llm.context import resolve_context_capacity
 from open_deep_research.llm.generation import ModelOutputError
 from open_deep_research.prompts import public_opinion_final_report_generation_prompt
 from open_deep_research.state import (
@@ -47,7 +43,6 @@ def report_input(
     review: ReviewedResearch,
     feedback: str | None,
     cfg: Configuration,
-    usage: dict,
 ) -> tuple[str, int]:
     """Fit the complete Brief, Review and revision into the Report Agent's request."""
     base = public_opinion_final_report_generation_prompt.format(
@@ -80,23 +75,14 @@ def report_input(
     if cfg.memory.session_enabled and cfg.memory.compression_enabled:
         fixed += cfg.rolling_compaction_model_max_tokens
     output = min(cfg.final_report_model_max_tokens, capacity - fixed - 256)
-    remaining = remaining_output_tokens(cfg, usage, reserve_report=REPORT_AUDIT_RESERVE)
-    if remaining is not None:
-        output = min(output, remaining)
     input_limit = capacity - output
     if cfg.memory.compression_enabled:
         # The soft trigger still leaves room for a minimal set of source excerpts.
-        # The hard window and the physical audit reserve bound every draft.
         target = max(int(input_limit * cfg.memory.compact_threshold), fixed + 256 * len(chunks))
         input_limit = min(input_limit, target)
     available = input_limit - fixed
-    remaining = remaining_input_tokens(cfg, usage, reserve_report=REPORT_AUDIT_RESERVE)
-    if remaining is not None:
-        available = min(available, remaining - fixed)
     if output <= 0 or available < 256:
-        raise ModelBudgetExceeded(
-            "Insufficient input or output budget for the report and its audit"
-        )
+        raise ModelOutputError("The report assignment does not fit the model context window")
 
     bounded = []
     for chunk in chunks:

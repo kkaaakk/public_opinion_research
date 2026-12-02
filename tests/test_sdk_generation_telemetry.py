@@ -4,14 +4,11 @@ import asyncio
 
 import httpx2
 import pytest
+from budget_support import budget_scope, observe_model_usage
 from langchain_core.tools import tool
 from test_sdk_models import _chat_text, _mock_http
 
-from open_deep_research.budget import (
-    ModelBudgetExceeded,
-    budget_capture,
-    model_budget_admission,
-)
+from open_deep_research.budget import BudgetExceeded
 from open_deep_research.configuration import Configuration
 from open_deep_research.llm.errors import ModelInvocationError
 from open_deep_research.llm.generation import (
@@ -51,8 +48,8 @@ def test_generation_preserves_usage_native_parent_and_privacy(
         return httpx2.Response(200, json=body)
 
     _mock_http(monkeypatch, respond)
-    with correlation(run_id="trace-fixture"), business_span("report_generation"):
-        output, used = (
+    with observe_model_usage() as used, correlation(run_id="trace-fixture"), business_span("report_generation"):
+        output = (
             generate_text_sync(MODEL, "PRIVATE_PROMPT_SENTINEL")
             if synchronous
             else asyncio.run(generate_text(MODEL, "PRIVATE_PROMPT_SENTINEL"))
@@ -94,9 +91,10 @@ def test_structured_retries_trace_once_each_and_bill_invalid_output(
             json=_chat_text(request, content=next(outputs)),
         ),
     )
-    result, used = asyncio.run(
-        generate_structured(MODEL, "PRIVATE_PROMPT", ClarifyWithUser, max_attempts=2)
-    )
+    with observe_model_usage() as used:
+        result = asyncio.run(
+            generate_structured(MODEL, "PRIVATE_PROMPT", ClarifyWithUser, max_attempts=2)
+        )
     assert result.verification == "ok"
     assert used["model_calls"] == 2 and used["total_tokens"] == 30
     assert (
@@ -134,7 +132,7 @@ def test_failed_or_cancelled_request_closes_its_started_sdk_span(
         "cancelled": asyncio.CancelledError,
         "truncated": ModelOutputError,
     }[mode]
-    with budget_capture() as used, pytest.raises(expected):
+    with observe_model_usage() as used, pytest.raises(expected):
         asyncio.run(generate_text(MODEL, "PRIVATE_PROMPT"))
     assert len(sent) == len(generations(trace_capture)) == used["model_calls"] == 1
     assert used["total_tokens"] == (15 if mode == "truncated" else 0)
@@ -175,16 +173,15 @@ def test_parallel_async_and_sync_calls_preserve_identity(monkeypatch, trace_capt
 @pytest.mark.parametrize("inside_tool", [False, True])
 @pytest.mark.parametrize("synchronous", [False, True])
 def test_budget_admission_precedes_any_model_observation(
-    monkeypatch, trace_capture, inside_tool, synchronous
+    monkeypatch, trace_capture, inside_tool, synchronous, budget_db
 ):
     _mock_http(monkeypatch, lambda request: pytest.fail("unadmitted provider request"))
-    cfg = Configuration(budget_enabled=True, max_model_calls=2)
-    baseline = {"model_calls": 1}
+    cfg = Configuration(budget_enabled=True, max_model_calls=0)
 
     @tool
     def bounded_lookup(query: str) -> str:
         """Exercise the LangChain tool wrapper around an SDK call."""
-        return generate_text_sync(MODEL, query)[0]
+        return generate_text_sync(MODEL, query)
 
     async def run():
         if inside_tool:
@@ -195,9 +192,9 @@ def test_budget_admission_precedes_any_model_observation(
             return await asyncio.to_thread(generate_text_sync, MODEL, "PRIVATE_PROMPT")
         return await generate_text(MODEL, "PRIVATE_PROMPT")
 
-    with budget_capture() as used, model_budget_admission(cfg, lambda: baseline):
-        with pytest.raises(ModelBudgetExceeded):
+    with budget_scope(cfg):
+        with pytest.raises(BudgetExceeded):
             asyncio.run(run())
-    assert baseline == {"model_calls": 1}
+    used = budget_db.usage()
     assert used["model_calls"] == used["total_tokens"] == 0
     assert generations(trace_capture) == []

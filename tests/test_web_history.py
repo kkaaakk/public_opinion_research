@@ -180,11 +180,8 @@ def test_history_detail_matches_run_and_checks_owner_before_native_reads(
     row = db.execute.return_value.mappings.return_value.first
     row.return_value = stored
     monkeypatch.setattr(durable, "retry_generation", lambda *args: 0)
-    model_bill = Mock(return_value=({"model_calls": 2}, 0, True))
-    monkeypatch.setattr(durable, "model_bill", model_bill)
-    monkeypatch.setattr(
-        durable, "tool_ledger", lambda *args: {"tool_calls": 3, "search_calls": 1}
-    )
+    historical_usage = Mock(return_value=({"model_calls": 2, "tool_calls": 3, "search_calls": 1}, 0, True))
+    monkeypatch.setattr(durable, "historical_call_usage", historical_usage)
     monkeypatch.setattr(durable, "stage_errors", lambda *args: [])
     reports = [{"role": "public_signal", "content": "Published role result"}]
     stage_result = Mock(
@@ -220,7 +217,7 @@ def test_history_detail_matches_run_and_checks_owner_before_native_reads(
     stage_result.assert_called_with(native, "run", "por-datasource-stage-v1")
 
     native.read_stream_offset.return_value = {"type": "status"}
-    model_bill.return_value = ({"model_calls": 2}, 1, False)
+    historical_usage.return_value = ({"model_calls": 2, "tool_calls": 3, "search_calls": 1}, 1, False)
     monkeypatch.setattr(durable, "db_time", lambda _db: 3)
     assert http.get("/api/history/run", headers=HEADERS).status_code == 404
     native.reset_mock()
@@ -261,26 +258,30 @@ def test_persisted_report_reopens_in_history(native_case, monkeypatch):
 # 验证失败 SSE 运行保留已完成角色输出。
 @pytest.mark.integration
 def test_failed_sse_run_preserves_nested_role_outputs(native_case, monkeypatch):
-    from open_deep_research import budget
-    from open_deep_research.workflow.execution import stage_context, unconfirmed
+    from open_deep_research.budget import BudgetManager
+    from open_deep_research.workflow.execution import (
+        ExecutionControlError,
+        stage_context,
+    )
 
     case = native_case
-    finish = budget.finish_model_attempt
+    finish = BudgetManager._settle_model
 
-    def lose_receipt(run_id, call_id, usage):
+    def lose_receipt(run_id, call_id, status, usage):
         stage = stage_context.get()
         if stage is not None and stage.name == "report_agent":
-            raise unconfirmed("SECRET_DSN")
-        return finish(run_id, call_id, usage)
+            stage.unsettled = True
+            raise ExecutionControlError("SECRET_DSN")
+        return finish(run_id, call_id, status, usage)
 
-    monkeypatch.setattr(budget, "finish_model_attempt", lose_receipt)
+    monkeypatch.setattr(BudgetManager, "_settle_model", lose_receipt)
     run = case.create(owner="operator")
     result = case.wait(run, lambda r: r["events_complete"])
     record = reopen_history(case, result["run_id"], monkeypatch)
     assert record["status"] == "interrupted"
     assert result["status"] == "interrupted"
     assert result["settlement"] == "unresolved"
-    assert result["retry_safe"] is False
+    assert not result["usage"]["usage_complete"]
     assert record["report"] == ""
     assert {s["role"] for s in record["role_reports"]} == {
         "public_signal",
@@ -379,7 +380,7 @@ def test_report_provider_failure_preserves_usage_and_evidence_history(native_cas
             text("SELECT usage FROM por_domain.model_attempts WHERE run_id=:run AND stage_id=:stage"),
             {"run": run["run_id"], "stage": stage},
         ).scalar_one())
-    assert receipt["model_calls"] == 1 and receipt["usage_complete"] is False
+    assert receipt["usage_complete"] is False
     assert result["usage"]["usage_complete"] is False
     assert record["usage"] == result["usage"]
     assert len(case.models) == 2

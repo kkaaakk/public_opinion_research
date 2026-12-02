@@ -48,20 +48,18 @@ enabled_plugins:
   # - enterprise-research  # Requires QCC_API_KEY in .env.
 
 # ---------------------------------------------------------------------------
-# Budget, process tracing and final-report reservation
+# Run budget and process tracing
 # ---------------------------------------------------------------------------
 # Process-level Langfuse/OTel intent for Executor/Web startup. A Run snapshot
 # records it but cannot reinitialize or override process tracing.
 tracing_enabled: true
 budget_enabled: true
 max_model_calls: 120
-# One SDK turn may issue several parallel tools. Evidence tools retain
-# enough of the model budget for Manager dispatch, a draft, and final audit.
 max_tool_calls: 160
 max_search_calls: 120
+# New models check settled tokens. In-flight requests may finish above these limits.
 max_input_tokens: 4000000
 max_output_tokens: 400000
-budget_warning_ratio: 0.8
 
 # ---------------------------------------------------------------------------
 # Local RAG and hybrid retrieval

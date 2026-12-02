@@ -1,6 +1,6 @@
 # 业务执行与 Agent Loop
 
-应用版本为 `por-manager-v4`，SDK Runtime 为 `sdk-manager-v4`。锁定依赖为 DBOS 3.3.0、官方 DBOSRunner 0.3.0 和 OpenAI Agents SDK 0.24.0。 [部署与恢复](dbos-deployment.md) · [本轮改造审计](../audits/harness-simplification-round01.md)
+应用版本为 `por-manager-v5`，SDK Runtime 为 `sdk-manager-v5`。锁定依赖为 DBOS 3.3.0、官方 DBOSRunner 0.3.0 和 OpenAI Agents SDK 0.24.0。 [部署与恢复](dbos-deployment.md) · [本轮改造审计](../audits/harness-simplification-round02.md)
 
 ## 执行架构
 
@@ -53,7 +53,7 @@ SDK 正常退出后 Manager 再接收一次结果，从 `RunResult.final_output`
 
 四个角色的 Session 以 `run_id:role` 标识。SDK 管理单次调用的历史与工具配对。专业角色在下一次补研时从已提交的同角色 Session 批次继承任务、消息和原始输出。独立角色可以并行。Manager 将同一轮同一角色的任务合并派发，以保证 Session 和进度的单写顺序。
 
-Research Progress 由模型用版本化 Patch 维护。Context Harness 在每次模型调用前注入最新进度和已覆盖历史的自由文本摘要。占用率达到 60% 时，先为较早的大型成功工具输出保存原文并替换为引用。引用、错误和最近的完整模型轮次保持可读。引用化后达到 80% 时，向现有模型账本申请一次摘要调用，汇总完整的新增历史区段。摘要的覆盖位置绑定原始前缀摘要值。程序先保存摘要及覆盖范围，再对送入模型的一份副本应用裁剪。
+Research Progress 由模型用版本化 Patch 维护。Context Harness 在每次模型调用前注入最新进度和已覆盖历史的自由文本摘要。占用率达到 60% 时，先为较早的大型成功工具输出保存原文并替换为引用。引用、错误和最近的完整模型轮次保持可读。引用化后达到 80% 时，通过统一模型准入发起一次摘要调用，汇总完整的新增历史区段。摘要的覆盖位置绑定原始前缀摘要值。程序先保存摘要及覆盖范围，再对送入模型的一份副本应用裁剪。
 
 本角色可用 `get_history` 和 `get_tool_result` 读取原始消息或工具输出。Manager 和 Report 可以读取当前 Run 的已接收产物。Internal Knowledge 可以查回公开和内部研究产物。Public Signal 可以查回自己的产物。
 
@@ -63,12 +63,12 @@ Research Progress 由模型用版本化 Patch 维护。Context Harness 在每次
 | --- | --- |
 | 根 Workflow | 冻结请求、时钟、澄清、审批和阶段事件。Plan、图片及 Brief 修订沿用原生持久边界。 |
 | DBOSRunner | Manager 的 `_model_call_step` 保存模型回复，包括最终结构化审核所用的回复。SDK 在正常执行和 journal 重放时解析同一输出。 |
-| `por.agent_context` | Manager 实际使用的输入窗口、摘要覆盖与本轮摘要用量。 |
-| `por.manager_tool` | 专业工具的完整产物、模型可见摘要、记忆批次引用及局部用量。 |
+| `por.agent_context` | Manager 实际使用的输入窗口与摘要覆盖。 |
+| `por.manager_tool` | 专业工具的完整产物、模型可见摘要和记忆批次引用。 |
 | `por.agent_session` | Manager 审核通过后提交自身 Session 批次的引用。 |
 | `por_domain.agent_memory` | PostgreSQL JSONB 保存角色 Session 批次、进度版本、摘要和原始工具输出。 |
-| 业务账本 | `model_attempts` 和 `tool_calls` 记录原子准入、实际模型用量和工具终态。 |
+| 业务预算 | `run_budget` 保存当前 Run 汇总。 `model_attempts` 和 `tool_calls` 保存物理调用审计及结算状态。 |
 
 DBOS 重放已提交的 Manager 模型回复及专业 Step，SDK 通过同一接收路径重建业务成果和审核。未提交的 Manager 模型调用重新执行。未提交的专业 Step 从子 Runner 的第一轮重新执行，起点包含此前已提交的角色记忆。已写入且匹配原始范围的摘要可以复用。专业 Agent 内的实际模型请求和工具调用可重复发生，每次准入据实入账。人工恢复由 Finalizer 在同一根 Run ID 上应用授权切点并保留 journal 前缀。 [工具执行与预算](tools.md) · [版本与恢复](dbos-deployment.md#应用版本切换)
 
-Manager 通过 SDK 的 `manager_max_turns` 限制模型轮次。取证和报告调用均受 `specialist_max_turns` 限制。专业协调调用和内部记忆工具分别记录，内部工具不占用外部工具和检索额度。Manager、专业 Agent 及工具内实际模型请求都走同一个物理账本。开启预算时，取证为 Manager 派工、报告生成、候选查阅和最终批准保留模型调用与 Token 余量。报告 Agent 带工具推理时先保护正文生成所需额度。原子准入拒绝工具轮次时，SDK Model 在保留的生成轮次中使用已有证据输出正文。已审核报告通过原生 Event 交付，后续查询读取同一结果。
+Manager 使用 SDK 的 `manager_max_turns`。取证和报告使用 `specialist_max_turns`。所有真实 Run 模型请求，包括 L2 与工具内请求，都通过 `metered_model_response` 访问 BudgetManager。模型、业务工具及搜索次数采用硬上限，Input 和 Output Token 使用已经结算的软上限。专业 Agent Tool 和内部记忆工具免占业务工具及搜索额度。BudgetManager 拒绝准入时，控制异常经 SDK 和根 Workflow 交给 Finalizer，终态标记为 `budget_exhausted`。已通过 Manager 审核的报告由根 Workflow 读取 `run_budget` 后附上用量摘要，经原生 Event 交付。

@@ -237,7 +237,7 @@ def test_old_retry_key_never_grants_a_later_failure_and_new_key_can_retry(
         events = assert_consistent(case, run, completed)
         # Usage is composed from the model_attempts ledger since por-call-ledger-v1;
         # the stage-note double count this file once asserted (28) is gone.
-        assert completed["usage"]["model_calls"] == 18
+        assert completed["usage"]["model_calls"] == 11
         assert attempts == [1, 2, 3]
         assert len(case.models) == 2
         assert case.calls == {"public_signal": 1, "internal_knowledge": 1}

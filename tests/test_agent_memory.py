@@ -189,13 +189,12 @@ def test_level_one_recovers_exact_pg_output_and_preserves_errors_and_recent_turn
         reader = SDKContextHarness(role="public_signal", task_id="other-attempt")
         reader.run_id = harness.run_id
         arguments = json.dumps({"result_ref": ref, "offset": 10, "limit": 100})
-        from open_deep_research.runtime.sdk_runtime import RunBudget
+
         from open_deep_research.runtime.tool_executor import ToolExecutor
 
         tool = get_tool_result.sdk_tool
         reader.tool_executor = ToolExecutor(
-            reader.role, frozenset({"core"}), harness.config, {}, RunBudget({}),
-            {tool.name: get_tool_result, get_history.name: get_history},
+            reader.role, frozenset({"core"}), {}, {tool.name: get_tool_result, get_history.name: get_history},
         )
 
         async def read(call_id):
@@ -272,7 +271,7 @@ def test_research_progress_compaction_followup_report_and_native_replay(
     parallel, entered = asyncio.Event(), set()
     turns, tool_requests = Counter(), Counter()
     summaries, model_views = [], []
-    reservation = []
+    summary_runs = []
 
     async def rendezvous(role):
         entered.add(role)
@@ -350,7 +349,7 @@ def test_research_progress_compaction_followup_report_and_native_replay(
                     + COUNTEREVIDENCE
                 )
             memory.extend(source_ids)
-            reservation.append(scope.reserve_report)
+            summary_runs.append(scope.run_id)
             return json.dumps({"rolling_summary": " ".join(memory)})
         if "You prepare enterprise public-opinion research" in view:
             return json.dumps({"action": "ready", "questions": [], "brief_md": BRIEF})
@@ -519,7 +518,7 @@ def test_research_progress_compaction_followup_report_and_native_replay(
     assert done["report"].startswith(report)
     assert tool_requests == {"AA": 1, "CN-SH": 2}
     assert (
-        len(summaries) >= 2 and reservation and all(value > 0 for value in reservation)
+        len(summaries) >= 2 and set(summary_runs) == {run["run_id"]}
     )
     assert fetched_ref and any(
         role == "public_signal_agent" and count == 1
@@ -630,7 +629,6 @@ def test_real_journal_reenters_memory_boundary_once(
     from dbos import DBOS, SetWorkflowID
 
     from open_deep_research.runtime import agent_memory, sdk_context
-    from open_deep_research.runtime.sdk_runtime import RunBudget
     from open_deep_research.runtime.tool_executor import ToolExecutor
     from open_deep_research.tools import memory
     from open_deep_research.web.run_data import RunJSON
@@ -671,9 +669,7 @@ def test_real_journal_reenters_memory_boundary_once(
         harness.tool_executor = ToolExecutor(
             harness.role,
             frozenset({"core"}),
-            cfg,
             {},
-            RunBudget(initial={}),
             {declaration.name: declaration},
         )
         arguments = json.dumps(

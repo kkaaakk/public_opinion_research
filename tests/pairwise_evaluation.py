@@ -8,7 +8,7 @@ from open_deep_research.llm.generation import generate_structured
 
 
 def _grade(schema, prompt):
-    result, _ = asyncio.run(generate_structured(
+    result = asyncio.run(generate_structured(
         "anthropic:claude-opus-4-20250514", prompt, schema,
         max_tokens=20000,
         extra_body={"thinking": {"type": "enabled", "budget_tokens": 16000}},

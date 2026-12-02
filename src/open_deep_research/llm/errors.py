@@ -5,11 +5,10 @@
 class ModelInvocationError(RuntimeError):
     """Safe replay classification for a completed, failed provider attempt."""
 
-    def __init__(self, error_type, *, context_limit=False, budget_usage=None):
+    def __init__(self, error_type, *, context_limit=False):
         super().__init__(error_type)
         self.error_type = error_type
         self.context_limit = context_limit
-        self.budget_usage = budget_usage or {}
 
 
 # 结合模型名称和异常信息判断是否超出上下文限制。

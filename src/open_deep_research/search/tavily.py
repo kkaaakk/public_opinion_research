@@ -209,8 +209,6 @@ async def _tavily_search(
     max_char_to_include = configurable.max_content_length
 
     # Step 5: Summarize one page at a time under page and elapsed-time bounds.
-    # A single in-flight model bill keeps the shared token budget consistent and
-    # avoids a burst of DB pool users.
     summarized_results: dict[str, dict[str, Any]] = {}
     omitted_results: list[tuple[str, dict[str, Any]]] = []
     summarized_count = 0
@@ -357,7 +355,7 @@ async def summarize_webpage(
         )
 
         # Execute summarization with timeout to prevent hanging
-        summary, _budget = await asyncio.wait_for(
+        summary = await asyncio.wait_for(
             generate_structured(
                 model_name,
                 prompt_content,

@@ -82,9 +82,9 @@ def test_incomplete_synthesis_retries_last_response_without_repeating_roles(
     assert done["completed_steps"].count("manager_research") == 1
     assert done["report"].startswith(fixture.FINAL_REPORT + "\n\n---")
     report_steps = [
-        step["output"]["record"] for step in native_client().list_workflow_steps(run["run_id"])
+        step["output"] for step in native_client().list_workflow_steps(run["run_id"])
         if step["function_name"] == "por.manager_tool"
-        and step["output"]["record"]["tool_name"] == "report_agent"
+        and step["output"]["tool_name"] == "report_agent"
     ]
     assert [record["status"] for record in report_steps] == ["failed", "succeeded"]
     assert report_steps[-1]["observation"]["markdown"] == fixture.FINAL_REPORT

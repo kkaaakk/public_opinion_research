@@ -7,7 +7,6 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from open_deep_research import budget
-from open_deep_research.runtime import tool_executor
 from open_deep_research.workflow import execution
 from open_deep_research.workflow.dbos_config import domain_engine, native_client
 
@@ -22,8 +21,8 @@ def test_finished_receipt_retries_control_only(
     case = native_case
     injected = []
     lock = threading.Lock()
-    module = budget if boundary == "model" else tool_executor
-    name = "finish_model_attempt" if boundary == "model" else "finish_tool_call"
+    module = budget.BudgetManager
+    name = "_settle_model" if boundary == "model" else "settle_tool"
     original = getattr(module, name)
 
     def fail_once(*args):
@@ -48,22 +47,20 @@ def test_finished_receipt_retries_control_only(
     done = case.wait(run, lambda r: r["events_complete"])
     assert injected and done["status"] == "completed", done["error"]
     # Mandatory report paging adds one 14-token Manager SDK response.
-    assert done["usage"]["model_calls"] == 17 and done["usage"]["total_tokens"] == 213
+    assert done["usage"]["model_calls"] == 10 and done["usage"]["total_tokens"] == 136
     with domain_engine().connect() as db:
         physical = db.execute(
             text("SELECT stage_id, usage FROM por_domain.model_attempts WHERE run_id=:r"),
             {"r": run["run_id"]},
         ).all()
-    initial = case.state["runtime"]["budget"]["model_calls"]
-    assert initial == 7
-    assert len(physical) == done["usage"]["model_calls"] - initial
+    assert len(physical) == done["usage"]["model_calls"]
     assert all(row.usage is not None for row in physical)
     assert sum("_agent:" in row.stage_id and "report_agent:" not in row.stage_id for row in physical) == 4
     pages = [
-        step["output"]["record"]
+        step["output"]
         for step in native_client().list_workflow_steps(run["run_id"])
         if step["function_name"] == "por.manager_tool"
-        and step["output"]["record"]["tool_name"] == "get_research_result"
+        and step["output"]["tool_name"] == "get_research_result"
     ]
     assert len(pages) == 1 and pages[0]["args"]["section"] == "markdown"
     assert case.calls == {"public_signal": 1, "internal_knowledge": 1}
@@ -92,7 +89,7 @@ def test_finished_receipt_retries_control_only(
     assert case.client.read_events(run["run_id"], "alice", 0, 1000) == events
 
 
-def test_failed_generations_keep_the_final_report_reservation(native_case, monkeypatch):
+def test_failed_generations_exhaust_the_existing_run_allowance(native_case, monkeypatch):
     from dbos_support import retry_observed_failure
     from sdk_model_support import Reply, install_inference
 
@@ -110,11 +107,11 @@ def test_failed_generations_keep_the_final_report_reservation(native_case, monke
 
     install_inference(monkeypatch, infer)
 
-    async def invalid_plan(messages, config, usage):
+    async def invalid_plan(messages, config):
         await generate_text("openai:invalid-plan", "brief")
 
     monkeypatch.setattr(engine.intake, "plan_research", invalid_plan)
-    case.cfg["configurable"].update(max_model_calls=13)
+    case.cfg["configurable"].update(max_model_calls=2)
     run = case.create()
 
     def observed(generation):
@@ -127,76 +124,64 @@ def test_failed_generations_keep_the_final_report_reservation(native_case, monke
         )
 
     first = observed(0)
-    assert first["usage"]["model_calls"] == 8 and len(calls) == 1
+    assert first["usage"]["model_calls"] == 1 and len(calls) == 1
     retry_observed_failure(case, run, "first-bad-response", first)
     second = observed(1)
-    assert second["usage"]["model_calls"] == 9 and len(calls) == 2
-    assert not second["retry_safe"] and "model budget" in second["retry_reason"]
-    with pytest.raises(RunConflict, match="model budget"):
+    assert second["usage"]["model_calls"] == 2 and len(calls) == 2
+    assert not second["retry_safe"] and "model_calls" in second["retry_reason"]
+    with pytest.raises(RunConflict, match="model_calls"):
         case.client.retry(
-            run["run_id"], "alice", "preserve-report-reserve", second["state_version"]
+            run["run_id"], "alice", "budget-exhausted", second["state_version"]
         )
     assert case.client.get(run["run_id"], "alice")["generation"] == 1
     assert len(calls) == 2
 
 
-def test_parallel_models_share_run_limit_and_final_report_reservation(native_case, monkeypatch):
+def test_parallel_models_share_the_last_call_allowance(native_case, monkeypatch):
     import asyncio
     from uuid import uuid4
 
-    from dbos import DBOS
+    from dbos import DBOS, SetWorkflowID
     from sdk_model_support import install_inference
 
     from open_deep_research.configuration import Configuration
     from open_deep_research.llm.generation import generate_text
 
     case = native_case
-    case.cfg["configurable"].update(max_model_calls=12)
+    case.cfg["configurable"].update(max_model_calls=2)
     run = case.create(approval=True)
     paused = case.wait(run, lambda r: r["status"] == "awaiting_approval")
-    assert paused["usage"]["model_calls"] == 8
+    assert paused["usage"]["model_calls"] == 1
     barrier = threading.Barrier(2)
     invoked = []
 
     def infer(request):
         if request.model_ref == "openai:shared-budget":
-            invoked.append(execution.stage_context.get().reserve_report)
+            invoked.append(execution.stage_context.get().run_id)
             return "provider response"
 
     install_inference(monkeypatch, infer)
 
     @DBOS.workflow(name=f"por.test.shared_budget.{uuid4().hex}")
-    async def inference(reserve):
+    async def inference():
         scope = execution.StageContext(
-            run["run_id"],
-            DBOS.workflow_id,
-            "test_model",
-            0,
+            run["run_id"], DBOS.workflow_id, "test_model", 0,
             Configuration.from_runnable_config(case.cfg),
-            case.state["runtime"]["budget"],
-            reserve_report=reserve,
         )
         token = execution.stage_context.set(scope)
         try:
-            if reserve == budget.MANAGER_REPORT_RESERVE:
-                await asyncio.to_thread(barrier.wait, 10)
-
+            await asyncio.to_thread(barrier.wait, 10)
             await generate_text("openai:shared-budget", "request")
             return True
-        except budget.ModelBudgetExceeded:
+        except budget.BudgetExceeded:
             return False
         finally:
             execution.stage_context.reset(token)
 
-    handles = [DBOS.start_workflow(inference, budget.MANAGER_REPORT_RESERVE) for _ in range(2)]
-    assert sorted(h.get_result() for h in handles) == [False, True]
-    assert invoked == [budget.MANAGER_REPORT_RESERVE]
-    assert DBOS.start_workflow(inference, budget.REPORT_AUDIT_RESERVE).get_result()
-    assert DBOS.start_workflow(inference, budget.REPORT_AUDIT_RESERVE - 1).get_result()
-    assert DBOS.start_workflow(inference, 0).get_result()
-    assert not DBOS.start_workflow(inference, 0).get_result()
-    assert invoked == [
-        budget.MANAGER_REPORT_RESERVE, budget.REPORT_AUDIT_RESERVE,
-        budget.REPORT_AUDIT_RESERVE - 1, 0,
-    ]
-    assert case.client.get(run["run_id"], "alice")["usage"]["model_calls"] == 12
+    handles = []
+    for attempt in range(2):
+        with SetWorkflowID(f"{run['run_id']}:test-model-{attempt}"):
+            handles.append(DBOS.start_workflow(inference))
+    assert sorted(handle.get_result() for handle in handles) == [False, True]
+    assert invoked == [run["run_id"]]
+    assert case.client.get(run["run_id"], "alice")["usage"]["model_calls"] == 2

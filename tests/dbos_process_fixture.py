@@ -38,11 +38,12 @@ import pytest
 from dbos import DBOS
 from manager_sdk_support import install_sdk
 
+from open_deep_research.budget import BudgetManager
 from open_deep_research.configuration import Configuration
 from open_deep_research.web.executor import launch
 from open_deep_research.workflow.execution import (
     ExecutionControlError,
-    admit_tool_call,
+    StageContext,
 )
 
 
@@ -85,33 +86,20 @@ async def ownership_step(request):
     directory = Path(request["directory"])
     run_id = request["run_id"]
     wf, executor = DBOS.workflow_id, DBOS.executor_id
-    admitted = await asyncio.to_thread(
-        admit_tool_call,
-        Configuration(),
-        run_id,
-        wf,
-        executor,
-        "probe-call",
-        "external_lookup",
-        False,
-        generation=0,
-    )
-    if admitted == "duplicate":
+    if (directory / "old-active").exists():
         raise ExecutionControlError("The probe already reached its barrier")
+    scope = StageContext(run_id, wf, "ownership_probe", 0, Configuration())
+    await asyncio.to_thread(
+        BudgetManager.admit_tool, scope, wf, executor, "external_lookup",
+        search=False, internal=False,
+    )
     (directory / "old-active").write_text(executor)
     while not (directory / "ownership.release").exists():
         await asyncio.sleep(0.05)
     try:
         await asyncio.to_thread(
-            admit_tool_call,
-            Configuration(),
-            run_id,
-            wf,
-            executor,
-            "stale-call",
-            "external_lookup",
-            False,
-            generation=0,
+            BudgetManager.admit_tool, scope, wf, executor, "external_lookup",
+            search=False, internal=False,
         )
     except ExecutionControlError:
         (directory / "old-denied").write_text("stale executor denied")

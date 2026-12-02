@@ -7,6 +7,7 @@ from typing import get_type_hints
 import httpx2
 import pytest
 from agents import OpenAIChatCompletionsModel, OpenAIResponsesModel
+from budget_support import observe_model_usage
 from test_sdk_models import _chat_text, _mock_http
 
 from open_deep_research.llm.generation import generate_structured, generate_text
@@ -168,9 +169,10 @@ def test_openai_chat_only_gateway_uses_shared_operator_configuration(monkeypatch
             "OPENAI_API_BASE": "https://gateway.example.test/v1",
         }
     }
-    result, used = asyncio.run(
-        generate_text("openai:gateway-model", "question", config=config)
-    )
+    with observe_model_usage() as used:
+        result = asyncio.run(
+            generate_text("openai:gateway-model", "question", config=config)
+        )
     assert result == "gateway reply" and used["total_tokens"] == 15
 
 
@@ -200,15 +202,16 @@ def test_claude_structured_mode_does_not_force_tools_during_manual_thinking(
 
     _mock_http(monkeypatch, respond)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-only")
-    result, used = asyncio.run(
-        generate_structured(
-            "anthropic:claude-sonnet-4",
-            "summarize",
-            Summary,
-            max_tokens=2000,
-            extra_body={"thinking": thinking} if thinking else None,
+    with observe_model_usage() as used:
+        result = asyncio.run(
+            generate_structured(
+                "anthropic:claude-sonnet-4",
+                "summarize",
+                Summary,
+                max_tokens=2000,
+                extra_body={"thinking": thinking} if thinking else None,
+            )
         )
-    )
     assert result.summary == "evidence" and used["model_calls"] == 1
 
 

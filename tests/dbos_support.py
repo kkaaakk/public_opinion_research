@@ -85,7 +85,7 @@ def stage_observations(run_id):
         ):
             used[stage] = merge_budget_usage(
                 used.get(stage),
-                loads(usage) if usage is not None else {"model_calls": 1},
+                dict(loads(usage) if usage is not None else {}, model_calls=1),
             )
     store = RunClient()
     stages = {}
@@ -139,10 +139,11 @@ def holds_business_slot(run_id):
 
 
 def has_pending_model_usage(run_id):
-    from open_deep_research.budget import model_bill
-
     with domain_engine().connect() as db:
-        return bool(model_bill(db, run_id)[1])
+        return bool(db.scalar(
+            text("SELECT 1 FROM por_domain.model_attempts WHERE run_id=:r AND status='admitted' LIMIT 1"),
+            {"r": run_id},
+        ))
 
 
 async def record_scripted_model_attempt():

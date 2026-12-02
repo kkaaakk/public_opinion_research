@@ -6,31 +6,29 @@ from types import SimpleNamespace
 
 import pytest
 from agents import Usage
+from budget_support import observe_model_usage
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.messages.ai import UsageMetadata, add_usage
 from langchain_core.tools import tool
 from sdk_model_support import Reply, install_sequence
 
 from open_deep_research.budget import (
+    BudgetManager,
     append_budget_summary,
-    budget_capture,
-    budget_from_sdk_usage,
-    budget_usage_with_reason,
-    capture_budget_usage,
-    context_pressure_ratio,
     diff_budget_usage,
     empty_budget_usage,
-    estimate_context_tokens,
-    estimate_text_tokens,
-    filter_tool_calls_for_budget,
     format_budget_summary,
-    is_over_budget,
-    is_over_model_budget,
+    is_search_tool,
     merge_budget_usage,
-    remaining_model_calls,
-    truncate_text_to_token_budget,
+    model_usage,
 )
 from open_deep_research.configuration import Configuration
+from open_deep_research.llm.context import (
+    context_pressure_ratio,
+    estimate_context_tokens,
+    estimate_text_tokens,
+    truncate_text_to_token_budget,
+)
 from open_deep_research.llm.generation import (
     ModelOutputError,
     generate_structured,
@@ -63,7 +61,7 @@ def _model_delta(attempts, usage=None):
     reported = dict(usage or {})
     inputs = reported.pop("input_token_details", {})
     outputs = reported.pop("output_token_details", {})
-    delta = budget_from_sdk_usage(Usage(
+    delta = model_usage(Usage(
         requests=attempts, **reported,
         input_tokens_details={
             "cached_tokens": inputs.get("cache_read", 0),
@@ -143,16 +141,18 @@ def test_missing_usage_never_fabricates_tokens():
 def test_one_sdk_response_counts_once(monkeypatch, schema):
     payload = {"summary": "done", "key_excerpts": "source"} if schema else "done"
     calls = install_sequence(monkeypatch, payload)
-    response, usage = asyncio.run(
-        generate_structured("openai:fixture", "hi", Summary)
-        if schema else generate_text("openai:fixture", "hi")
-    )
+    with observe_model_usage() as usage:
+        response = asyncio.run(
+            generate_structured("openai:fixture", "hi", Summary)
+            if schema else generate_text("openai:fixture", "hi")
+        )
     assert response is not None and len(calls) == usage["model_calls"] == 1
 
 
 def test_each_structured_sdk_retry_counts_separately(monkeypatch):
     calls = install_sequence(monkeypatch, {}, {}, {"summary": "done", "key_excerpts": "source"})
-    result, usage = asyncio.run(generate_structured("openai:fixture", "hi", Summary, max_attempts=3))
+    with observe_model_usage() as usage:
+        result = asyncio.run(generate_structured("openai:fixture", "hi", Summary, max_attempts=3))
     assert result.summary == "done"
     assert len(calls) == usage["model_calls"] == 3
 
@@ -160,7 +160,7 @@ def test_each_structured_sdk_retry_counts_separately(monkeypatch):
 @pytest.mark.parametrize("content", ["{}", "invalid JSON"])
 def test_invalid_sdk_structured_output_raises_and_is_billed(monkeypatch, content):
     install_sequence(monkeypatch, content)
-    with budget_capture() as usage, pytest.raises(ModelOutputError, match="Invalid structured output"):
+    with observe_model_usage() as usage, pytest.raises(ModelOutputError, match="Invalid structured output"):
         asyncio.run(generate_structured("openai:fixture", "hi", Summary))
     assert usage["model_calls"] == 1
 
@@ -253,51 +253,23 @@ def test_merge_matches_langchain_add_usage_semantics():
 
 
 # ---------------------------------------------------------------------------
-# 4./5. Multi-agent reducer: deltas only, no double count
-# ---------------------------------------------------------------------------
+# Historical RunFacts retain the higher observed usage without double counting.
 
 
-# 构造单节点预算增量，供并行合并测试使用。
-def _node_delta(message: AIMessage, *, attempts: int = 1) -> dict:
-    """Build the delta a node returns from provider Usage."""
-    return _model_delta(attempts, message.usage_metadata)
-
-
-# 验证并行角色增量各自只被 reducer 累计一次。
-def test_parallel_agent_deltas_reduce_once():
-    researcher_a = _node_delta(_message(10, 2))
-    researcher_b = _node_delta(_message(20, 4))
-    supervisor = _node_delta(_message(5, 1))
-
-    state: dict = {}
-    for delta in (researcher_a, researcher_b, supervisor):
-        state = merge_budget_usage(state, delta)
-
-    budget = state
-    assert budget["model_calls"] == 3
-    assert budget["input_tokens"] == 35
-    assert budget["output_tokens"] == 7
-    assert budget["total_tokens"] == 42
-
-
-# 验证子图返回本次新增消耗，不重复返回累计总量。
-def test_subgraph_delta_returns_only_the_increment():
-    baseline = _node_delta(_message(10, 2))
-    subgraph_total = merge_budget_usage(baseline, _node_delta(_message(4, 1)))
-
-    delta = diff_budget_usage(subgraph_total, baseline)
-
-    assert delta["model_calls"] == 1
-    assert delta["input_tokens"] == 4
-    assert delta["output_tokens"] == 1
-    # Re-applying the delta to the parent reproduces the subgraph total exactly once.
-    assert merge_budget_usage(baseline, delta) == subgraph_total
+def test_historical_lower_bound_does_not_add_prior_usage_again():
+    baseline = _model_delta(1, _message(10, 2).usage_metadata)
+    lower_bound = merge_budget_usage(baseline, _model_delta(1, _message(4, 1).usage_metadata))
+    remaining = diff_budget_usage(lower_bound, baseline)
+    assert remaining["model_calls"] == 1
+    assert remaining["input_tokens"] == 4
+    assert remaining["output_tokens"] == 1
+    assert merge_budget_usage(baseline, remaining) == lower_bound
 
 
 # 验证嵌套模型请求不会因捕获和外层统计重复记账。
 def test_nested_model_call_records_once_without_double_count(monkeypatch):
     install_sequence(monkeypatch, Reply("nested", 3, 2))
-    with budget_capture() as captured_usage:
+    with observe_model_usage() as captured_usage:
         asyncio.run(generate_text("openai:fixture", "hi"))
 
     assert captured_usage["model_calls"] == 1
@@ -306,97 +278,20 @@ def test_nested_model_call_records_once_without_double_count(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Policy: tool/search/model budgets (unchanged behavior)
+# Trusted search tool classification
 # ---------------------------------------------------------------------------
 
 
-# 验证工具次数预算耗尽后跳过后续调用。
-def test_filter_tool_calls_skips_after_tool_budget():
-    configurable = Configuration(budget_enabled=True, max_tool_calls=1)
-    tool_calls = [
-        {"name": "web_search", "args": {"query": "alpha"}, "id": "call_1"},
-        {"name": "rag_search", "args": {"query": "beta"}, "id": "call_2"},
-    ]
-    tools_by_name = {
-        "web_search": SimpleNamespace(name="web_search", metadata={"type": "search"}),
-        "rag_search": SimpleNamespace(name="rag_search", metadata={"type": "search"}),
-    }
-
-    allowed, skipped = filter_tool_calls_for_budget(
-        configurable,
-        {},
-        tool_calls,
-        tools_by_name,
-    )
-
-    assert [tool_call["id"] for tool_call in allowed] == ["call_1"]
-    assert [tool_call["id"] for tool_call in skipped] == ["call_2"]
+def test_search_classification_uses_names_and_catalog_metadata():
+    assert is_search_tool("web_search", None)
+    assert is_search_tool("rag_search", None)
+    assert is_search_tool("lookup", SimpleNamespace(metadata={"type": "search"}))
+    assert not is_search_tool("lookup", SimpleNamespace(metadata={}, args={"type": "search"}))
 
 
-# 验证工具次数耗尽不会阻断模型准入，两类预算保持独立。
-def test_tool_quota_does_not_block_model_admission():
-    """Tool/search exhaustion is an ordinary tool limit, not a model budget."""
-    tool_limited = Configuration(
-        budget_enabled=True, max_tool_calls=1, max_search_calls=1
-    )
-    usage = {"tool_calls": 1, "search_calls": 1}
-    assert is_over_budget(tool_limited, usage) is True
-    assert is_over_model_budget(tool_limited, usage) is False
-
-    model_limited = Configuration(budget_enabled=True, max_model_calls=1)
-    assert is_over_model_budget(model_limited, {"model_calls": 1}) is True
-    token_limited = Configuration(budget_enabled=True, max_input_tokens=10)
-    assert is_over_model_budget(token_limited, {"input_tokens": 10}) is True
-
-
-# 验证搜索预算耗尽后过滤检索工具调用。
-def test_filter_tool_calls_skips_after_search_budget():
-    configurable = Configuration(budget_enabled=True, max_search_calls=1)
-    usage = {"search_calls": 1}
-    tool_calls = [
-        {"name": "rag_search", "args": {"query": "alpha"}, "id": "call_1"},
-    ]
-
-    allowed, skipped = filter_tool_calls_for_budget(
-        configurable,
-        usage,
-        tool_calls,
-        {"rag_search": SimpleNamespace(name="rag_search", metadata={"type": "search"})},
-    )
-
-    assert allowed == []
-    assert skipped == tool_calls
-
-
-# 验证计算研究单元余额时为最终报告预留模型调用。
-def test_research_admission_preserves_three_delivery_calls():
-    configurable = Configuration(
-        budget_enabled=True,
-        max_model_calls=5,
-    )
-
-    assert remaining_model_calls(configurable, {"model_calls": 1}, reserve_report=3) == 1
-    assert remaining_model_calls(configurable, {"model_calls": 2}, reserve_report=3) == 0
-
-
-# 验证关闭预算管理时研究单元不受数量限制。
-def test_budget_disabled_has_unlimited_model_calls():
-    configurable = Configuration(budget_enabled=False, max_model_calls=1)
-
-    assert remaining_model_calls(configurable, {"model_calls": 100}, reserve_report=3) is None
-
-
-# 验证预算摘要保留执行中的降级原因。
-def test_budget_summary_includes_degradation_reasons():
-    configurable = Configuration(budget_enabled=True, max_model_calls=3)
-    usage = merge_budget_usage(
-        {},
-        budget_usage_with_reason("Internal sources did not cover the monitoring window."),
-    )
-
-    summary = format_budget_summary(configurable, usage)
-
-    assert "Internal sources did not cover the monitoring window." in summary
+def test_disabled_budget_allows_a_call_at_the_limit():
+    config = Configuration(budget_enabled=False, max_model_calls=1)
+    BudgetManager.require_available(config, {"model_calls": 100}, ("model_calls",))
 
 
 # ---------------------------------------------------------------------------
@@ -474,14 +369,16 @@ def test_configuration_validates_pressure_ordering():
         Configuration(memory={"offload_threshold": 0.8, "compact_threshold": 0.75})
 
 
-# 验证只有启用预算管理时才向报告追加消耗摘要。
-def test_budget_summary_appends_only_when_budget_enabled():
+
+def test_report_shows_usage_even_with_disabled_limits():
     report = "final report"
-    assert append_budget_summary(report, Configuration(budget_enabled=False), {}) == report
+    observed = _model_delta(1, _message().usage_metadata)
+    unbounded = append_budget_summary(report, Configuration(budget_enabled=False, max_model_calls=2), observed)
+    assert "- Model calls: 1\n" in unbounded
     appended = append_budget_summary(
         report,
         Configuration(budget_enabled=True, max_model_calls=2),
-        _node_delta(_message()),
+        observed,
     )
     assert appended.startswith(report)
     assert "### Budget usage" in appended
@@ -497,11 +394,11 @@ def test_estimate_text_tokens_handles_empty_text():
 def test_budget_merge_keeps_degradation_notes_without_model_calls():
     first = merge_budget_usage(
         {},
-        budget_usage_with_reason("first reason"),
+        {"degradation_reasons": ["first reason"]},
     )
     second = merge_budget_usage(
         {},
-        budget_usage_with_reason("second reason"),
+        {"degradation_reasons": ["second reason"]},
     )
 
     usage = merge_budget_usage(first, second)
@@ -514,69 +411,6 @@ def test_tool_messages_do_not_contribute_token_usage():
     """Only AIMessage usage reaches the handler; tool outputs never bill tokens."""
     assert not hasattr(ToolMessage(content="x", tool_call_id="call-1", name="web_search"), "usage_metadata")
 
-    usage = budget_from_sdk_usage(None)
+    usage = model_usage(None)
 
     assert usage["total_tokens"] == 0
-
-
-# 验证正常退出和抛错时捕获上下文都正确恢复。
-def test_budget_capture_context_manager_normal_and_exception_paths():
-    delta = {"model_calls": 1, "input_tokens": 3, "output_tokens": 2, "total_tokens": 5}
-    with budget_capture() as captured:
-        capture_budget_usage(delta)
-    assert captured["model_calls"] == 1
-    assert captured["total_tokens"] == 5
-
-    with pytest.raises(RuntimeError):
-        with budget_capture() as failed:
-            capture_budget_usage(delta)
-            raise RuntimeError("boom")
-    assert failed["model_calls"] == 1
-
-    with budget_capture() as restored:
-        capture_budget_usage({"tool_calls": 1})
-    assert restored["tool_calls"] == 1
-
-
-# 验证取消类 BaseException 也不会遗留预算捕获状态。
-def test_budget_capture_context_manager_resets_on_base_exception():
-    # 模拟取消类 BaseException，检查捕获上下文清理。
-    class CancellationLike(BaseException):
-        pass
-
-    with pytest.raises(CancellationLike):
-        with budget_capture():
-            capture_budget_usage({"model_calls": 1})
-            raise CancellationLike()
-
-    with budget_capture() as restored:
-        capture_budget_usage({"model_calls": 2})
-    assert restored["model_calls"] == 2
-
-
-# 验证嵌套与并行任务的预算捕获相互隔离。
-def test_budget_capture_context_manager_nested_and_parallel_isolation():
-    with budget_capture() as outer:
-        capture_budget_usage({"model_calls": 1})
-        with budget_capture() as inner:
-            capture_budget_usage({"model_calls": 2})
-        capture_budget_usage({"tool_calls": 1})
-    assert inner["model_calls"] == 2
-    assert outer["model_calls"] == 1
-    assert outer["tool_calls"] == 1
-
-    # 在独立异步上下文中记录指定模型调用次数并返回捕获结果。
-    async def capture(value: int) -> dict:
-        with budget_capture() as usage:
-            await asyncio.sleep(0)
-            capture_budget_usage({"model_calls": value})
-        return usage
-
-    # 并发运行两份预算捕获，检查各自用量不混合。
-    async def capture_parallel() -> tuple[dict, dict]:
-        first, second = await asyncio.gather(capture(3), capture(5))
-        return first, second
-
-    first, second = asyncio.run(capture_parallel())
-    assert first["model_calls"] == 3
-    assert second["model_calls"] == 5

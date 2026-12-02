@@ -24,14 +24,14 @@ from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
 from test_sdk_runtime import TOKENS, _runtime
 
 import open_deep_research.tools.plugins as plugin_loader
+from open_deep_research.budget import BudgetManager
 from open_deep_research.config_file import SMOKE_CONFIG_FILE
 from open_deep_research.configuration import Configuration
-from open_deep_research.llm import generation
 from open_deep_research.mcp import tools as mcp_tools_module
 from open_deep_research.mcp.tools import MCPServerSpec
 from open_deep_research.preflight import ERROR, READY, run_preflight
 from open_deep_research.public_opinion_agents import get_public_opinion_agent_spec
-from open_deep_research.runtime import agent_memory, tool_executor
+from open_deep_research.runtime import agent_memory
 from open_deep_research.runtime import business_agent as business_agent_module
 from open_deep_research.tools import BusinessTool, register_tool
 from open_deep_research.tools.plugins import (
@@ -917,7 +917,7 @@ def _structured(payload):
 
 
 def test_heimao_and_qichacha_share_tool_ledger_and_raw_session(
-    repository_mcp, monkeypatch
+    repository_mcp, monkeypatch, budget_db
 ):
     fixture = repository_mcp
     actor_name = "zhorex--weibo-scraper"
@@ -960,32 +960,7 @@ def test_heimao_and_qichacha_share_tool_ledger_and_raw_session(
         }
     )
     tools = asyncio.run(_discover(fixture.config, "public_signal"))
-    admitted, settled = {}, {}
-
-    def admit(
-        config, _run, _workflow, _executor, call_id, name, is_search, *, generation, internal=False
-    ):
-        assert not is_search
-        if (
-            not internal
-            and sum(not item[1] for item in admitted.values()) >= config.max_tool_calls
-        ):
-            return "rejected"
-        admitted[call_id] = (name, internal)
-        return "admitted"
-
-    def settle(_run, ledger_id, status):
-        settled[ledger_id] = status
-        return True
-
-    monkeypatch.setattr(tool_executor, "admit_tool_call", admit)
-    monkeypatch.setattr(tool_executor, "finish_tool_call", settle)
-
-    async def no_io(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(StageContext, "observe", no_io)
-    monkeypatch.setattr(generation, "begin_model_call", no_io)
+    budget_db.new_run("fixture-run")
     memory = {}
 
     def save(run, role, ref, value):
@@ -1085,7 +1060,7 @@ def test_heimao_and_qichacha_share_tool_ledger_and_raw_session(
     runtime = _runtime(tools=tools, model=model, config=config)
     runtime.harness.run_id = "fixture-run"
     scope = StageContext(
-        "fixture-run", "fixture-stage", "public_signal_agent", 0, config, {}
+        "fixture-run", "fixture-stage", "public_signal_agent", 0, config
     )
 
     async def run():
@@ -1102,7 +1077,7 @@ def test_heimao_and_qichacha_share_tool_ledger_and_raw_session(
         finally:
             stage_context.reset(token)
 
-    result, history = asyncio.run(run())
+    _, history = asyncio.run(run())
     records = runtime.harness.results
     assert 'plugin="social-research@2.2.0"' in records["heimao"].observation
     assert 'plugin="enterprise-research@1.0.0"' in records["qichacha"].observation
@@ -1121,19 +1096,19 @@ def test_heimao_and_qichacha_share_tool_ledger_and_raw_session(
         ("qcc-company", company_name, company_args),
         ("qcc-risk", company_name, risk_args),
     ]
-    assert {name for name, internal in admitted.values() if not internal} == {
+    admitted = budget_db.receipts("tool_calls")
+    assert {row["name"] for row in admitted if not row["internal"]} == {
         LOAD_SKILL_TOOL, actor_name, "get-actor-run", "get-dataset-items", company_name, risk_name,
     }
-    assert result.budget["tool_calls"] == 7 and not result.budget.get("search_calls")
-    assert [name for name, internal in admitted.values() if internal] == [
-        "get_tool_result"
-    ]
-    assert settled == dict.fromkeys(admitted, "returned")
+    usage = budget_db.usage("fixture-run")
+    assert usage["tool_calls"] == 7 and not usage["search_calls"]
+    assert [row["name"] for row in admitted if row["internal"]] == ["get_tool_result"]
+    assert all(row["status"] == "returned" for row in admitted)
 
 
 @pytest.mark.parametrize("timeout", [False, True], ids=["mcp-error", "timeout"])
 def test_qcc_provider_failure_returns_to_sdk_and_allows_reentry(
-    repository_mcp, monkeypatch, memory_ledger, timeout
+    repository_mcp, monkeypatch, budget_db, timeout
 ):
     name = "get_company_registration_info"
     error_text = "fixture MCP request timed out" if timeout else "Fixture provider failure"
@@ -1146,10 +1121,16 @@ def test_qcc_provider_failure_returns_to_sdk_and_allows_reentry(
         )
     )
     tools = asyncio.run(_discover(repository_mcp.config, "public_signal"))
+    budget_db.new_run("fixture-run")
     outcomes = []
+    settle = BudgetManager.settle_tool
+
+    def record_settlement(run_id, call_id, status):
+        outcomes.append((call_id, status))
+        return settle(run_id, call_id, status)
+
     monkeypatch.setattr(
-        tool_executor, "finish_tool_call",
-        lambda _run, call_id, status: outcomes.append((call_id, status)) or True,
+        BudgetManager, "settle_tool", record_settlement,
     )
 
     async def observe(*_args, **_kwargs):
@@ -1169,14 +1150,14 @@ def test_qcc_provider_failure_returns_to_sdk_and_allows_reentry(
             tool_arguments=arguments,
         )
         scope = StageContext(
-            "fixture-run", "fixture-stage", "public_signal_agent", 0, runtime.config, {}
+            "fixture-run", "fixture-stage", "public_signal_agent", 0, runtime.config
         )
         token = stage_context.set(scope)
         try:
             output = await executor.invoke(executor.tools[name].sdk_tool, context, arguments)
         finally:
             stage_context.reset(token)
-        assert executor.budget.delta["tool_calls"] == 1
+        assert budget_db.usage("fixture-run")["tool_calls"] == len(outcomes)
         return output, runtime.harness.results["company"].status
 
     assert asyncio.run(invoke()) == (f"Error executing tool: {error_text}", "failed")
@@ -1198,7 +1179,7 @@ def test_repository_plugin_without_token_fails_before_research(monkeypatch):
 
 
 # 验证 Agent 初始看到简介，并能通过 ToolExecutor 加载对应 Markdown。
-def test_agent_sees_skill_summary_and_loads_it_through_executor(tmp_path):
+def test_agent_sees_skill_summary_and_loads_it_through_executor(tmp_path, budget_db):
     _write_plugin(tmp_path, skills=[("xiaohongshu", "XHS Skill", "Note research guidance.")])
     config = _config(tmp_path)
 
@@ -1238,7 +1219,7 @@ def test_agent_sees_skill_summary_and_loads_it_through_executor(tmp_path):
         ],
         default_usage=TOKENS,
     )
-    runtime = _runtime("public_signal", tools=tools, model=model)
+    runtime = _runtime("public_signal", tools=tools, model=model, budget_db=budget_db)
     result = asyncio.run(runtime.run("task"))
 
     record = runtime.harness.results["skill"]
@@ -1312,9 +1293,8 @@ def test_public_signal_catalog_keeps_tavily_and_drops_retired_tools(
 
 # 验证 Agent 按 Skill 指引依次调用 Actor 发现、详情、执行与数据集工具。
 def test_agent_runs_apify_actor_chain_through_tool_executor(
-    tmp_path, monkeypatch, memory_ledger
+    tmp_path, monkeypatch, budget_db
 ):
-    from open_deep_research.runtime import tool_executor
 
     script = _write_mcp_server(tmp_path, APIFY_MCP_SERVER, "apify")
     _write_plugin(
@@ -1333,22 +1313,7 @@ def test_agent_runs_apify_actor_chain_through_tool_executor(
     )
     assert plugins.assembled_servers == frozenset({"apify"})
 
-    outcomes: list[str] = []
-
-    def finish(_run, _call_id, status):
-        outcomes.append(status)
-        return True
-
-    async def observe(_self, _kind, _payload, *, call_id=None):
-        return None
-
-    monkeypatch.setattr(tool_executor, "finish_tool_call", finish)
-    monkeypatch.setattr(StageContext, "observe", observe)
-    # This test isolates plugins and MCP; model and execution storage are out of scope.
-    async def begin_model_call(*_args):
-        return None
-
-    monkeypatch.setattr(generation, "begin_model_call", begin_model_call)
+    budget_db.new_run("fixture-run")
 
     model = ScriptedModel(
         [
@@ -1386,11 +1351,10 @@ def test_agent_runs_apify_actor_chain_through_tool_executor(
         "public_signal_agent",
         0,
         runtime.config,
-        {},
     )
     token = stage_context.set(scope)
     try:
-        result = asyncio.run(runtime.run("task"))
+        asyncio.run(runtime.run("task"))
     finally:
         stage_context.reset(token)
 
@@ -1401,8 +1365,8 @@ def test_agent_runs_apify_actor_chain_through_tool_executor(
     assert "https://www.xiaohongshu.com/explore/n1" in str(
         runtime.harness.results["items"].observation
     )
-    assert result.budget["tool_calls"] == 3
-    assert outcomes == ["returned"] * 3
+    assert budget_db.usage("fixture-run")["tool_calls"] == 3
+    assert [row["status"] for row in budget_db.receipts("tool_calls")] == ["returned"] * 3
 
 
 # 验证 Actor 失败会作为工具失败报告，不会伪装成成功证据。
@@ -1469,7 +1433,7 @@ def test_empty_dataset_returns_no_synthetic_evidence(tmp_path):
 
 
 # 验证插件声明的 MCP 工具经现有 ToolExecutor 执行并计入预算。
-def test_plugin_mcp_tool_runs_through_existing_tool_executor(tmp_path):
+def test_plugin_mcp_tool_runs_through_existing_tool_executor(tmp_path, budget_db):
     script = _write_mcp_server(tmp_path)
     _write_plugin(tmp_path, servers=[_stdio_server(script)], mcp=True)
 
@@ -1486,7 +1450,7 @@ def test_plugin_mcp_tool_runs_through_existing_tool_executor(tmp_path):
         ],
         default_usage=TOKENS,
     )
-    runtime = _runtime("public_signal", tools=[echo], model=model)
+    runtime = _runtime("public_signal", tools=[echo], model=model, budget_db=budget_db)
     result = asyncio.run(runtime.run("task"))
 
     record = runtime.harness.results["mcp"]
@@ -1496,7 +1460,7 @@ def test_plugin_mcp_tool_runs_through_existing_tool_executor(tmp_path):
 
 
 # 验证全局与插件 MCP 各自只装配一次，并都经 ToolExecutor 执行。
-def test_global_and_plugin_mcp_servers_load_once_and_execute(tmp_path, monkeypatch):
+def test_global_and_plugin_mcp_servers_load_once_and_execute(tmp_path, monkeypatch, budget_db):
     global_script = _write_mcp_server(tmp_path, GLOBAL_MCP_SERVER, "global")
     plugin_script = _write_mcp_server(tmp_path)
     _write_plugin(
@@ -1551,7 +1515,7 @@ def test_global_and_plugin_mcp_servers_load_once_and_execute(tmp_path, monkeypat
         ],
         default_usage=TOKENS,
     )
-    runtime = _runtime("public_signal", tools=tools, model=model)
+    runtime = _runtime("public_signal", tools=tools, model=model, budget_db=budget_db)
     result = asyncio.run(runtime.run("task"))
 
     assert "global-echo:g" in str(runtime.harness.results["global"].observation)

@@ -11,9 +11,9 @@ from dbos import DBOS
 from dbos import error as dbos_error
 
 from open_deep_research.budget import (
-    RESEARCH_RESERVE,
+    BudgetExceeded,
+    BudgetManager,
     append_budget_summary,
-    merge_budget_usage,
 )
 from open_deep_research.configuration import Configuration
 from open_deep_research.llm.generation import ModelOutputError
@@ -29,11 +29,9 @@ from open_deep_research.web.run_data import (
     digest,
     dumps,
     finalizer_id,
-    initial_budget,
     public_payload,
     read_request,
     retry_generation,
-    stage_budget,
     timestamp,
 )
 from open_deep_research.workflow import intake
@@ -52,6 +50,7 @@ from open_deep_research.workflow.execution import (
     failure_kind,
     is_cancellation,
     owned_io,
+    persisted_control_error,
     stage_context,
     stage_timeout,
 )
@@ -89,18 +88,18 @@ def stage_scope():
     return scope
 
 
-async def publish_stage(scope, result):
+async def publish_stage(scope, *, report=None):
     """Commit public business output, then publish the native facts reading it.
 
     The approved report is exposed before publishing the stage transaction, so a
     publication failure preserves the verified artifact for recovery.
     """
-    if report := result.get("report"):
+    if report is not None:
         await DBOS.set_event_async("report", report)
-    await asyncio.to_thread(commit_stage, scope, "completed", result=result)
+    await asyncio.to_thread(commit_stage, scope, "completed", report=report)
     steps = await DBOS.get_event_async(DBOS.workflow_id, "completed_stages", 0) or []
     await DBOS.set_event_async(
-        "completed_stages", [*steps, (scope.name, stage_budget(result))]
+        "completed_stages", [*steps, scope.name]
     )
     await DBOS.set_event_async("current_stage", "")
 
@@ -112,7 +111,6 @@ async def observe_stage(
     config,
     *,
     stage_id=None,
-    reserve_report=RESEARCH_RESERVE,
     expires_at=None,
     timeout=None,
 ):
@@ -123,9 +121,8 @@ async def observe_stage(
         name,
         await asyncio.to_thread(run_generation, run_id),
         Configuration.from_runnable_config(config),
-        config["initial_budget"],
-        reserve_report,
-        expires_at,
+        expires_at=expires_at,
+        owner_task=asyncio.current_task(),
     )
     token = stage_context.set(scope)
     try:
@@ -159,11 +156,10 @@ async def observe_stage(
                     kind=kind,
                     error_type=type(exc).__name__,
                     step=name,
-                    model_reserve=next(
-                        (cause.model_reserve for cause in error_chain(exc) if hasattr(cause, "model_reserve")),
-                        scope.reserve_report,
-                    ),
                 )
+                control = persisted_control_error(exc)
+                if isinstance(control, BudgetExceeded) and control.resource:
+                    error["budget_resource"] = control.resource
                 if scope.unsettled:
                     error["unsettled"] = True
                 if any(
@@ -190,21 +186,19 @@ def record_cancelled_stage(scope, error):
 
 def business_config(request):
     config = deepcopy(request["data"]["config"])
-    config["initial_budget"] = initial_budget(request["data"])
     config["research_date"] = request["data"]["research_date"]
     return config
 
 
-async def enrich_images(run_id, messages, config, usage):
+async def enrich_images(run_id, messages, config):
     async with observe_stage(run_id, "enrich_query_images", config):
-        message, delta = await intake.enrich_query_images(
-            [await uploaded_query_message(run_id)], config, usage
+        message = await intake.enrich_query_images(
+            [await uploaded_query_message(run_id)], config
         )
-        await publish_stage(stage_scope(), {"budget": delta})
+        await publish_stage(stage_scope())
         if message is not None:
             await DBOS.set_event_async("query_image_context", message.content)
             messages.append(message)
-        return merge_budget_usage(usage, delta)
 
 
 async def uploaded_query_message(run_id):
@@ -285,19 +279,17 @@ async def prepare_research(run_id, req, messages, config):
         validate_brief,
     )
 
-    usage = config["initial_budget"]
     for round_ in range(1, MAX_CLARIFICATION_ROUNDS + 2):
         await DBOS.set_event_async("phase", "planning")
         await send_event(run_id, "run_status", status="running")
         if round_ == 1 and req["data"]["request"].get("images"):
-            usage = await enrich_images(run_id, messages, config, usage)
+            await enrich_images(run_id, messages, config)
         source = f"{run_id}:plan:{round_}"
         async with observe_stage(
             run_id, "plan_research", config, stage_id=source
         ):
-            decision, delta = await intake.plan_research(messages, config, usage)
-            await publish_stage(stage_scope(), {"budget": delta})
-            usage = merge_budget_usage(usage, delta)
+            decision = await intake.plan_research(messages, config)
+            await publish_stage(stage_scope())
         if decision.action == "ready":
             break
         if round_ > MAX_CLARIFICATION_ROUNDS:
@@ -321,7 +313,7 @@ async def prepare_research(run_id, req, messages, config):
         if reply is None:
             await DBOS.set_event_async("approval_end", "expired")
             await send_event(run_id, "clarification_ended", decision="expired")
-            return {"clarification": "expired"}, usage
+            return {"clarification": "expired"}
         # Structured control was validated by admission. It is task data, never system instructions.
         messages.append(
             HumanMessage(
@@ -358,10 +350,10 @@ async def prepare_research(run_id, req, messages, config):
         )
         command = await receive_interaction("approval", req["owner"], plan)
         if command is None:
-            return await end_approval(run_id, "expired"), usage
+            return await end_approval(run_id, "expired")
         decision = command.get("decision")
         if decision == "reject":
-            return await end_approval(run_id, "reject"), usage
+            return await end_approval(run_id, "reject")
         if decision == "edit":
             brief = validate_brief(command["brief_md"])
             plan = dict(
@@ -386,13 +378,12 @@ async def prepare_research(run_id, req, messages, config):
                 stage_id=source,
                 expires_at=plan["expires_at"],
             ):
-                brief, error, delta = await intake.revise_brief(
-                    plan["brief"], messages, config, usage, feedback=command["feedback"]
+                brief, error = await intake.revise_brief(
+                    plan["brief"], messages, config, feedback=command["feedback"]
                 )
-                await publish_stage(stage_scope(), {"budget": delta})
-                usage = merge_budget_usage(usage, delta)
+                await publish_stage(stage_scope())
             if await clock() >= plan["expires_at"]:
-                return await end_approval(run_id, "expired"), usage
+                return await end_approval(run_id, "expired")
             plan = dict(plan, ai_revision=dict(revision, error=error))
             if error is None:
                 plan.update(
@@ -405,13 +396,19 @@ async def prepare_research(run_id, req, messages, config):
     await DBOS.set_event_async("brief_locked", plan["version"])
     await DBOS.set_event_async("phase", "research")
     await send_event(run_id, "run_status", status="running")
-    return ApprovedBrief(plan["brief"], plan["version"]), usage
+    return ApprovedBrief(plan["brief"], plan["version"])
+
+
+def render_report(run_id, markdown, config):
+    with domain_engine().connect() as db:
+        usage = BudgetManager.get_usage(db, run_id)
+    return append_budget_summary(markdown, Configuration.from_runnable_config(config), usage)
 
 
 @DBOS.workflow(name="por.run")
 @dbos_scope
 async def run_workflow(run_id):
-    from open_deep_research.workflow.manager import physical_usage, run_manager
+    from open_deep_research.workflow.manager import run_manager
     from open_deep_research.workflow.reporting import require_approved_report
 
     generation = await asyncio.to_thread(run_generation, run_id)
@@ -420,27 +417,22 @@ async def run_workflow(run_id):
         request = await load_request(run_id)
         config = business_config(request)
         messages = list(request["data"]["messages"])
-        brief, usage = await prepare_research(run_id, request, messages, config)
+        brief = await prepare_research(run_id, request, messages, config)
         if not isinstance(brief, ApprovedBrief):
             return brief
         state = RunState(brief)
         async with observe_stage(
             run_id, "manager_research", config, timeout=request["data"]["run_seconds"]
         ):
-            decision, notes = await run_manager(run_id, state, config, usage)
-            await publish_stage(stage_scope(), {"budget": notes})
+            decision = await run_manager(run_id, state, config)
+            await publish_stage(stage_scope())
 
-        async with observe_stage(run_id, "deliver_report", config, reserve_report=0) as cfg:
+        async with observe_stage(run_id, "deliver_report", config):
             candidate = require_approved_report(state, decision)
-            usage = await DBOS.run_step_async(
-                {"name": "por.manager_usage"},
-                physical_usage,
-                run_id,
-                config["initial_budget"],
-                merge_budget_usage(usage, notes),
+            report = await DBOS.run_step_async(
+                {"name": "por.render_report"}, render_report, run_id, candidate.markdown, config
             )
-            report = append_budget_summary(candidate.markdown, Configuration.from_runnable_config(cfg), usage)
-            await publish_stage(stage_scope(), {"report": report})
+            await publish_stage(stage_scope(), report=report)
         return {
             "report": {"final": report},
             "report_approval": decision.model_dump(mode="json"),
@@ -656,8 +648,8 @@ def failure_target(workflow, steps=None):
         last_model
         and last_model["function_name"] == "por.llm"
         and isinstance(output, (list, tuple))
-        and len(output) == 3
-        and output[2]
+        and len(output) == 2
+        and output[1]
     )
     if (
         last_model
@@ -666,16 +658,11 @@ def failure_target(workflow, steps=None):
     ):
         start = last_model["function_id"]
     step_name = by_id.get(start, {}).get("function_name")
-    stage_name = (anchor or {}).get("output", {}).get("stage")
     return dict(
         workflow_id=workflow.workflow_id,
         start_step=start,
-        model_reserve=failure.get(
-            "model_reserve",
-            0 if stage_name == "deliver_report" else RESEARCH_RESERVE,
-        )
-        if step_name in MODEL_STEPS or step_name == "por.manager_tool"
-        else None,
+        requires_model=step_name in MODEL_STEPS,
+        budget_resource=failure.get("budget_resource"),
         completed_at=workflow.completed_at,
     )
 

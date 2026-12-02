@@ -7,7 +7,7 @@ outcome instead of writing a second time, and a crash before the commit leaves
 no partial stage transition behind.
 
 These transactions commit business rows and native messages. Model and tool
-usage stays in its own ledgers.
+admission and settlement use their own database transactions.
 """
 
 from __future__ import annotations
@@ -20,7 +20,6 @@ from open_deep_research.web.run_data import (
     RunJSON,
     digest,
     publish_event,
-    stage_budget,
 )
 from open_deep_research.workflow.dbos_config import (
     SYSTEM_SCHEMA,
@@ -76,7 +75,7 @@ def stage_event(db, scope, kind, *, event_key=None, **payload):
     )
 
 
-def _commit_stage(scope, status, result, error):
+def _commit_stage(scope, status, report, error):
     """Write one stage transition and its progress events atomically."""
     if status not in STAGES:
         raise ValueError(f"Unknown stage status: {status}")
@@ -91,14 +90,10 @@ def _commit_stage(scope, status, result, error):
             raise ValueError("A failed stage transaction requires an error")
         stage_event(db, scope, "step_failed", error_kind=error["kind"], error=error)
     else:
-        stage_event(db, scope, "step_completed", **stage_budget(result))
-        _stage_outputs(db, scope, result)
+        stage_event(db, scope, "step_completed")
+        if report is not None:
+            stage_event(db, scope, "report", content=report)
     return {"stage": scope.name, "status": status}
-
-
-def _stage_outputs(db, scope, result):
-    if report := result.get("report"):
-        stage_event(db, scope, "report", content=report)
 
 
 def publish_manager_result(publications):
@@ -117,14 +112,14 @@ def publish_manager_result(publications):
                 stage_event(db, scope, "research_review", event_key=key, **artifact)
 
 
-def commit_stage(scope, status, *, result=None, error=None):
+def commit_stage(scope, status, *, report=None, error=None):
     """Commit one running, completed or failed stage transition."""
     return business_datasource().run_tx_step(
         {"name": "por.commit_stage", "isolation_level": ISOLATION},
         _commit_stage,
         scope,
         status,
-        result,
+        report,
         error,
     )
 

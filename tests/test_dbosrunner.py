@@ -52,6 +52,17 @@ def test_official_runner_process_reuses_model_and_tool(pg_database, tmp_path, wi
         dbos_system_schema="por_dbos",
         serializer=RunJSON(),
     )
+    if window == "budget":
+        from sqlalchemy import text
+
+        from open_deep_research.budget import BudgetManager
+        from open_deep_research.workflow.dbos_config import domain_engine
+
+        with domain_engine().begin() as db:
+            db.execute(text("""INSERT INTO por_domain.requests(id,owner,request_key,session,value)
+                           VALUES ('poc-producer', 'fixture', 'key', 'session', '{}')"""))
+            BudgetManager.initialize(db, "poc-producer")
+
     proc = launch()
     try:
         # enqueue via public client; the child owns actual execution.

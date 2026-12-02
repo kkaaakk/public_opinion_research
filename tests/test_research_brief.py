@@ -4,11 +4,12 @@ import asyncio
 from copy import deepcopy
 
 import pytest
+from budget_support import observe_model_usage
 from langchain_core.messages import HumanMessage
 from pydantic import ValidationError
 from sdk_model_support import Reply, install_sequence
 
-from open_deep_research.budget import budget_capture, estimate_text_tokens
+from open_deep_research.llm.context import estimate_text_tokens
 from open_deep_research.llm.generation import ModelOutputError
 from open_deep_research.workflow import intake, reporting
 from open_deep_research.workflow.brief import (
@@ -47,12 +48,12 @@ def ask():
 @pytest.mark.parametrize("decision", [ready(), ask()])
 def test_one_plan_model_request_and_actual_usage(monkeypatch, decision):
     install_sequence(monkeypatch, Reply(decision, 4, 2))
-    with budget_capture() as usage:
-        result, delta = asyncio.run(
-            intake.plan_research([HumanMessage(content="Brand recall")], CFG, {})
+    with observe_model_usage() as usage:
+        result = asyncio.run(
+            intake.plan_research([HumanMessage(content="Brand recall")], CFG)
         )
     assert result.model_dump() == decision
-    assert usage["model_calls"] == delta["model_calls"] == 1
+    assert usage["model_calls"] == 1
     assert usage["total_tokens"] == 6
 
 
@@ -69,13 +70,13 @@ def test_overlimit_compacts_at_most_once_without_truncating(monkeypatch, second,
         Reply(ready(long), 4, 2),
         Reply(ready(second), 4, 2),
     )
-    with budget_capture() as usage:
+    with observe_model_usage() as usage:
         if valid:
-            result, _ = asyncio.run(intake.plan_research([], CFG, {}))
+            result = asyncio.run(intake.plan_research([], CFG))
             assert result.brief_md == BRIEF
         else:
             with pytest.raises(ValueError, match="after one compaction"):
-                asyncio.run(intake.plan_research([], CFG, {}))
+                asyncio.run(intake.plan_research([], CFG))
     assert usage["model_calls"] == 2 and usage["total_tokens"] == 12
 
 
@@ -103,7 +104,7 @@ def test_no_further_questions_after_limit_skip_or_disabled(
     cfg = {"configurable": {**CFG["configurable"], "allow_clarification": allowed}}
     install_sequence(monkeypatch, Reply(ask(), 4, 2))
     with pytest.raises(ValueError, match="disabled, skipped or at the round limit"):
-        asyncio.run(intake.plan_research(state["messages"], cfg, {}))
+        asyncio.run(intake.plan_research(state["messages"], cfg))
 
 
 @pytest.mark.parametrize(
@@ -152,9 +153,9 @@ def test_choices_and_skip_are_validated():
 
 def test_invalid_model_decision_is_a_billed_failure(monkeypatch):
     install_sequence(monkeypatch, Reply(ready("not Markdown"), 4, 2))
-    with budget_capture() as usage:
+    with observe_model_usage() as usage:
         with pytest.raises(Exception):
-            asyncio.run(intake.plan_research([], CFG, {}))
+            asyncio.run(intake.plan_research([], CFG))
     assert usage["model_calls"] == 1 and usage["total_tokens"] == 6
 
 
@@ -165,10 +166,10 @@ def test_brief_compaction_cannot_ask_for_clarification(monkeypatch):
         Reply(ask(), 4, 2),
     )
     with (
-        budget_capture() as usage,
+        observe_model_usage() as usage,
         pytest.raises(ValueError, match="compaction must return ready"),
     ):
-        asyncio.run(intake.plan_research([], CFG, {}))
+        asyncio.run(intake.plan_research([], CFG))
     assert usage["model_calls"] == 2
 
 
@@ -180,9 +181,9 @@ def test_invalid_compaction_cannot_hide_extra_structured_retries(monkeypatch):
     )
     cfg = deepcopy(CFG)
     cfg["configurable"]["max_structured_output_retries"] = 3
-    with budget_capture() as usage:
+    with observe_model_usage() as usage:
         with pytest.raises(Exception):
-            asyncio.run(intake.plan_research([], cfg, {}))
+            asyncio.run(intake.plan_research([], cfg))
     assert usage["model_calls"] == 2 and usage["total_tokens"] == 12
 
 
@@ -207,12 +208,12 @@ def test_revision_uses_current_brief_context_and_independent_compaction(
             HumanMessage(content="Clarification: only confirmed allegations"),
         ],
     }
-    with budget_capture() as usage:
-        brief, error, delta = asyncio.run(
-            intake.revise_brief(BRIEF, state["messages"], CFG, {}, feedback=feedback)
+    with observe_model_usage() as usage:
+        brief, error = asyncio.run(
+            intake.revise_brief(BRIEF, state["messages"], CFG, feedback=feedback)
         )
     assert error is None and brief == changed
-    assert delta["model_calls"] == usage["model_calls"] == 1 + compact
+    assert usage["model_calls"] == 1 + compact
     for request in requests:
         prompt = request.messages
         assert prompt[0]["role"] == "system"
@@ -237,12 +238,12 @@ def test_revision_structured_retry_is_billed_as_two_calls(monkeypatch):
     )
     cfg = deepcopy(CFG)
     cfg["configurable"]["max_structured_output_retries"] = 2
-    with budget_capture() as usage:
-        brief, error, delta = asyncio.run(
-            intake.revise_brief(BRIEF, [], cfg, {}, feedback="Keep the scope.")
+    with observe_model_usage() as usage:
+        brief, error = asyncio.run(
+            intake.revise_brief(BRIEF, [], cfg, feedback="Keep the scope.")
         )
     assert error is None and brief == BRIEF
-    assert delta["model_calls"] == usage["model_calls"] == 2
+    assert usage["model_calls"] == 2
 
 
 def test_multiple_choice_answers_remain_bounded_to_declared_options():

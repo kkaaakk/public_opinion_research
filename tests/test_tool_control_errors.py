@@ -9,7 +9,7 @@ from agents.testing import ScriptedModel, assistant_message, function_call
 from sqlalchemy.exc import SQLAlchemyError
 from test_sdk_runtime import _runtime, _tool
 
-from open_deep_research.budget import ModelBudgetExceeded
+from open_deep_research.budget import BudgetExceeded
 from open_deep_research.llm.errors import ModelInvocationError
 from open_deep_research.workflow.execution import (
     ExecutionControlError,
@@ -121,12 +121,12 @@ def _control_failure(kind):
                 "executor no longer owns the effect"
             )
         if kind == "budget":
-            raise ModelInvocationError("wrapped tool failure") from ModelBudgetExceeded(
+            raise ModelInvocationError("wrapped tool failure") from BudgetExceeded(
                 "physical model budget exhausted"
             )
         if kind == "group":
             raise builtins.ExceptionGroup(
-                "wrapped tool failure", [ModelBudgetExceeded("budget exhausted")]
+                "wrapped tool failure", [BudgetExceeded("budget exhausted")]
             )
         if kind == "database":
             raise SQLAlchemyError("storage unavailable")
@@ -146,8 +146,8 @@ def _control_failure(kind):
     [
         ("direct", UserError, ExecutionControlError, "failed"),
         ("wrapped", UserError, ExecutionControlError, "failed"),
-        ("budget", UserError, ModelBudgetExceeded, "failed"),
-        ("group", UserError, ModelBudgetExceeded, "failed"),
+        ("budget", UserError, BudgetExceeded, "failed"),
+        ("group", UserError, BudgetExceeded, "failed"),
         ("database", UserError, SQLAlchemyError, "failed"),
         ("cancel", asyncio.CancelledError, asyncio.CancelledError, "cancelled"),
         (
@@ -159,10 +159,10 @@ def _control_failure(kind):
     ],
 )
 def test_control_failure_propagates_and_stops_the_agent_loop(
-    kind, outer, inner, status
+    kind, outer, inner, status, budget_db
 ):
     tool = _tool("public_signal", coroutine=_control_failure(kind))
-    runtime = _runtime("public_signal", tools=[tool], model=_model(tool))
+    runtime = _runtime("public_signal", tools=[tool], model=_model(tool), budget_db=budget_db)
 
     with pytest.raises(outer) as caught:
         asyncio.run(runtime.run("collect evidence"))
@@ -171,6 +171,6 @@ def test_control_failure_propagates_and_stops_the_agent_loop(
     assert len(runtime.model.calls) == 1
     assert runtime.harness.results["call-1"].status == status
     assert runtime.harness.results["call-1"].error_type
-    assert runtime.budget.delta["tool_calls"] == 1
+    assert runtime.budget_usage["tool_calls"] == 1
     # The SDK may wrap the boundary exception; the real cause stays traceable.
     assert any(isinstance(cause, inner) for cause in error_chain(caught.value))

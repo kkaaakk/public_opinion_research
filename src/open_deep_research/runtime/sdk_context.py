@@ -31,16 +31,12 @@ from agents.tool_context import ToolContext
 from dbos import DBOS
 from dbos_openai_agents import DBOSRunner
 
-from open_deep_research.budget import (
-    ModelBudgetExceeded,
-    budget_capture,
-    budget_from_sdk_usage,
-    capture_budget_usage,
+from open_deep_research.configuration import Configuration
+from open_deep_research.llm.context import (
     estimate_text_tokens,
+    resolve_context_capacity,
     truncate_text_to_token_budget,
 )
-from open_deep_research.configuration import Configuration
-from open_deep_research.llm.context import resolve_context_capacity
 from open_deep_research.observability.telemetry import (
     annotate,
     business_span,
@@ -216,13 +212,10 @@ class SDKContextHooks(RunHooks[AgentContext]):
         agent: Agent[Any],
         response: ModelResponse,
     ) -> None:
-        """Project a completed SDK response, including on DBOS replay."""
+        """Observe a completed SDK response, including on DBOS replay."""
         harness = context.context.harness
-        usage = budget_from_sdk_usage(response.usage)
-        usage["model_calls"] = 1
-        capture_budget_usage(usage)
         tokens = {
-            key: usage[key]
+            key: getattr(response.usage, key)
             for key in ("input_tokens", "output_tokens", "total_tokens")
         }
         started, harness._model_started_at = harness._model_started_at, None
@@ -393,37 +386,27 @@ class SDKContextHarness:
             )
 
     async def durable_filter_model_input(self, data: CallModelData[Any]) -> ModelInputData:
-        """Checkpoint the filtered window and summary costs for this turn."""
+        """Checkpoint the filtered window and rolling summary for this turn."""
         self.raw_history = data.model_data.input
         self.latest_response = []
         self.sync_progress()
-        try:
-            with budget_capture() as usage:
-                async def prepare():
-                    try:
-                        result = await self.filter_model_input(data)
-                    except BaseException as exc:
-                        exc.budget_usage = usage
-                        raise
-                    return {
-                        "model_input": (
-                            None
-                            if result is data.model_data
-                            else {"input": result.input, "instructions": result.instructions}
-                        ),
-                        "summary": self.history_summary,
-                        "summary_failed_at": self._summary_failed_at,
-                        "input_tokens": self.estimated_input_tokens,
-                        "usage": usage,
-                    }
 
-                saved = await DBOS.run_step_async(
-                    {"name": "por.agent_context", "preemptible": True}, prepare
-                )
-        except BaseException as exc:
-            capture_budget_usage(getattr(exc, "budget_usage", usage))
-            raise
-        capture_budget_usage(saved["usage"])
+        async def prepare():
+            result = await self.filter_model_input(data)
+            return {
+                "model_input": (
+                    None
+                    if result is data.model_data
+                    else {"input": result.input, "instructions": result.instructions}
+                ),
+                "summary": self.history_summary,
+                "summary_failed_at": self._summary_failed_at,
+                "input_tokens": self.estimated_input_tokens,
+            }
+
+        saved = await DBOS.run_step_async(
+            {"name": "por.agent_context", "preemptible": True}, prepare
+        )
         self.history_summary = saved["summary"]
         self._summary_failed_at = saved["summary_failed_at"]
         self.estimated_input_tokens = saved["input_tokens"]
@@ -751,25 +734,16 @@ class SDKContextHarness:
         if self.run_id is not None:
             existing = (await load_memory(self.run_id, self.role, [ref])).get(ref)
             if existing is not None:
-                capture_budget_usage(existing["usage"])
                 return existing["summary"]
-        scope = stage_context.get()
-        # The summary cannot consume the next business model's allowance.
-        if scope is not None:
-            scope.reserve_report += 1
-        try:
-            summary, usage = await summarize_history(
-                compactable,
-                previous_summary=prior_text,
-                task_context=task_text,
-                model_name=config.rolling_compaction_model,
-                config=self.runtime_config,
-                max_tokens=config.rolling_compaction_model_max_tokens,
-                progress_text=progress,
-            )
-        finally:
-            if scope is not None:
-                scope.reserve_report -= 1
+        summary = await summarize_history(
+            compactable,
+            previous_summary=prior_text,
+            task_context=task_text,
+            model_name=config.rolling_compaction_model,
+            config=self.runtime_config,
+            max_tokens=config.rolling_compaction_model_max_tokens,
+            progress_text=progress,
+        )
         if estimate_text_tokens(summary) > config.rolling_compaction_model_max_tokens:
             raise ValueError("Rolling summary exceeds the configured output bound")
         checkpoint = {
@@ -782,7 +756,7 @@ class SDKContextHarness:
             # The slice also retains history from an invocation interrupted
             # before its final Session batch is committed.
             await save_memory(self.run_id, self.role, ref, {
-                "summary": checkpoint, "usage": usage, "raw_slice": items[start:end],
+                "summary": checkpoint, "raw_slice": items[start:end],
             })
         return checkpoint
 
@@ -866,7 +840,7 @@ class SDKContextHarness:
                         if after >= estimated:
                             raise ValueError("Summary did not reduce the context window")
                     except Exception as exc:
-                        if not isinstance(exc, ModelBudgetExceeded) and is_execution_control_failure(exc):
+                        if is_execution_control_failure(exc):
                             raise
                         self._summary_failed_at = end
                         await self._observe("harness", stage="rolling_compact", status="failed",
@@ -1035,10 +1009,6 @@ class SDKContextHarness:
                 raise ExecutionControlError("Unsettled SDK tool results")
         except BaseException as exc:
             self._closing = True
-            if self._model_started_at is not None:
-                # For failed model Steps, the metered error carries the receipt
-                # usage. Successful responses are projected by on_llm_end.
-                capture_budget_usage(getattr(exc, "budget_usage", None))
             cancelled = is_cancellation(exc)
             reason = "cancelled" if cancelled else "exception"
             if cancelled or is_execution_control_failure(exc):

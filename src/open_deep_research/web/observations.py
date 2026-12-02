@@ -16,6 +16,7 @@ from open_deep_research.web.run_data import (
 from open_deep_research.workflow.dbos_config import (
     MANAGER_JOURNAL_VERSIONS,
     REPORT_AGENT_JOURNAL_VERSIONS,
+    VERSION,
 )
 
 _HISTORICAL_ANALYSIS_ROLES = ("risk_assessment", "response_strategy")
@@ -106,7 +107,7 @@ def execution_calls(store, run_id, version, offset, limit):
                 text("""
             SELECT * FROM (
                 SELECT 'model' AS kind, id, stage_id, NULL AS name, NULL AS search,
-                       CASE WHEN usage IS NULL THEN 'admitted' ELSE 'recorded' END AS status, usage
+                       COALESCE(status, CASE WHEN usage IS NULL THEN 'admitted' ELSE 'recorded' END) AS status, usage
                 FROM por_domain.model_attempts WHERE run_id = :run_id
                 UNION ALL
                 SELECT 'tool' AS kind, id, NULL, name, search, status, NULL
@@ -167,12 +168,17 @@ def stage_results(client, run_id, version):
                 completed_at=frame["timestamp"],
             )
         )
-    usage = {}
-    for _, notes in stages:
-        usage = merge_budget_usage(usage, notes)
+    result = {}
+    if version != VERSION:
+        usage = {}
+        for _, notes in stages:
+            usage = merge_budget_usage(usage, notes)
+        result["stage_usage"] = usage
+        stages = [name for name, _ in stages]
     return {
+        **result,
         "completed_steps": [
-            *(name for name, _ in stages),
+            *stages,
             *(f"{report['role']}_agent" for report in reports),
             *(["research_review"] if delivery.get("review") else []),
             *(["report_agent"] if version in REPORT_AGENT_JOURNAL_VERSIONS and delivery.get("review") else []),
@@ -180,7 +186,6 @@ def stage_results(client, run_id, version):
         "current_step": current,
         "role_reports": reports,
         "report": client.get_event(run_id, "report", 0) or "",
-        "stage_usage": usage,
     }
 
 

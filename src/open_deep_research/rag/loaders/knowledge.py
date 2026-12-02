@@ -21,7 +21,6 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
-from open_deep_research.budget import ModelBudgetExceeded
 from open_deep_research.llm.generation import generate_text_sync
 from open_deep_research.rag.code_languages import (
     CODE_EXTENSION_LANGUAGE_MAP,
@@ -102,7 +101,7 @@ def load_documents_from_paths(
                     )
                 )
             except Exception as exc:  # pragma: no cover - defensive logging path
-                if is_execution_control_failure(exc) and not isinstance(exc, ModelBudgetExceeded):
+                if is_execution_control_failure(exc):
                     raise
                 LOGGER.warning(
                     "Failed to load RAG document %s: %s", candidate_path, exc
@@ -567,7 +566,7 @@ def route_image_for_rag(
     try:
         classification = normalize_image_classification_label(classify())
     except Exception as exc:  # pragma: no cover - defensive fallback
-        if is_execution_control_failure(exc) and not isinstance(exc, ModelBudgetExceeded):
+        if is_execution_control_failure(exc):
             raise
         LOGGER.warning("Failed to classify image route with Vision: %s", exc)
         classification = "uncertain"
@@ -628,7 +627,7 @@ def _extract_text_for_image_route(
             if vision_text:
                 metadata["vision_provider"] = "llm"
         except Exception as exc:
-            if is_execution_control_failure(exc) and not isinstance(exc, ModelBudgetExceeded):
+            if is_execution_control_failure(exc):
                 raise
             LOGGER.warning("Failed Vision extraction for routed RAG image: %s", exc)
             metadata["vision_error"] = str(exc)
@@ -931,7 +930,7 @@ def _invoke_vision_model(
 ) -> str:
     encoded_image = base64.b64encode(image_bytes).decode("ascii")
     image_url = f"data:{mime_type};base64,{encoded_image}"
-    response, _budget = generate_text_sync(
+    response = generate_text_sync(
         model,
         [{
             "role": "user",

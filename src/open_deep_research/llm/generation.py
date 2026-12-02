@@ -24,17 +24,8 @@ from agents.items import ItemHelpers, ModelResponse
 from dbos import DBOS
 from openai.types.responses import ResponseFunctionToolCall, ResponseOutputMessage
 from pydantic import BaseModel
-from sqlalchemy.exc import SQLAlchemyError
 
-from open_deep_research.budget import (
-    admit_model_call,
-    begin_model_call,
-    budget_from_sdk_usage,
-    capture_budget_usage,
-    end_model_call,
-    merge_budget_usage,
-    physical_model_usage,
-)
+from open_deep_research.budget import TOKEN_FIELDS, BudgetManager, model_usage
 from open_deep_research.llm.errors import ModelInvocationError, is_token_limit_exceeded
 from open_deep_research.models.providers import parse_model_ref, sdk_api_for
 from open_deep_research.models.sdk import (
@@ -46,6 +37,7 @@ from open_deep_research.observability.telemetry import telemetry_enabled
 
 Output = TypeVar("Output", bound=BaseModel)
 ModelInput = str | list[TResponseInputItem]
+UsageObserver = Callable[[dict[str, Any]], None]
 
 
 class ModelOutputError(ValueError):
@@ -74,58 +66,72 @@ def _completion_error(
 
 async def metered_model_response(
     model_ref: str,
-    request: Callable[[str | None], Awaitable[ModelResponse]],
+    request: Callable[[bool], Awaitable[ModelResponse]],
     *,
-    max_output_tokens: int | None = None,
-) -> tuple[ModelResponse, dict[str, Any], ProviderCompletion]:
-    """Admit and settle exactly one SDK request inside its owning DBOS Step."""
+    on_usage: UsageObserver | None = None,
+) -> tuple[ModelResponse, ProviderCompletion]:
+    """Admit and settle a physical request within its owning execution boundary."""
     from open_deep_research.workflow.execution import (
-        ExecutionControlError,
+        is_cancellation,
         is_execution_control_failure,
+        owned_io,
+        stage_context,
     )
 
-    try:
-        identity = await begin_model_call(model_ref, max_output_tokens)
-    except SQLAlchemyError as exc:
-        raise ExecutionControlError("Model admission storage unavailable") from exc
+    scope = stage_context.get()
+    if scope is not None:
+        call_id, cancellation = await owned_io(
+            BudgetManager.admit_model, scope, DBOS.workflow_id, DBOS.executor_id
+        )
+        if cancellation is not None:
+            await BudgetManager.settle_model(scope.run_id, call_id, "cancelled", model_usage(None))
+            raise cancellation
+
     with observe_provider_completion() as completion:
+        status = "returned"
         try:
-            response = await request(identity)
+            response = await request(scope is not None)
+            _retain_response_usage(response, completion)
         except BaseException as exc:
-            usage = budget_from_sdk_usage(completion.usage)
-            usage["model_calls"] = 1
-            await end_model_call(identity, physical_model_usage(usage, failed=True))
+            status = "cancelled" if is_cancellation(exc) else "failed"
+            if not isinstance(exc, Exception) or is_execution_control_failure(exc):
+                raise
             error = (
                 _completion_error(completion, allow_tool_call=True)
                 if isinstance(exc, ModelBehaviorError) and completion.status is not None
                 else None
             )
-            if (
-                error is None
-                and isinstance(exc, Exception)
-                and not is_execution_control_failure(exc)
-            ):
-                error = ModelInvocationError(
-                    type(exc).__name__,
-                    context_limit=is_token_limit_exceeded(exc, model_ref),
-                )
-            if error is None:
-                exc.budget_usage = usage
-                raise
-            error.budget_usage = usage
-            raise error from exc
-        if completion.usage and completion.usage.input_tokens_details.cached_tokens:
-            # DeepSeek can report cache hits outside the SDK-normalized details.
-            # Keep the same count in the receipt and the replayed SDK response.
-            input_details = response.usage.input_tokens_details
-            input_details.cached_tokens = max(
-                input_details.cached_tokens or 0,
-                completion.usage.input_tokens_details.cached_tokens,
-            )
-        usage = budget_from_sdk_usage(response.usage)
-        usage["model_calls"] = 1
-        await end_model_call(identity, physical_model_usage(usage))
-        return response, usage, completion
+            raise (error or ModelInvocationError(
+                type(exc).__name__,
+                context_limit=is_token_limit_exceeded(exc, model_ref),
+            )) from exc
+        finally:
+            usage = model_usage(completion.usage, complete=completion.usage_complete)
+            if scope is not None:
+                await BudgetManager.settle_model(scope.run_id, call_id, status, usage)
+            elif on_usage is not None:
+                on_usage(usage)
+        return response, completion
+
+
+def _retain_response_usage(response: ModelResponse, completion: ProviderCompletion) -> None:
+    """Keep provider details absent from some SDK-normalized responses."""
+    usage = response.usage
+    if provider_usage := completion.usage:
+        for field in TOKEN_FIELDS:
+            if not getattr(usage, field):
+                setattr(usage, field, getattr(provider_usage, field))
+        for kind, fields in (
+            ("input", ("cached_tokens", "cache_write_tokens")),
+            ("output", ("reasoning_tokens",)),
+        ):
+            details = getattr(usage, f"{kind}_tokens_details")
+            provider_details = getattr(provider_usage, f"{kind}_tokens_details")
+            for field in fields:
+                count = getattr(provider_details, field, 0)
+                if count > (getattr(details, field, 0) or 0):
+                    setattr(details, field, count)
+    completion.usage = usage
 
 
 def _completed_text(
@@ -169,7 +175,8 @@ async def _generate(
     api_key: str | None = None,
     attempts: int = 1,
     extra_body: dict[str, Any] | None = None,
-) -> tuple[Any, dict[str, Any]]:
+    on_usage: UsageObserver | None = None,
+) -> Any:
     from open_deep_research.workflow.execution import (
         native_step_available,
         stage_context,
@@ -229,10 +236,7 @@ async def _generate(
                     ],
                 }
 
-    total: dict[str, Any] = {}
-
-    async def execute() -> tuple[str, dict[str, Any], tuple[str, bool] | None]:
-        admit_model_call(total)
+    async def execute() -> tuple[str, tuple[str, bool] | None]:
         async with sdk_model(model_ref, config=config, api_key=api_key) as model:
             enabled = telemetry_enabled()
             observing = (
@@ -241,7 +245,7 @@ async def _generate(
                 else nullcontext()
             )
 
-            async def request(_identity):
+            async def request(_durable):
                 scope = stage_context.get()
                 seconds = (
                     max(0, scope.expires_at - time.time())
@@ -268,53 +272,32 @@ async def _generate(
                         )
 
             try:
-                response, delta, completion = await metered_model_response(
-                    model_ref, request, max_output_tokens=max_tokens
+                response, completion = await metered_model_response(
+                    model_ref, request, on_usage=on_usage
                 )
+                return _completed_text(response, completion, function_name), None
             except ModelOutputError as exc:
-                return "", exc.budget_usage, (str(exc), exc.retryable)
-            try:
-                return _completed_text(response, completion, function_name), delta, None
-            except ModelOutputError as exc:
-                # Journal the settled result and its disposition together. Replay
-                # must reach the same retry decision without sending it again.
-                return "", delta, (str(exc), exc.retryable)
+                # Replay must reach the same retry decision without sending it again.
+                return "", (str(exc), exc.retryable)
 
-    try:
-        for attempt in range(attempts):
-            try:
-                text, delta, invalid = (
-                    await DBOS.run_step_async(
-                        {"name": "por.llm", "preemptible": True}, execute
-                    )
-                    if native_step_available()
-                    else await execute()
-                )
-            except BaseException as exc:
-                total = merge_budget_usage(total, getattr(exc, "budget_usage", {}))
-                exc.budget_usage = total
-                raise
-            total = merge_budget_usage(total, delta)
-            if invalid is not None:
-                reason, retryable = invalid
-                if retryable and attempt + 1 < attempts:
-                    continue
-                error = ModelOutputError(reason, retryable=retryable)
-                error.budget_usage = total
-                raise error
-            if schema is None:
-                return text, total
-            try:
-                return schema.validate_json(text), total
-            except ModelBehaviorError:
-                if attempt + 1 == attempts:
-                    error = ModelOutputError(
-                        f"Invalid structured output for {schema.name()}"
-                    )
-                    error.budget_usage = total
-                    raise error from None
-    finally:
-        capture_budget_usage(total)
+    for attempt in range(attempts):
+        text, invalid = (
+            await DBOS.run_step_async({"name": "por.llm", "preemptible": True}, execute)
+            if native_step_available()
+            else await execute()
+        )
+        if invalid is not None:
+            reason, retryable = invalid
+            if retryable and attempt + 1 < attempts:
+                continue
+            raise ModelOutputError(reason, retryable=retryable)
+        if schema is None:
+            return text
+        try:
+            return schema.validate_json(text)
+        except ModelBehaviorError:
+            if attempt + 1 == attempts:
+                raise ModelOutputError(f"Invalid structured output for {schema.name()}") from None
 
 
 def _json_instructions(schema: AgentOutputSchema) -> str:
@@ -332,8 +315,9 @@ async def generate_text(
     max_tokens: int | None = None,
     component: str = "generate_text",
     api_key: str | None = None,
-) -> tuple[str, dict[str, Any]]:
-    """Generate complete text and return the budget delta."""
+    on_usage: UsageObserver | None = None,
+) -> str:
+    """Generate complete text, with optional standalone Usage observations."""
     return await _generate(
         model_ref,
         input,
@@ -341,6 +325,7 @@ async def generate_text(
         max_tokens=max_tokens,
         component=component,
         api_key=api_key,
+        on_usage=on_usage,
     )
 
 
@@ -354,8 +339,9 @@ async def generate_structured(
     component: str = "generate_structured",
     max_attempts: int = 1,
     extra_body: dict[str, Any] | None = None,
-) -> tuple[Output, dict[str, Any]]:
-    """Return locally validated Pydantic output and usage across bounded attempts."""
+    on_usage: UsageObserver | None = None,
+) -> Output:
+    """Return locally validated Pydantic output after bounded attempts."""
     # Some business models have defaults for omitted fields. Let their
     # Pydantic validators own that contract across providers.
     return await _generate(
@@ -367,6 +353,7 @@ async def generate_structured(
         component=component,
         attempts=max_attempts,
         extra_body=extra_body,
+        on_usage=on_usage,
     )
 
 
@@ -378,7 +365,8 @@ def generate_text_sync(
     api_key: str | None = None,
     max_tokens: int | None = None,
     component: str = "generate_text",
-) -> tuple[str, dict[str, Any]]:
+    on_usage: UsageObserver | None = None,
+) -> str:
     """Call the same SDK path from synchronous RAG loaders and MCP handlers."""
 
     def run():
@@ -390,6 +378,7 @@ def generate_text_sync(
                 api_key=api_key,
                 max_tokens=max_tokens,
                 component=component,
+                on_usage=on_usage,
             )
         )
 

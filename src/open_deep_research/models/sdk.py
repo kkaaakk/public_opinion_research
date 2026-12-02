@@ -33,6 +33,7 @@ class ProviderCompletion:
     status: str | None = None
     reason: str | None = None
     usage: Usage | None = None
+    usage_complete: bool | None = None
 
 
 _completion: ContextVar[ProviderCompletion | None] = ContextVar(
@@ -95,6 +96,9 @@ async def _remember_completion(response: Response) -> None:
         input_details = input_details if isinstance(input_details, dict) else {}
         output_details = output_details if isinstance(output_details, dict) else {}
         if any(type(count) is int and count >= 0 for count in counts):
+            completion.usage_complete = all(
+                type(count) is int and count >= 0 for count in counts[:2]
+            )
             input_tokens, output_tokens, total_tokens = map(_reported_count, counts)
             completion.usage = Usage(
                 requests=1,

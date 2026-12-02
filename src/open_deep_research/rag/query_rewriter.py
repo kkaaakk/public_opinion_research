@@ -7,7 +7,6 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from open_deep_research.budget import ModelBudgetExceeded
 from open_deep_research.llm.generation import generate_text_sync
 from open_deep_research.models import (
     ModelConfigurationError,
@@ -56,7 +55,7 @@ def rewrite_query_with_model(
         },
     ) as rewrite_run:
         try:
-            response, _budget = generate_text_sync(
+            response = generate_text_sync(
                 model_name,
                 prompt.format(query=original_query),
                 max_tokens=max(1, max_tokens),
@@ -69,7 +68,7 @@ def rewrite_query_with_model(
                 is_execution_control_failure,
             )
 
-            if is_execution_control_failure(exc) and not isinstance(exc, ModelBudgetExceeded):
+            if is_execution_control_failure(exc):
                 raise
             LOGGER.warning(
                 "RAG query rewrite failed; using original query (degraded): %s", exc

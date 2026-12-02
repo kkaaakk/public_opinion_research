@@ -7,16 +7,16 @@ import builtins
 import logging
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
-from itertools import count
-from typing import Any, Literal
+from dataclasses import dataclass, replace
+from typing import Any
 
 from dbos import DBOS
 from dbos import error as dbos_error
-from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from open_deep_research.budget import BudgetExceeded
 from open_deep_research.web.run_data import (
+    RunNotFound,
     digest,
     publish_event,
     read_request,
@@ -33,14 +33,6 @@ from open_deep_research.workflow.dbos_config import (
 owned_cleanup: ContextVar[bool] = ContextVar("owned_cleanup", default=False)
 
 LOGGER = logging.getLogger(__name__)
-
-# Outcomes the tool ledger stores after admission; a call keeps its allowance.
-TOOL_CALL_OUTCOMES = frozenset({"returned", "failed", "cancelled"})
-
-# ``admitted`` charged this call once, ``duplicate`` means an earlier attempt
-# already recorded the same logical call, ``rejected`` left no row behind.
-ToolAdmission = Literal["admitted", "duplicate", "rejected"]
-
 
 class ExecutionControlError(RuntimeError):
     """Abort SDK execution when the application cannot continue safely."""
@@ -105,13 +97,11 @@ def is_execution_control_failure(error):
     are not: anyio reports an ordinary MCP timeout as ``McpError`` whose context
     is its internal ``CancelledError``, and that must stay a tool failure.
     """
-    from open_deep_research.budget import ModelBudgetExceeded
-
     for cause, explicit in _error_chain_links(error):
         if isinstance(
             cause,
             (
-                ModelBudgetExceeded,
+                BudgetExceeded,
                 ExecutionControlError,
                 SQLAlchemyError,
                 dbos_error.DBOSBaseException,
@@ -126,11 +116,12 @@ def is_execution_control_failure(error):
 
 def persisted_control_error(error):
     """Recover the POR control error that the SDK may have wrapped."""
-    from open_deep_research.budget import ModelBudgetExceeded
-
     causes = list(error_chain(error))
     for cause in causes:
-        if isinstance(cause, (ExecutionControlError, ModelBudgetExceeded)):
+        if isinstance(cause, BudgetExceeded):
+            return cause
+    for cause in causes:
+        if isinstance(cause, ExecutionControlError):
             return cause
     if any(isinstance(cause, SQLAlchemyError) for cause in causes):
         return ExecutionControlError("Execution storage unavailable")
@@ -139,13 +130,13 @@ def persisted_control_error(error):
 
 def failure_kind(error):
     """Classify business failures without publishing exception contents."""
-    from open_deep_research.budget import ModelBudgetExceeded
     from open_deep_research.llm.errors import ModelInvocationError
 
-    if any(isinstance(cause, ExecutionControlError) for cause in error_chain(error)):
-        return "execution_control_error"
-    if any(isinstance(cause, ModelBudgetExceeded) for cause in error_chain(error)):
+    control = persisted_control_error(error)
+    if isinstance(control, BudgetExceeded):
         return "budget_exhausted"
+    if control is not None:
+        return "execution_control_error"
     if isinstance(
         error, (TimeoutError, asyncio.TimeoutError, dbos_error.DBOSStepTimeoutError)
     ):
@@ -209,19 +200,16 @@ async def owned_io(operation, *args, **kwargs):
 
 @dataclass
 class StageContext:
-    """In-memory correlation for budget policy and public SDK events."""
+    """Correlate live execution and SDK observations with one Run stage."""
 
     run_id: str
     stage_id: str
     name: str
     generation: int
     config: Any
-    initial_usage: dict
-    reserve_report: int = 0
     expires_at: float | None = None
+    owner_task: asyncio.Task | None = None
     max_model_output_tokens: int | None = None
-    estimated_model_input_tokens: int | None = None
-    ordinals: dict = field(default_factory=dict)
     unsettled: bool = False
 
     def for_tool(self, name, call_id):
@@ -229,17 +217,11 @@ class StageContext:
             self,
             stage_id=f"{self.run_id}:{name}:{digest(call_id)[:16]}",
             name=name,
-            ordinals={},
         )
 
     @property
     def execution_id(self):
         return digest((self.stage_id, self.generation))
-
-    def call_id(self, category):
-        slot = (DBOS.workflow_id, DBOS.step_id, category)
-        ordinal = next(self.ordinals.setdefault(slot, count(1)))
-        return digest((slot, ordinal, self.generation))
 
     def observation_id(self, kind, payload):
         """Name one observation by the business facts it reports.
@@ -292,7 +274,10 @@ def require_live_execution(db, run_id, workflow_id, executor_id, generation):
     """Lock the Run before admitting work for its current native executor."""
     if workflow_id != run_id and not (workflow_id or "").startswith(run_id + ":"):
         raise ExecutionControlError("Native workflow does not own this Run")
-    request = read_request(run_id, db=db, lock=True)
+    try:
+        request = read_request(run_id, db=db, lock=True)
+    except RunNotFound as exc:
+        raise ExecutionControlError("Run no longer owns execution") from exc
     if request["cancel_requested"]:
         raise dbos_error.DBOSWorkflowCancelledError("Cancellation requested")
     if retry_generation(db, run_id) != generation:
@@ -305,67 +290,3 @@ def require_live_execution(db, run_id, workflow_id, executor_id, generation):
     if workflows[0].status != "PENDING" or workflows[0].executor_id != executor_id:
         raise ExecutionControlError("Native executor no longer owns this Run")
     return workflows[0]
-
-
-def admit_tool_call(
-    configurable, run_id, workflow_id, executor_id, call_id, name, search, *, generation, internal=False
-) -> ToolAdmission:
-    """Admit and record one tool call against the Run-wide tool/search ceiling.
-
-    The record is the authority for how often a tool ran, so it is written for
-    every admitted call whether or not budget enforcement is enabled; the
-    configured ceiling only decides whether the call is allowed. The request row
-    lock serializes concurrent Producers. A repeated identity within one
-    attempt keeps its original charge. A new specialist attempt uses a new
-    ledger namespace, so actual calls after Step re-entry are billed again.
-    """
-    from open_deep_research.budget import can_spend_tool_call, tool_ledger
-
-    keys = {"r": run_id, "id": call_id}
-    increment = {"tool_calls": 1, "search_calls": int(bool(search))}
-    with domain_engine().begin() as db:
-        require_live_execution(db, run_id, workflow_id, executor_id, generation)
-        if db.scalar(
-            text("SELECT 1 FROM por_domain.tool_calls WHERE run_id=:r AND id=:id"),
-            keys,
-        ):
-            return "duplicate"
-        if not internal and not can_spend_tool_call(
-            configurable, tool_ledger(db, run_id), increment
-        ):
-            return "rejected"
-        db.execute(
-            text(
-                "INSERT INTO por_domain.tool_calls(run_id, id, name, search, internal) "
-                "VALUES (:r, :id, :name, :search, :internal)"
-            ),
-            dict(keys, name=name, search=bool(search) and not internal, internal=internal),
-        )
-        return "admitted"
-
-
-def finish_tool_call(run_id, tool_call_id, status):
-    """Record one terminal tool-call outcome without releasing its allowance.
-
-    Returns whether a row explains the outcome. A replay of an already settled
-    call writes nothing and still returns ``True``; the committed admission row
-    stays charged whatever the tool did.
-    """
-    if status not in TOOL_CALL_OUTCOMES:
-        return False
-    keys = {"r": run_id, "id": tool_call_id}
-    with domain_engine().begin() as db:
-        if db.execute(
-            text(
-                "UPDATE por_domain.tool_calls SET status=:status "
-                "WHERE run_id=:r AND id=:id AND status='admitted'"
-            ),
-            dict(keys, status=status),
-        ).rowcount:
-            return True
-        return bool(
-            db.scalar(
-                text("SELECT 1 FROM por_domain.tool_calls WHERE run_id=:r AND id=:id"),
-                keys,
-            )
-        )

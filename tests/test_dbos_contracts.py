@@ -64,21 +64,10 @@ def test_parallel_producers_share_one_run_tool_allowance(native_case, limit):
     run = case.create()
     result = case.wait(run, timeout=60)
 
-    assert result["status"] == "completed", result["error"]
-    assert sum(case.calls.values()) == 1
-    records = {
-        rt.role: next(iter(rt.harness.results.values()))
-        for rt in case.runtimes
-        if rt.role in {"public_signal", "internal_knowledge"}
-    }
-    assert set(records) == {"public_signal", "internal_knowledge"}
-    assert sorted(record.status for record in records.values()) == [
-        "failed",
-        "succeeded",
-    ]
-    rejected = next(record for record in records.values() if record.status == "failed")
-    assert "Budget guard skipped" in str(rejected.observation)
-    assert result["usage"]["tool_calls"] == 1
+    assert result["status"] == "failed" and result["error"]["kind"] == "budget_exhausted"
+    assert result["error"]["budget_resource"] == limit.removeprefix("max_")
+    assert not result["report"] and sum(case.calls.values()) <= 1
+    assert result["usage"]["tool_calls"] == result["usage"]["search_calls"] == 1
     with domain_engine().connect() as db:
         assert (
             db.scalar(
@@ -97,18 +86,11 @@ def test_parallel_producers_cannot_exceed_multiple_tool_calls(native_case):
     run = case.create()
     result = case.wait(run, timeout=60)
 
-    assert result["status"] == "completed", result["error"]
-    assert sum(case.calls.values()) == 3
-    records = [
-        record
-        for rt in case.runtimes
-        if rt.role in RESEARCH_ROLES
-        for record in rt.harness.results.values()
-    ]
-    assert len(records) == 4
-    assert [record.status for record in records].count("succeeded") == 3
-    assert [record.status for record in records].count("failed") == 1
+    assert result["status"] == "failed" and result["error"]["kind"] == "budget_exhausted"
+    assert result["error"]["budget_resource"] == "tool_calls"
+    assert not result["report"] and sum(case.calls.values()) <= 3
     assert result["usage"]["tool_calls"] == 3
+
 
 
 @pytest.mark.parametrize("native_case", ["cancel"], indirect=True)
@@ -291,13 +273,13 @@ def test_approved_brief_reaches_two_specialists_report_audit_and_history(native_
     assert {entry["role"]: entry["content"] for entry in result["role_reports"]} == {
         record["tool_name"]: record["observation"]["result"]["report"]
         for step in tool_steps
-        if (record := step["output"]["record"])["tool_name"] in RESEARCH_ROLES
+        if (record := step["output"])["tool_name"] in RESEARCH_ROLES
     }
     history = case.client.list_history("alice", 10, 0)["items"]
     assert [(item["run_id"], item["status"]) for item in history] == [(run_id, "completed")]
     with domain_engine().connect() as db:
         calls = db.scalar(text("SELECT count(*) FROM por_domain.model_attempts WHERE run_id=:r"), {"r": run_id})
-    assert result["usage"]["model_calls"] == 7 + calls
+    assert result["usage"]["model_calls"] == calls
     assert result["usage"]["tool_calls"] == len(RESEARCH_ROLES)
 
 
@@ -433,8 +415,8 @@ def test_sdk_failure_and_cancel_preserve_budget_and_settlement(native_case):
     result = case.wait(run)
     assert result["status"] in {"failed", "cancelled", "interrupted"}
     assert not result["report"]
-    assert result["usage"]["model_calls"] >= 7 + sum(
-        rt.budget_usage["model_calls"] for rt in case.runtimes
+    assert result["usage"]["model_calls"] >= 1 + sum(
+        len(model.calls) for model in case.models
     )
     assert all(rt.harness.last_settlement.succeeded for rt in case.runtimes)
     assert all(
@@ -471,44 +453,44 @@ def test_session_mutex_uses_native_status_and_authorization(pg_database):
     assert second["native_status"] == "ENQUEUED"
 
 
-def test_tool_admission_deduplicates_and_fences_a_stale_executor(native_case, monkeypatch):
+def test_tool_admission_records_a_physical_receipt_and_fences_a_stale_executor(native_case, monkeypatch):
     import threading
 
-    from open_deep_research.runtime import tool_executor
+    from open_deep_research.budget import BudgetManager
     from open_deep_research.workflow import execution
 
-    original = tool_executor.admit_tool_call
+    original = BudgetManager.admit_tool
     entered, release = threading.Event(), threading.Event()
     admitted = []
 
     def record(*args, **kwargs):
         result = original(*args, **kwargs)
-        if args[5] == "web_search":
-            admitted.append((args, kwargs))
+        if args[3] == "web_search":
+            admitted.append((args, kwargs, result))
             entered.set()
             assert release.wait(20)
         return result
 
-    monkeypatch.setattr(tool_executor, "admit_tool_call", record)
+    monkeypatch.setattr(BudgetManager, "admit_tool", record)
     run = native_case.create()
     try:
         assert entered.wait(20)
-        args, kwargs = admitted[0]
-        cfg, run_id, workflow_id, _, call_id, name, search = args
-        assert original(*args, **kwargs) == "duplicate"
+        args, kwargs, call_id = admitted[0]
+        scope, workflow_id, _, name = args
+        run_id = scope.run_id
         with pytest.raises(execution.ExecutionControlError, match="no longer owns"):
-            original(cfg, run_id, workflow_id, "other-executor", "fresh", name, search, **kwargs)
+            original(scope, workflow_id, "other-executor", name, **kwargs)
         with domain_engine().connect() as db:
             row = db.execute(
                 text("SELECT * FROM por_domain.tool_calls WHERE id=:id"), {"id": call_id},
             ).mappings().one()
-            assert len(row["id"]) == 64 and row["status"] == "admitted"
+            assert len(row["id"]) == 32 and row["status"] == "admitted"
             assert "arguments" not in row and "usage" not in row
     finally:
         release.set()
     result = native_case.wait(run, lambda r: r["events_complete"])
     assert result["status"] == "completed" and native_case.calls["public_signal"] == 1
-    assert execution.finish_tool_call(run_id, call_id, "failed")
+    assert BudgetManager.settle_tool(run_id, call_id, "failed")
     with domain_engine().connect() as db:
         assert db.scalar(
             text("SELECT status FROM por_domain.tool_calls WHERE id=:id"), {"id": call_id},
@@ -602,13 +584,13 @@ def test_configuration_and_sdk_drift_fail_before_external_work(
         case.client.approve(run["run_id"], "alice", plan["version"], "approve")
     pending = case.client.get(run["run_id"], "alice")
     assert pending["status"] == "awaiting_approval"
-    assert pending["usage"]["model_calls"] == 8  # saved 7 + exactly one unified Plan
+    assert pending["usage"]["model_calls"] == 1  # exactly one unified Plan
     assert not case.runtimes and not case.calls and not pending["retry_safe"]
     case.client.cancel(run["run_id"], "alice")
     result = case.wait(run)
     assert result["status"] == "cancelled"
     assert not case.runtimes and not case.calls
-    assert result["usage"]["model_calls"] == 8
+    assert result["usage"]["model_calls"] == 1
 
 
 def test_safe_read_retry_is_idempotent_and_reuses_successful_roles(
@@ -637,7 +619,7 @@ def test_safe_read_retry_is_idempotent_and_reuses_successful_roles(
     case.client.retry(run["run_id"], "alice", key, failed["state_version"])
     result = case.wait(run, lambda r: r["status"] == "completed" and r["events_complete"])
     assert len(case.models) == 2
-    assert result["usage"]["model_calls"] == 17
+    assert result["usage"]["model_calls"] == 10
     assert result["generation"] == 1
     latest = case.client.list_history("alice", limit=10, offset=0)["items"]
     assert [(item["run_id"], item["status"]) for item in latest] == [(run["run_id"], "completed")]
@@ -755,10 +737,10 @@ def test_manager_dispatches_only_its_selected_followup_assignments(
     assert all(rt.harness.last_settlement.succeeded for rt in case.runtimes)
     steps = case.client.client.list_workflow_steps(run["run_id"])
     evidence = [
-        step["output"]["record"]["observation"]
+        step["output"]["observation"]
         for step in steps
         if step["function_name"] == "por.manager_tool"
-        and step["output"]["record"]["tool_name"] in RESEARCH_ROLES
+        and step["output"]["tool_name"] in RESEARCH_ROLES
     ]
     assert {item["role"] for item in evidence if "(followup)" in item["task"]} == set(targets)
 
@@ -809,11 +791,11 @@ def test_api_rejects_unadmitted_parameters_before_sdk_work(
 def test_cancellation_during_tool_ledger_write_drains_harness(native_case, monkeypatch):
     import threading
 
-    from open_deep_research.runtime import tool_executor
+    from open_deep_research.budget import BudgetManager
     from open_deep_research.workflow.execution import stage_context
 
     case = native_case
-    original = tool_executor.finish_tool_call
+    original = BudgetManager.settle_tool
     entered, release = threading.Event(), threading.Event()
     held = []
 
@@ -825,7 +807,7 @@ def test_cancellation_during_tool_ledger_write_drains_harness(native_case, monke
             assert release.wait(20)
         return original(run_id, call_id, status)
 
-    monkeypatch.setattr(tool_executor, "finish_tool_call", finish)
+    monkeypatch.setattr(BudgetManager, "settle_tool", finish)
     run = case.create()
     try:
         assert entered.wait(20)
@@ -844,7 +826,7 @@ def test_cancellation_during_tool_ledger_write_drains_harness(native_case, monke
         assert db.scalar(
             text("SELECT status FROM por_domain.tool_calls WHERE id=:id"), {"id": held[0]},
         ) == "returned"
-    assert result["usage"]["model_calls"] >= 10
+    assert result["usage"]["model_calls"] >= 3
 
 
 @pytest.mark.parametrize("native_case", ["cancel"], indirect=True)
@@ -932,8 +914,8 @@ def test_retry_after_failed_result_publication_keeps_committed_model(
         run, lambda r: r["status"] == "completed" and r["events_complete"]
     )
     assert done["generation"] == 1
-    assert done["usage"]["model_calls"] == 16
-    assert done["usage"]["total_tokens"] == 199
+    assert done["usage"]["model_calls"] == 9
+    assert done["usage"]["total_tokens"] == 122
     assert len(case.plan_prompts) == 1
     assert [s for s in steps() if s["function_name"] == "por.llm"] == model
 
@@ -943,14 +925,15 @@ def test_tool_control_storage_errors_are_fatal_not_model_observations(
 ):
     from sqlalchemy.exc import OperationalError
 
-    from open_deep_research.runtime import tool_executor
+    from open_deep_research.budget import BudgetManager
+    from open_deep_research.workflow.execution import ExecutionControlError
 
     def fail(*args, **kwargs):
-        raise OperationalError(
+        raise ExecutionControlError("Budget admission storage unavailable") from OperationalError(
             "Synthetic admission outage", None, Exception("unavailable")
         )
 
-    monkeypatch.setattr(tool_executor, "admit_tool_call", fail)
+    monkeypatch.setattr(BudgetManager, "admit_tool", fail)
     run = native_case.create()
     result = native_case.wait(run)
     assert result["status"] == "failed"
@@ -1020,7 +1003,8 @@ def test_frozen_messages_are_planning_input_and_excluded_from_research_result(na
     assert result["status"] == "completed", result["error"]
     admitted = read_request(run["run_id"])["data"]
     assert admitted["messages"][0].content == case.state["messages"][0].content
-    assert admitted["initial_budget"] == case.state["runtime"]["budget"]
+    assert "initial_budget" not in admitted
+    assert result["usage"]["tool_calls"] == len(RESEARCH_ROLES)
     final = case.client.client.retrieve_workflow(run["run_id"]).get_result()
     assert set(final) == {"report", "report_approval", "review"}
 
@@ -1035,7 +1019,7 @@ def test_operator_approval_cannot_be_bypassed_or_replanned(native_case, monkeypa
     case.client.approve(run["run_id"], "alice", paused["plan"]["version"], "approve")
     result = case.wait(run)
     assert result["status"] == "completed"
-    assert result["usage"]["model_calls"] > 7
+    assert result["usage"]["model_calls"] > 0
     assert result["plan"] == dict(paused["plan"], locked=True)
 
 
@@ -1118,8 +1102,8 @@ def test_native_vision_attempt_and_usage_are_settled_once(native_case, monkeypat
     run = case.create()
     result = case.wait(run, lambda r: r["events_complete"])
     assert result["status"] == "completed", result["error"]
-    assert result["usage"]["model_calls"] == 17
-    assert result["usage"]["total_tokens"] == 218
+    assert result["usage"]["model_calls"] == 10
+    assert result["usage"]["total_tokens"] == 141
     unit = next(
         u
         for u in stage_observations(run["run_id"])

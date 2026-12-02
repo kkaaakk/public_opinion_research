@@ -12,16 +12,17 @@ The root validates and delivers the approved report. Read [the migration audit](
 [the execution architecture](docs/architecture/agent-loop.md) and
 [deployment](docs/architecture/dbos-deployment.md) before changing those boundaries.
 
-The application version is `por-manager-v4` and SDK Runtime is `sdk-manager-v4`.
-Older journals, including `por-manager-v3`, require their matching release to drain
+The application version is `por-manager-v5` and SDK Runtime is `sdk-manager-v5`.
+Older journals, including `por-manager-v4`, require their matching release to drain
 or recover. Existing historical records remain available through read-only
 projections. The DBOS journal and native status own execution. Only the durable
 Finalizer may apply an authorized rewind, once per failure generation. Business
-persistence records request/retry authorization and actual usage.
+persistence records request and retry authorization. BudgetManager owns current
+Run totals in `por_domain.run_budget` and physical call receipts.
 
 `@business_tool` declares the SDK FunctionTool and trusted domain.
-`ToolManager` discovers and binds the catalog. `ToolExecutor` owns permission,
-atomic budget admission, tool invocation, observation and `por.manager_tool`.
+`ToolManager` discovers and binds the catalog. `ToolExecutor` owns permission, tool invocation, observation and
+`por.manager_tool`. It uses BudgetManager to admit physical business calls.
 DBOS journals the parent result. A committed Manager Tool replays its result.
 An uncommitted tool runs the whole child SDK Runner again and counts each actual
 attempt. The child has independent Context and bounded cleanup. Apify Actor
@@ -33,7 +34,7 @@ Review, current report and final approval. Only the Manager accepts checked
 artifacts from committed Steps. The SDK assembles a role Session from committed
 batches. Research Progress, History Summary and offloaded tool results use the
 same Run-scoped domain table. The context hook checkpoints each Manager model
-window. The physical ledgers own budget and the root handles the pre-approval
+window. BudgetManager shares one Run balance across all roles and the root handles the pre-approval
 transcript. Unknown
 model aliases use the configurable 32,768-token application window. RAG owns
 its indexing and retrieval. Runtime selectors validate and discard the former

@@ -1,23 +1,14 @@
-"""Budgeted SDK models and shared admission usage for the Manager and its tools."""
+"""Meter physical requests made by the official SDK model."""
 
 from __future__ import annotations
 
 import asyncio
-import json
-from dataclasses import dataclass, field, replace
-from typing import Any
+from dataclasses import replace
 
 from agents import FunctionTool, Model
 from dbos import DBOS
 from dbos import error as dbos_error
 
-from open_deep_research.budget import (
-    MANAGER_REPORT_RESERVE,
-    DeliveryReserveReached,
-    admit_model_call,
-    estimate_text_tokens,
-    merge_budget_usage,
-)
 from open_deep_research.llm.errors import ModelInvocationError
 from open_deep_research.llm.generation import (
     ModelOutputError,
@@ -26,11 +17,10 @@ from open_deep_research.llm.generation import (
     metered_model_response,
 )
 from open_deep_research.models.providers import parse_model_ref, sdk_api_for
-from open_deep_research.runtime.tool_executor import tool_usage
 from open_deep_research.workflow.dbos_config import native_client
 from open_deep_research.workflow.execution import stage_context
 
-SDK_RUNTIME_VERSION = "sdk-manager-v4"
+SDK_RUNTIME_VERSION = "sdk-manager-v5"
 
 
 class MeteredModel(Model):
@@ -59,9 +49,8 @@ class MeteredModel(Model):
         **kwargs,
     ):
         scope = stage_context.get()
-        max_tokens = model_settings.max_tokens
         if scope is not None and scope.max_model_output_tokens is not None:
-            max_tokens = scope.max_model_output_tokens
+            model_settings = replace(model_settings, max_tokens=scope.max_model_output_tokens)
         if self.deepseek_chat:
             # Preserve the SDK's native schemas and validation. The standard
             # DeepSeek Chat endpoint uses JSON mode and non-beta tool schemas.
@@ -88,17 +77,12 @@ class MeteredModel(Model):
                 # duplicate response_format. Runner still owns the output schema.
                 output_schema = None
 
-        async def request(identity):
+        async def request(durable):
             return await self._response(
-                identity,
+                durable,
                 system_instructions=system_instructions,
                 input=input,
-                model_settings=replace(
-                    model_settings,
-                    max_tokens=attempt.max_model_output_tokens
-                    if attempt is not None
-                    else max_tokens,
-                ),
+                model_settings=model_settings,
                 tools=tools,
                 output_schema=output_schema,
                 handoffs=handoffs,
@@ -106,71 +90,19 @@ class MeteredModel(Model):
                 **kwargs,
             )
 
-        def estimate_input():
-            if scope is None or scope.config.max_input_tokens is None:
-                return 0
-            return estimate_text_tokens(
-                json.dumps(
-                    [system_instructions, input, [
-                        tool.params_json_schema for tool in tools if isinstance(tool, FunctionTool)
-                    ]],
-                    ensure_ascii=False,
-                    default=str,
-                )
-            )
-
-        async def metered_request():
-            return await metered_model_response(
-                self.model_ref or (scope.config.research_model if scope else self.model_name),
-                request,
-                max_output_tokens=max_tokens,
-            )
-
-        attempt = token = None
-        optional_report_tools = bool(scope is not None and scope.name == "report_agent" and tools)
-        if scope is not None:
-            attempt = replace(
-                scope,
-                estimated_model_input_tokens=estimate_input(),
-                max_model_output_tokens=max_tokens,
-                reserve_report=MANAGER_REPORT_RESERVE if optional_report_tools else scope.reserve_report,
-            )
-            token = stage_context.set(attempt)
+        model_ref = self.model_ref or (scope.config.research_model if scope else self.model_name)
         try:
-            admit_model_call({})
-            try:
-                response, usage, completion = await metered_request()
-            except DeliveryReserveReached as exc:
-                if not optional_report_tools or getattr(exc, "budget_usage", None) is not None:
-                    raise
-                # Admission denied the optional tool turn before any paid
-                # request. Use the held drafting turn with the Report evidence.
-                tools = []
-                model_settings = replace(model_settings, tool_choice=None, parallel_tool_calls=None)
-                system_instructions = (
-                    (system_instructions or "") + "\nProduce the complete Markdown report now "
-                    "from the assignment and any evidence already available."
-                )
-                attempt.reserve_report = scope.reserve_report
-                attempt.estimated_model_input_tokens = estimate_input()
-                response, usage, completion = await metered_request()
+            response, completion = await metered_model_response(model_ref, request)
         except ModelOutputError as exc:
-            raise ModelInvocationError(
-                type(exc).__name__, budget_usage=exc.budget_usage
-            ) from exc
-        finally:
-            if token is not None:
-                scope.unsettled |= attempt.unsettled
-                stage_context.reset(token)
+            raise ModelInvocationError(type(exc).__name__) from exc
         if completion.status is not None and (
             error := _completion_error(completion, allow_tool_call=True)
         ):
-            error.budget_usage = usage
             raise error
         return response
 
-    async def _response(self, identity, *args, **kwargs):
-        if identity is None:
+    async def _response(self, durable, *args, **kwargs):
+        if not durable:
             return await self.model.get_response(*args, **kwargs)
 
         async def wait_for_native_stop():
@@ -198,26 +130,3 @@ class MeteredModel(Model):
 
     def stream_response(self, *args, **kwargs):
         raise NotImplementedError("Durable business Agents use DBOSRunner.run")
-
-
-@dataclass
-class RunBudget:
-    """Project the Run's usage delta for local model and tool admission."""
-
-    initial: dict[str, Any]
-    delta: dict[str, Any] = field(default_factory=dict)
-
-    def projected(self) -> dict[str, Any]:
-        """Project cumulative admission usage without submitting the baseline."""
-        return merge_budget_usage(self.initial, self.delta)
-
-    def add(self, usage: Any) -> None:
-        """Merge one actual usage delta with the existing accounting rules."""
-        merged = merge_budget_usage(self.delta, usage)
-        self.delta.clear()
-        self.delta.update(merged)
-        local = tool_usage.get()
-        if local is not None:
-            merged = merge_budget_usage(local, usage)
-            local.clear()
-            local.update(merged)

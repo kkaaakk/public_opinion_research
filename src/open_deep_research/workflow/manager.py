@@ -10,17 +10,6 @@ from agents.retry import ModelRetrySettings
 from dbos import DBOS
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from open_deep_research.budget import (
-    MANAGER_REPORT_RESERVE,
-    REPORT_AUDIT_RESERVE,
-    RESEARCH_RESERVE,
-    budget_capture,
-    compose_run_usage,
-    model_bill,
-    model_budget_admission,
-    remaining_model_calls,
-    tool_ledger,
-)
 from open_deep_research.configuration import Configuration
 from open_deep_research.llm.generation import ModelOutputError
 from open_deep_research.models.sdk import sdk_model
@@ -35,7 +24,7 @@ from open_deep_research.runtime.business_agent import (
     role_system_prompt,
 )
 from open_deep_research.runtime.sdk_context import SDKContextHarness
-from open_deep_research.runtime.sdk_runtime import MeteredModel, RunBudget
+from open_deep_research.runtime.sdk_runtime import MeteredModel
 from open_deep_research.runtime.tool_executor import ToolExecutor, _ToolRejected
 from open_deep_research.state import (
     ManagerResult,
@@ -48,7 +37,6 @@ from open_deep_research.state import (
 )
 from open_deep_research.tools.manager import ToolManager
 from open_deep_research.tools.memory import progress_instructions
-from open_deep_research.workflow.dbos_config import domain_engine
 from open_deep_research.workflow.dbos_workflow import stage_scope
 from open_deep_research.workflow.execution import (
     ExecutionControlError,
@@ -76,8 +64,7 @@ When you decide that evidence collection is finished, pass your final Review to 
 Set research_complete=true only when you are ending collection. Record remaining gaps, conflicting
 sources and unresolved claims even when collection is finished. A result with evidence_collected=false
 records a gap. Limit conclusions to the evidence and disclose sources that were unavailable.
-As the research allowance runs low, use the next turn to dispatch the first report while
-there are still turns available to read and audit it. With three Manager turns left,
+Allow time within the SDK turn limit to read and audit the report. With three Manager turns left,
 dispatch the report from the accepted results and carry all unresolved gaps forward.
 
 Use get_research_result for the complete evidence when the receipt is insufficient.
@@ -112,15 +99,14 @@ class ReportAssignment(BaseModel):
 
 
 class _ManagerResearch:
-    def __init__(self, state: RunState, config, initial_usage):
+    def __init__(self, state: RunState, config):
         self.state = state
         self.config = config
         self.options = Configuration.from_runnable_config(config)
         self.enabled = frozenset(self.options.enabled_business_agents or ())
-        self.budget = RunBudget(initial=initial_usage)
         self._accepted_calls: set[str] = set()
 
-    def _research_assignment(self, role, request: ResearchAssignment, _usage):
+    def _research_assignment(self, role, request: ResearchAssignment):
         if not request.task.strip():
             raise _ToolRejected("Provide a nonempty evidence task.")
         assignment = research_assignment(
@@ -129,7 +115,7 @@ class _ManagerResearch:
         )
         return assignment, None, None
 
-    def _report_assignment(self, request: ReportAssignment, usage):
+    def _report_assignment(self, request: ReportAssignment):
         if not request.review.research_complete or not self.state.research_results:
             raise _ToolRejected(
                 "Report generation requires accepted evidence results and a completed Review."
@@ -146,9 +132,10 @@ class _ManagerResearch:
         review = ReviewedResearch(
             research_version=self.state.research_version, conclusion=request.review
         )
-        prompt, output_limit = report_input(
-            self.state, review, feedback, self.options, usage
-        )
+        try:
+            prompt, output_limit = report_input(self.state, review, feedback, self.options)
+        except ModelOutputError as exc:
+            raise _ToolRejected(str(exc)) from None
         return prompt, review, output_limit
 
     async def _accept(self, harness, final: RunResult | None = None):
@@ -255,24 +242,15 @@ class _ManagerResearch:
     async def instructions(self, context, _agent):
         await self._accept(context.context.harness)
         report = self.state.report
-        stage_scope().reserve_report = (
-            0 if report and _read_candidate(context.context.harness, report)
-            else REPORT_AUDIT_RESERVE - 1 if report
-            else MANAGER_REPORT_RESERVE
-        )
         accepted = [
             f"{item.role} {item.id} (usable evidence: {item.evidence_collected})"
             for item in self.state.research_results.values()
         ]
-        research_calls_left = remaining_model_calls(
-            self.options, self.budget.projected(), reserve_report=RESEARCH_RESERVE
-        )
         memory = progress_instructions("manager") if self.options.memory.working_memory_enabled else ""
         return (
             f"{MANAGER_PROMPT}{memory}\n"
             f"Enabled evidence specialists: {', '.join(sorted(self.enabled)) or 'none'}.\n"
             f"Accepted evidence results: {', '.join(accepted) or 'none'}.\n"
-            f"Model calls outside the delivery reserve: {research_calls_left if research_calls_left is not None else 'unlimited'}.\n"
             f"Manager turns remaining: {self.options.manager_max_turns - context.context.harness.model_turn}.\n"
             f"Current report_id: {report.id if report else 'none'}."
         )
@@ -366,9 +344,7 @@ class _ManagerResearch:
             harness.tool_executor = ToolExecutor(
                 "manager",
                 frozenset({"core"}),
-                self.options,
                 self.config,
-                self.budget,
                 {tool.name: tool for tool in declarations},
                 coordination=True,
             )
@@ -380,31 +356,26 @@ class _ManagerResearch:
                 model_settings=settings,
                 output_type=ManagerResult,
             )
-            with (
-                budget_capture() as usage,
-                model_budget_admission(self.options, self.budget.projected),
-            ):
-                self.budget.delta = usage
-                try:
-                    result = await harness.run(
-                        agent,
-                        self.state.brief.markdown,
-                        max_turns=self.options.manager_max_turns,
-                    )
-                except Exception as exc:
-                    control = persisted_control_error(exc)
-                    if control is not None and control is not exc:
-                        raise control from None
-                    if isinstance(exc, ModelBehaviorError):
-                        raise ModelOutputError("Invalid Manager model output") from exc
-                    raise
-                await self._accept(harness, result)
-                if harness.session is not None:
-                    await DBOS.run_step_async(
-                        {"name": "por.agent_session", "preemptible": True},
-                        harness.save_session,
-                    )
-        return self.state.report_approval, self.budget.delta
+            try:
+                result = await harness.run(
+                    agent,
+                    self.state.brief.markdown,
+                    max_turns=self.options.manager_max_turns,
+                )
+            except Exception as exc:
+                control = persisted_control_error(exc)
+                if control is not None and control is not exc:
+                    raise control from None
+                if isinstance(exc, ModelBehaviorError):
+                    raise ModelOutputError("Invalid Manager model output") from exc
+                raise
+            await self._accept(harness, result)
+            if harness.session is not None:
+                await DBOS.run_step_async(
+                    {"name": "por.agent_session", "preemptible": True},
+                    harness.save_session,
+                )
+        return self.state.report_approval
 
 
 def _read_candidate(harness, report):
@@ -438,16 +409,10 @@ def _specialist_instructions(prompt, context, _agent):
     return f"{prompt}\n\n<Assignment>\n{context.context.assignment}\n</Assignment>"
 
 
-def physical_usage(run_id, initial, notes):
-    with domain_engine().connect() as db:
-        charges, _, _ = model_bill(db, run_id)
-        return compose_run_usage(initial, charges, tool_ledger(db, run_id), notes)
-
-
-async def run_manager(run_id, state, config, initial_usage):
+async def run_manager(run_id, state, config):
     """Only the admitted root may run research for a locked Brief."""
     if not state.brief.version or DBOS.workflow_id != run_id:
         raise ExecutionControlError(
             "Manager requires the owning Workflow and a locked Brief"
         )
-    return await _ManagerResearch(state, config, initial_usage).run()
+    return await _ManagerResearch(state, config).run()

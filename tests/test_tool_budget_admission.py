@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from open_deep_research.budget import BudgetExceeded, BudgetManager
 from open_deep_research.configuration import Configuration
 from open_deep_research.workflow import execution
 from open_deep_research.workflow.dbos_config import domain_engine
@@ -31,11 +32,14 @@ def _create_request(run_id):
             {"id": run_id},
         )
 
+        BudgetManager.initialize(db, run_id)
 
-def _admit(config, run_id, call_id, *, search=False, name="web_search"):
-    return execution.admit_tool_call(
-        config, run_id, "role", "executor", call_id, name, search, generation=0,
-    )
+def _admit(config, run_id, label, *, search=False, name="web_search"):
+    scope = execution.StageContext(run_id, label, "fixture", 0, config)
+    try:
+        return BudgetManager.admit_tool(scope, run_id, "executor", name, search=search, internal=False)
+    except BudgetExceeded:
+        return None
 
 
 def _compete(config, run_id, call_ids, *, search=False):
@@ -76,7 +80,7 @@ def test_two_producers_share_the_last_tool_allowance(pg_database, admit):
 
     admitted = _compete(config, run_id, ["producer-a", "producer-b"])
 
-    assert sorted(admitted) == ["admitted", "rejected"]
+    assert sum(call_id is not None for call_id in admitted) == 1
     assert tuple(_counts(run_id)) == (1, 0)
 
 
@@ -89,20 +93,20 @@ def test_two_producers_share_the_last_search_allowance(pg_database, admit):
         config, run_id, ["producer-a", "producer-b"], search=True
     )
 
-    assert sorted(admitted) == ["admitted", "rejected"]
+    assert sum(call_id is not None for call_id in admitted) == 1
     assert tuple(_counts(run_id)) == (1, 1)
 
 
-def test_repeated_call_identity_is_not_charged_twice(pg_database, admit):
+def test_same_sdk_label_on_a_later_attempt_creates_a_new_physical_call(pg_database, admit):
     run_id = "run-replay"
     _create_request(run_id)
-    config = _configuration(max_tool_calls=1)
+    config = _configuration(max_tool_calls=2)
 
-    assert _admit(config, run_id, "same-call") == "admitted"
-    # Same identity: one row and one charge, reported as an uncommitted-step replay.
-    assert _admit(config, run_id, "same-call") == "duplicate"
-    assert _admit(config, run_id, "next-call") == "rejected"
-    assert tuple(_counts(run_id)) == (1, 0)
+    first = _admit(config, run_id, "same-call")
+    second = _admit(config, run_id, "same-call")
+    assert first and second and first != second
+    assert _admit(config, run_id, "next-call") is None
+    assert tuple(_counts(run_id)) == (2, 0)
 
 
 def test_distinct_call_ids_follow_the_real_allowance(pg_database, admit):
@@ -110,9 +114,9 @@ def test_distinct_call_ids_follow_the_real_allowance(pg_database, admit):
     _create_request(run_id)
     config = _configuration(max_tool_calls=2)
 
-    assert _admit(config, run_id, "call-a") == "admitted"
-    assert _admit(config, run_id, "call-b") == "admitted"
-    assert _admit(config, run_id, "call-c") == "rejected"
+    assert _admit(config, run_id, "call-a") is not None
+    assert _admit(config, run_id, "call-b") is not None
+    assert _admit(config, run_id, "call-c") is None
     assert tuple(_counts(run_id)) == (2, 0)
 
 
@@ -121,9 +125,9 @@ def test_non_search_calls_do_not_consume_the_search_allowance(pg_database, admit
     _create_request(run_id)
     config = _configuration(max_search_calls=1)
 
-    assert _admit(config, run_id, "lookup") == "admitted"
-    assert _admit(config, run_id, "search-a", search=True) == "admitted"
-    assert _admit(config, run_id, "search-b", search=True) == "rejected"
+    assert _admit(config, run_id, "lookup") is not None
+    assert _admit(config, run_id, "search-a", search=True) is not None
+    assert _admit(config, run_id, "search-b", search=True) is None
     assert tuple(_counts(run_id)) == (2, 1)
 
 
@@ -136,7 +140,7 @@ def test_admission_failure_leaves_no_phantom_row(pg_database, monkeypatch):
         raise SQLAlchemyError("storage unavailable")
 
     monkeypatch.setattr(execution, "require_live_execution", unavailable)
-    with pytest.raises(SQLAlchemyError, match="storage unavailable"):
+    with pytest.raises(execution.ExecutionControlError, match="storage unavailable"):
         _admit(config, run_id, "call-a")
 
     assert tuple(_counts(run_id)) == (0, 0)
@@ -147,15 +151,15 @@ def test_disabled_budget_still_records_every_call(pg_database, admit):
     _create_request(run_id)
     config = Configuration(research_model="openai:fixture", budget_enabled=False)
 
-    assert _admit(config, run_id, "lookup", name="load_skill") == "admitted"
-    assert _admit(config, run_id, "search-a", search=True) == "admitted"
+    assert _admit(config, run_id, "lookup", name="load_skill") is not None
+    assert _admit(config, run_id, "search-a", search=True) is not None
 
     assert tuple(_counts(run_id)) == (2, 1)
     with domain_engine().connect() as db:
         assert db.execute(
             text(
                 "SELECT name, search, status FROM por_domain.tool_calls "
-                "WHERE run_id=:r ORDER BY id"
+                "WHERE run_id=:r ORDER BY name"
             ),
             {"r": run_id},
         ).all() == [("load_skill", False, "admitted"), ("web_search", True, "admitted")]
@@ -176,9 +180,9 @@ def test_tool_call_requires_a_valid_run_and_settlement_keeps_the_charge(
     run_id = "run-settlement"
     _create_request(run_id)
     config = _configuration(max_tool_calls=1)
-    assert _admit(config, run_id, "lookup", name="qcc_lookup") == "admitted"
-    assert execution.finish_tool_call(run_id, "lookup", "failed")
-    assert _admit(config, run_id, "second", name="qcc_lookup") == "rejected"
+    physical_id = _admit(config, run_id, "lookup", name="qcc_lookup")
+    assert physical_id and BudgetManager.settle_tool(run_id, physical_id, "failed")
+    assert _admit(config, run_id, "second", name="qcc_lookup") is None
     with domain_engine().connect() as db:
         assert db.execute(
             text("SELECT name,status FROM por_domain.tool_calls WHERE run_id=:r"),
