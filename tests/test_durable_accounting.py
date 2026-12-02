@@ -5,9 +5,14 @@ from agents.items import ModelResponse
 from agents.testing import assistant_message
 from agents.usage import Usage
 
-from open_deep_research.budget import ModelBudgetExceeded, model_bill
+from open_deep_research.budget import BudgetExceeded, BudgetManager
 from open_deep_research.llm.errors import ModelInvocationError, is_token_limit_exceeded
-from open_deep_research.web.run_data import RunJSON, dumps
+from open_deep_research.web.run_data import (
+    RunConflict,
+    RunJSON,
+    dumps,
+    historical_call_usage,
+)
 from open_deep_research.workflow.execution import failure_kind
 
 
@@ -31,28 +36,24 @@ def test_native_response_round_trip_preserves_replay_items_and_usage_details():
     assert restored.usage.input_tokens_details.cache_write_tokens == 1
 
 
-def test_failed_call_replay_retains_context_fallback_and_safe_usage():
-    from open_deep_research.budget import ModelBudgetExceeded
-
+def test_failed_call_replay_retains_context_and_budget_classification():
     value = ModelInvocationError(
         "BadRequestError",
         context_limit=True,
-        budget_usage={"model_calls": 1, "input_tokens": 4},
     )
     restored = RunJSON().deserialize(RunJSON().serialize(value))
     assert isinstance(restored, ModelInvocationError)
     assert is_token_limit_exceeded(restored, "openai:fixture")
-    assert restored.budget_usage == value.budget_usage
     assert failure_kind(restored) == "model_error"
-    assert isinstance(
-        RunJSON().deserialize(
-            RunJSON().serialize(ModelBudgetExceeded("private reason"))
-        ),
-        ModelBudgetExceeded,
-    )
+    try:
+        raise ModelInvocationError("SDK wrapper") from BudgetExceeded("tool_calls")
+    except ModelInvocationError as wrapped:
+        budget = RunJSON().deserialize(RunJSON().serialize(wrapped))
+    assert isinstance(budget, BudgetExceeded) and budget.resource == "tool_calls"
+    assert failure_kind(budget) == "budget_exhausted"
     assert isinstance(
         RunJSON().deserialize('{"__por_reasoning_stop__": "budget guard"}'),
-        ModelBudgetExceeded,
+        BudgetExceeded,
     )
 
 
@@ -61,8 +62,11 @@ class Bills:
         self.usage = usage
 
     def execute(self, query, params):
-        assert "model_attempts" in str(query) and params == {"r": "run"}
+        assert params == {"r": "run"}
         return self
+
+    def one(self):
+        return (2, 1)
 
     def scalars(self):
         return self.usage
@@ -80,7 +84,7 @@ def test_known_costs_are_counted_once_with_provider_details():
         "input_token_details": {"cache_read": 2},
         "output_token_details": {"reasoning": 1},
     }
-    result, pending, complete = model_bill(Bills([dumps(actual)]), "run")
+    result, pending, complete = historical_call_usage(Bills([dumps(actual)]), "run")
     assert result["model_calls"] == 1 and result["input_tokens"] == 7
     assert result["input_token_details"] == {"cache_read": 2}
     assert result["output_token_details"] == {"reasoning": 1}
@@ -88,7 +92,7 @@ def test_known_costs_are_counted_once_with_provider_details():
 
 
 def test_lost_and_partial_provider_bills_remain_counted_and_incomplete():
-    result, pending, complete = model_bill(
+    result, pending, complete = historical_call_usage(
         Bills(
             [
                 dumps({"model_calls": 2, "input_tokens": 7}),
@@ -102,24 +106,142 @@ def test_lost_and_partial_provider_bills_remain_counted_and_incomplete():
     assert result["model_calls"] == 4 and result["input_tokens"] == 7
 
 
-def test_old_unknown_model_receipt_reserves_tokens_without_reporting_them():
-    from open_deep_research.budget import require_physical_model_budget
+def test_retry_uses_remaining_run_allowance(budget_db):
     from open_deep_research.configuration import Configuration
+    from open_deep_research.web.durable import check_retry_budget
+    from open_deep_research.workflow.execution import StageContext
 
-    config = Configuration(budget_enabled=True, max_input_tokens=100)
-    known = dumps({"model_calls": 1, "input_tokens": 20})
-    actual, pending, complete = model_bill(
-        Bills([(known, None), (None, {"generation": 0, "input_tokens": 80})]),
-        "run",
-        config=config,
-        generation=1,
+    cfg = Configuration(budget_enabled=True, max_model_calls=1, max_search_calls=1)
+    request = {"id": "run", "data": {"config": {"configurable": cfg.model_dump()}}}
+    scope = StageContext("run", "stage", "fixture", 0, cfg)
+    BudgetManager.admit_tool(
+        scope, "run", "executor", "web_search", search=True, internal=False
     )
-    assert not pending and not complete
-    assert actual["model_calls"] == 2 and actual["input_tokens"] == 100
-    with pytest.raises(ModelBudgetExceeded):
-        require_physical_model_budget(config, {}, actual, reserve_report=False)
-    known_usage, _, _ = model_bill(Bills([known, None]), "run")
-    assert known_usage["input_tokens"] == 20 and known_usage["model_calls"] == 2
+    with budget_db.connect() as db:
+        check_retry_budget(db, request, {"requires_model": True})
+        with pytest.raises(RunConflict, match="search_calls"):
+            check_retry_budget(
+                db,
+                request,
+                {"requires_model": False, "budget_resource": "search_calls"},
+            )
+    BudgetManager.admit_model(scope, "run", "executor")
+    with budget_db.connect() as db, pytest.raises(RunConflict, match="model_calls"):
+        check_retry_budget(db, request, {"requires_model": True})
+
+
+def test_new_run_creates_one_empty_budget_in_the_enqueue_transaction(monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from open_deep_research.web import durable
+    from open_deep_research.web.run_data import loads
+
+    writes = []
+    stored = []
+
+    def execute(query, params):
+        sql = str(query)
+        if sql.startswith("SELECT id,value"):
+            return SimpleNamespace(first=lambda: stored[0] if stored else None)
+        if "INSERT INTO por_domain.requests" in sql:
+            assert "initial_budget" not in loads(params["v"])
+            stored.append((params["id"], params["v"]))
+            writes.append(("request", params["id"]))
+        elif "INSERT INTO por_domain.run_budget" in sql:
+            assert set(params) == {"r"}
+            writes.append(("budget", params["r"]))
+        else:
+            raise AssertionError(sql)
+
+    transaction = SimpleNamespace(execute=execute)
+
+    @contextmanager
+    def begin():
+        yield transaction
+
+    def enqueue(db, options, run_id):
+        assert db is transaction
+        writes.append((options["workflow_name"], run_id))
+
+    store = object.__new__(durable.RunClient)
+    store.engine = SimpleNamespace(begin=begin)
+    store.client = SimpleNamespace(enqueue_in_transaction=enqueue)
+    store.get = lambda run_id, owner: {"id": run_id}
+    store._admit = lambda *args: None
+    monkeypatch.setattr(durable, "admission_lock", lambda db: None)
+    monkeypatch.setattr(durable, "require_matching_journals", lambda: None)
+    monkeypatch.setattr(durable, "db_time", lambda db: 1)
+    monkeypatch.setattr(
+        durable, "settings", lambda: SimpleNamespace(approval_seconds=5, run_seconds=10)
+    )
+    monkeypatch.setattr(durable, "publish_event", lambda db, *_args, **_kwargs: None)
+    state = {"messages": [], "runtime": {"budget": {"model_calls": 99}}}
+    result, created = store.create(
+        "owner", "key", {"topic": "t"}, {}, state, session_id="session"
+    )
+    retry, repeated = store.create(
+        "owner", "key", {"topic": "t"}, {}, state, session_id="session"
+    )
+    assert created and not repeated and retry == result
+    assert writes == [
+        (operation, result["id"])
+        for operation in ("request", "budget", "por.events", "por.run", "por.finalize")
+    ]
+
+
+def test_current_terminal_projection_uses_budget_row_with_unsettled_usage(
+    budget_db, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from open_deep_research.configuration import Configuration
+    from open_deep_research.web import durable
+    from open_deep_research.workflow.dbos_config import VERSION
+    from open_deep_research.workflow.dbos_workflow import terminal_frames
+    from open_deep_research.workflow.execution import StageContext
+
+    BudgetManager.admit_model(
+        StageContext("run", "stage", "manager", 0, Configuration()), "run", "executor"
+    )
+    failure = dict(kind="budget_exhausted", budget_resource="model_calls")
+    events = {
+        "failure": failure,
+        "completed_stages": ["plan_research"],
+        "current_stage": "manager_research",
+    }
+    store = object.__new__(durable.RunClient)
+    store.engine = budget_db
+    store.client = SimpleNamespace(get_event=lambda _id, key, timeout: events.get(key))
+    store._retry_receipt = lambda *_args: {"generation": 0}
+    monkeypatch.setattr(durable, "retry_generation", lambda *_args: 0)
+    request = {
+        "id": "run",
+        "data": {
+            "version": VERSION,
+            "created": 1,
+            "initial_budget": {"model_calls": 99},
+        },
+        "owner": "owner",
+        "session": "session",
+        "cancel_requested": False,
+    }
+    native = SimpleNamespace(
+        app_version=VERSION, status="ERROR", completed_at=1000, updated_at=1000
+    )
+    snapshot = store._outcome(request, native)
+    assert snapshot["status"] == "failed" and snapshot["settlement"] == "settled"
+    assert snapshot["completed_steps"] == ["plan_research"]
+    assert (
+        snapshot["usage"]["model_calls"] == 1
+        and not snapshot["usage"]["usage_complete"]
+    )
+    frames = list(terminal_frames(snapshot))
+    assert frames[0]["usage"] == snapshot["usage"]
+    assert frames[2]["kind"] == "budget_exhausted"
+    assert not any(
+        "SELECT usage FROM por_domain.model_attempts" in sql for sql in budget_db.sql
+    )
 
 
 RUNNING = ("por.commit_stage", False, {"stage": "plan_research", "status": "running"})
@@ -140,8 +262,8 @@ MARKED = ("por.commit_stage", False, {"stage": "plan_research", "status": "faile
         (
             [
                 RUNNING,
-                ("por.llm", False, ["First", {}, None]),
-                ("por.llm", False, ["Last", {}, None]),
+                ("por.llm", False, ["First", None]),
+                ("por.llm", False, ["Last", None]),
             ],
             4,
         ),
@@ -158,7 +280,7 @@ MARKED = ("por.commit_stage", False, {"stage": "plan_research", "status": "faile
         (
             [
                 RUNNING,
-                ("por.llm", False, ["# Usable report", {"model_calls": 1}, None]),
+                ("por.llm", False, ["# Usable report", None]),
                 MARKED,
             ],
             3,
@@ -167,7 +289,7 @@ MARKED = ("por.commit_stage", False, {"stage": "plan_research", "status": "faile
         (
             [
                 RUNNING,
-                ("por.llm", False, ["", {"model_calls": 1}, ["Truncated", True]]),
+                ("por.llm", False, ["", ["Truncated", True]]),
                 MARKED,
             ],
             2,

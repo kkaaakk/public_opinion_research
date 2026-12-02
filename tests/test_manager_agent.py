@@ -5,6 +5,7 @@ import json
 import threading
 import time
 from contextlib import asynccontextmanager
+from uuid import uuid4
 
 import pytest
 from agents import Agent, Model
@@ -113,7 +114,6 @@ def _request():
                 }
             },
             "messages": [HumanMessage(content="Investigate the incident")],
-            "initial_budget": {},
             "request": {},
             "run_seconds": 60,
             "approval_seconds": 40,
@@ -128,33 +128,27 @@ def domain_facts(journal, monkeypatch):
     models, tools, publications = {}, {}, []
     lock = threading.Lock()
 
-    def begin(scope, workflow, executor, call, bounds, **_kwargs):
+    def begin(scope, workflow, executor):
         with lock:
-            budget.require_physical_model_budget(
-                scope.config,
-                scope.initial_usage,
-                {"model_calls": len(models)},
-                reserve_report=scope.reserve_report,
-            )
-            assert call not in models
+            usage = current_usage(None, scope.run_id, lock=False)
+            budget.BudgetManager.require_available(scope.config, usage, budget.MODEL_LIMITS)
+            call = uuid4().hex
             models[call] = None
-            return call, bounds["output_tokens"]
+            return call
 
-    def admit(config, run, workflow, executor, call, name, search, *, generation, internal=False):
+    def admit(scope, workflow, executor, name, *, search, internal):
+        call = uuid4().hex
         if internal:
             assert name == "get_research_result" and not search
-            return "admitted"
+            return call
         with lock:
-            usage = {"tool_calls": len(tools), "search_calls": sum(tools.values())}
-            if not budget.can_spend_tool_call(
-                config, usage, {"tool_calls": 1, "search_calls": int(search)}
-            ):
-                return "rejected"
-            assert call not in tools
+            usage = current_usage(None, scope.run_id)
+            fields = budget.TOOL_LIMITS if search else ("tool_calls",)
+            budget.BudgetManager.require_available(scope.config, usage, fields)
             tools[call] = search
-            return "admitted"
+            return call
 
-    def commit(scope, status, *, result=None, error=None):
+    def commit(scope, status, *, report=None, error=None):
         def publish():
             publications.append((scope.name, status))
             with transactions.domain_engine().begin() as db:
@@ -164,8 +158,8 @@ def domain_facts(journal, monkeypatch):
                     "step_" + {"running": "started"}.get(status, status),
                     **({"error_kind": error["kind"]} if error else {}),
                 )
-                if result:
-                    transactions._stage_outputs(db, scope, result)
+                if report is not None:
+                    transactions.stage_event(db, scope, "report", content=report)
             return {"stage": scope.name, "status": status}
 
         return DBOS.run_step({"name": "por.commit_stage"}, publish)
@@ -173,49 +167,32 @@ def domain_facts(journal, monkeypatch):
     def read_request(run, owner=None, **kwargs):
         return {**request, "id": run}
 
-    def current_usage(_run_id, initial, notes):
-        actual = {}
+    def current_usage(_db, _run_id, *, lock=False):
+        usage = budget.empty_budget_usage()
         for receipt in list(models.values()):
-            actual = budget.merge_budget_usage(actual, receipt)
-        return budget.compose_run_usage(
-            initial,
-            actual,
-            {"tool_calls": len(tools), "search_calls": sum(tools.values())},
-            notes,
+            usage = budget.merge_budget_usage(usage, receipt)
+        return dict(
+            usage, model_calls=len(models), tool_calls=len(tools), search_calls=sum(tools.values()),
+            usage_complete=all(item and item["usage_complete"] for item in models.values()),
         )
 
     monkeypatch.setattr(dbos_workflow, "read_request", read_request)
     monkeypatch.setattr(durable, "read_request", read_request)
     monkeypatch.setattr(durable, "retry_generation", lambda db, run: 0)
     monkeypatch.setattr(durable, "db_time", lambda db: time.time())
-    monkeypatch.setattr(
-        durable,
-        "model_bill",
-        lambda db, run: (
-            current_usage(run, {}, {}) | {"tool_calls": 0, "search_calls": 0},
-            sum(item is None for item in models.values()),
-            True,
-        ),
-    )
-    monkeypatch.setattr(
-        durable,
-        "tool_ledger",
-        lambda db, run: {"tool_calls": len(tools), "search_calls": sum(tools.values())},
-    )
     monkeypatch.setattr(durable, "get_run_client", durable.RunClient)
     monkeypatch.setattr(durable, "validate_request", lambda req: None)
     monkeypatch.setattr(dbos_workflow, "_interaction_now", time.time)
     monkeypatch.setattr(dbos_workflow, "run_generation", lambda run: 0)
     monkeypatch.setattr(dbos_workflow, "commit_stage", commit)
-    monkeypatch.setattr(budget, "start_model_attempt", begin)
+    monkeypatch.setattr(budget.BudgetManager, "admit_model", begin)
     monkeypatch.setattr(
-        budget,
-        "finish_model_attempt",
-        lambda run, call, receipt: models.update({call: receipt}),
+        budget.BudgetManager, "_settle_model",
+        lambda run, call, status, receipt: models.update({call: receipt}),
     )
-    monkeypatch.setattr(tool_executor, "admit_tool_call", admit)
-    monkeypatch.setattr(tool_executor, "finish_tool_call", lambda *args: True)
-    monkeypatch.setattr(manager, "physical_usage", current_usage)
+    monkeypatch.setattr(budget.BudgetManager, "admit_tool", admit)
+    monkeypatch.setattr(budget.BudgetManager, "settle_tool", lambda *args: True)
+    monkeypatch.setattr(budget.BudgetManager, "get_usage", current_usage)
     return request, models, tools, publications
 
 
@@ -462,10 +439,6 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
             if task == "timeline":
                 assert "left report" in prompt and "right report" in prompt
                 assert "company report" not in prompt
-                if len(outputs) == 1:
-                    return [_call("web_search", "over-budget", {"query": "extra search"})]
-                if outputs:
-                    assert "tool or search budget exhausted" in outputs["over-budget"]
             if outputs:
                 return _evidence(task)
             name = "rag_search" if task == "company" else "web_search"
@@ -549,7 +522,6 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
         assert set(contexts) == {"left", "right", "company", "timeline"}
         left, right = contexts["left"], contexts["right"]
         assert left is not right and left.tool_executor is not right.tool_executor
-        assert left.tool_executor.budget is right.tool_executor.budget
         assert (
             left.harness._offloaded["left-only"] == "left-only marker"
             and not right.harness._offloaded
@@ -567,10 +539,10 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
         assert names.count("por.manager_tool") == 9
         assert names.count("_model_call_step") == 7
         stored = [
-            step["output"]["record"]["observation"]
+            step["output"]["observation"]
             for step in steps
             if step["function_name"] == "por.manager_tool"
-            and step["output"]["record"]["tool_call_id"] == "revision"
+            and step["output"]["tool_call_id"] == "revision"
         ]
         assert len(stored) == 1
         assert (stored[0]["id"], stored[0]["markdown"], stored[0]["review"]["research_version"]) == approved_candidate
@@ -613,7 +585,7 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
     asyncio.run(scenario())
 
 
-def test_manager_can_deliver_using_its_reserved_final_calls(journal, domain_facts, monkeypatch):
+def test_manager_can_deliver_with_shared_call_limit(journal, domain_facts, monkeypatch):
     request, models, tools, _ = domain_facts
     request["data"]["config"]["configurable"].update(
         max_model_calls=8, enabled_business_agents=["public_signal"],
@@ -630,7 +602,7 @@ def test_manager_can_deliver_using_its_reserved_final_calls(journal, domain_fact
         prompt = call.get("system_instructions") or ""
         if ref == "openai:report":
             assert len(models) == 6
-            assert not call["tools"] and "Produce the complete Markdown report now" in prompt
+            assert "get_research_result" in {tool.name for tool in call["tools"]}
             return REPORT
         if "You prepare enterprise public-opinion research" in str(call["input"]):
             return json.dumps({"action": "ready", "questions": [], "brief_md": BRIEF})
@@ -640,7 +612,7 @@ def test_manager_can_deliver_using_its_reserved_final_calls(journal, domain_fact
         if not outputs:
             return [_call("public_signal", "public", {"task": "Verify the recall"})]
         if "draft" not in outputs:
-            assert "Model calls outside the delivery reserve: 0." in prompt
+            assert "Model calls outside the delivery reserve" not in prompt
             return [_review_call("draft")]
         if "read-draft" not in outputs:
             return [_read_report(outputs["draft"], "read-draft")]
@@ -748,7 +720,6 @@ def test_native_delivery_fails_closed(journal, domain_facts, monkeypatch, case):
 
 def _specialist(search, *, timeout=1, script=None, coordination=False):
     config = Configuration(budget_enabled=False)
-    shared_budget = sdk_runtime.RunBudget(initial={})
     parent = SDKContextHarness(
         role="manager", task_id="manager", settlement_timeout=timeout
     )
@@ -771,14 +742,12 @@ def _specialist(search, *, timeout=1, script=None, coordination=False):
         config=config,
         runtime_config={},
         parameters=manager.ResearchAssignment,
-        assignment=lambda _params, _usage: ("Approved assignment", None, None),
+        assignment=lambda _params: ("Approved assignment", None, None),
     )
     parent.tool_executor = tool_executor.ToolExecutor(
         "manager",
         frozenset({"core"}),
-        config,
         {},
-        shared_budget,
         {declaration.name: declaration},
         coordination=coordination or DBOS.workflow_id is not None,
     )
@@ -895,9 +864,10 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
             checkpoint = serializer.serialize(result)
         return result
 
-    def admit(*args, **kwargs):
-        admissions.append((args[4], kwargs["generation"]))
-        return "admitted"
+    def admit(scope, *_args, **_kwargs):
+        call_id = uuid4().hex
+        admissions.append((call_id, scope.generation))
+        return call_id
 
     def finish(_run, call_id, status):
         outcomes.append((call_id, status))
@@ -909,8 +879,8 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
     monkeypatch.setattr(tool_executor, "DBOS", SimpleNamespace(
         workflow_id="run", step_id=7, executor_id="worker", run_step_async=run_step,
     ))
-    monkeypatch.setattr(tool_executor, "admit_tool_call", admit)
-    monkeypatch.setattr(tool_executor, "finish_tool_call", finish)
+    monkeypatch.setattr(budget.BudgetManager, "admit_tool", admit)
+    monkeypatch.setattr(budget.BudgetManager, "settle_tool", finish)
     monkeypatch.setattr(StageContext, "observe", observe)
 
     @business_tool(domain="web_search")
@@ -935,14 +905,14 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
             tool_arguments='{"task":"assignment"}',
         )
         token = stage_context.set(
-            StageContext("run", "manager", "manager_research", 0, parent.tool_executor.config, {})
+            StageContext("run", "manager", "manager_research", 0, Configuration())
         )
         try:
             sdk_tool = tools_manager.ToolManager.bind([declaration])[0]
             result = await sdk_tool.on_invoke_tool(context, context.tool_arguments)
         finally:
             stage_context.reset(token)
-        return result, parent.results["outer"], parent.tool_executor.budget.delta
+        return result, parent.results["outer"], len(admissions)
 
     async def scenario():
         nonlocal commit
@@ -954,7 +924,7 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
         assert first == second == replay
         assert first_record.observation == second_record.observation == replay_record.observation
         assert replay_record.status == "succeeded"
-        assert [used["tool_calls"] for used in (first_budget, second_budget, replay_budget)] == [1, 1, 1]
+        assert (first_budget, second_budget, replay_budget) == (1, 2, 2)
 
     asyncio.run(scenario())
     assert models == [False, True, False, True]
@@ -1038,7 +1008,7 @@ def test_finalizer_drains_active_specialist_before_cancelled_sse(
 
 def test_accept_rejects_stale_report_from_parallel_evidence_batch(monkeypatch):
     state = RunState(ApprovedBrief(BRIEF, "brief-version"))
-    research = manager._ManagerResearch(state, {}, {})
+    research = manager._ManagerResearch(state, {})
     harness = SDKContextHarness(role="manager", task_id="test")
     publications = []
     monkeypatch.setattr(manager, "publish_manager_result", publications.extend)
@@ -1057,7 +1027,7 @@ def test_accept_rejects_stale_report_from_parallel_evidence_batch(monkeypatch):
 
     async def scenario():
         token = stage_context.set(
-            StageContext("run", "manager", "manager_research", 0, research.options, {})
+            StageContext("run", "manager", "manager_research", 0, research.options)
         )
         try:
             harness.results["first"] = research_record("first", 1)

@@ -95,14 +95,14 @@ def test_cancel_before_model_admission_with_tracing_has_no_unsettled_bill(
     from open_deep_research import budget
 
     entered, release = threading.Event(), threading.Event()
-    original = budget.start_model_attempt
+    original = budget.BudgetManager.admit_model
 
     def delayed(*args, **kwargs):
         entered.set()
         assert release.wait(20)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(budget, "start_model_attempt", delayed)
+    monkeypatch.setattr(budget.BudgetManager, "admit_model", delayed)
     case = traced_case
     run = case.create()
     try:
@@ -114,7 +114,7 @@ def test_cancel_before_model_admission_with_tracing_has_no_unsettled_bill(
     result = wait_delivered(case, run, "cancelled")
     assert result["settlement"] == "settled"
     assert (
-        result["usage"]["model_calls"] == case.state["runtime"]["budget"]["model_calls"]
+        result["usage"]["model_calls"] == 0
     )
     assert not case.models and not case.calls
 
@@ -159,7 +159,7 @@ def test_native_hierarchy_parallel_roles_usage_and_read_only_replay(
     assert len(tools) == 2 and len(llms) == 9
     assert len(bounded_llms) == 1
     assert sum(s.attributes["llm.token_count.total"] for s in bounded_llms) == 10
-    assert len(llms) == result["usage"]["model_calls"] - 7  # saved starting budget
+    assert len(llms) == result["usage"]["model_calls"]
     assert all(s.parent.span_id in indexed for s in bounded_llms)
     for tool in tools:
         parent = indexed[tool.parent.span_id]
@@ -176,7 +176,7 @@ def test_native_hierarchy_parallel_roles_usage_and_read_only_replay(
         assert tool.attributes["por.generation"] == 0
         assert tool.attributes["por.status"] == "succeeded"
     assert any(span.attributes.get("por.role") == "report_agent" for span in spans)
-    assert result["usage"]["model_calls"] == 16
+    assert result["usage"]["model_calls"] == 9
     assert case.calls == {"public_signal": 1, "internal_knowledge": 1}
     # Read/SSE projections do not create spans or repeat work.
     count = len(spans)
@@ -210,7 +210,7 @@ def test_safe_retry_distinguishes_generation_without_repeating_producers(
     assert len({s.context.trace_id for s in reviews}) == 1
     assert reviews[0].status.status_code == StatusCode.ERROR
     assert all("secret-review-error" not in s.to_json() for s in spans)
-    assert final["usage"]["model_calls"] == 16
+    assert final["usage"]["model_calls"] == 9
     assert len(case.models) == 2 and case.calls == {
         "public_signal": 1,
         "internal_knowledge": 1,

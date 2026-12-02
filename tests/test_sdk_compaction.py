@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 from agents.run import CallModelData, ModelInputData
+from budget_support import budget_scope, observe_model_usage
 from sdk_model_support import Reply, install_sequence
 
-from open_deep_research.budget import budget_capture
 from open_deep_research.configuration import Configuration
 from open_deep_research.llm.context import (
     UNKNOWN_MODEL_CONTEXT_CAPACITY,
@@ -73,16 +73,17 @@ def _input(unit_count=3, payload_size=400, *, capacity=None):
 
 def test_summarize_history_merges_previous_summary_and_keeps_task(monkeypatch):
     requests = install_sequence(monkeypatch, Reply({"rolling_summary": "MERGED SUMMARY"}, 5, 3))
-    summary, _budget = asyncio.run(
-        summarize_history(
-            "older tool steps",
-            previous_summary="PREVIOUS",
-            task_context="CURRENT TASK",
-            model_name="openai:fixture-summary",
+    with observe_model_usage() as observed:
+        summary = asyncio.run(
+            summarize_history(
+                "older tool steps",
+                previous_summary="PREVIOUS",
+                task_context="CURRENT TASK",
+                model_name="openai:fixture-summary",
+            )
         )
-    )
     assert summary == "MERGED SUMMARY"
-    assert _budget["total_tokens"] == 8
+    assert observed["total_tokens"] == 8
     prompt = requests[0].prompt
     assert "PREVIOUS" in prompt
     assert "CURRENT TASK" in prompt
@@ -122,7 +123,7 @@ def test_compaction_summarizes_older_turns_and_keeps_recent_raw(monkeypatch):
     )
 
     async def summarize(*_args, **_kwargs):
-        return "older research summarized", {}
+        return "older research summarized"
 
     monkeypatch.setattr(sdk_context, "summarize_history", summarize)
     agent = SimpleNamespace(tools=[])
@@ -146,7 +147,7 @@ def test_compaction_preserves_call_and_output_pairing(monkeypatch):
     )
 
     async def summarize(*_args, **_kwargs):
-        return "summary", {}
+        return "summary"
 
     monkeypatch.setattr(sdk_context, "summarize_history", summarize)
     agent = SimpleNamespace(tools=[])
@@ -174,7 +175,7 @@ def test_compaction_keeps_the_current_candidate_available_for_audit(monkeypatch)
 
     async def summarize(history, **_kwargs):
         assert "call-1" in history and "call-0" in history
-        return "Older evidence summarized.", {}
+        return "Older evidence summarized."
 
     monkeypatch.setattr(sdk_context, "summarize_history", summarize)
     result = asyncio.run(harness._compact_history(data, agent))
@@ -220,7 +221,7 @@ def test_compaction_retries_only_after_the_failed_slice_grows(monkeypatch):
         attempts.append(history)
         if len(attempts) == 1:
             raise RuntimeError("temporary summary outage")
-        return "Earlier evidence and call parameters retained.", {}
+        return "Earlier evidence and call parameters retained."
 
     monkeypatch.setattr(sdk_context, "summarize_history", summarize)
 
@@ -254,7 +255,7 @@ def test_compaction_rejects_summary_that_is_not_smaller(monkeypatch):
     huge = "detail " * 2400
 
     async def summarize(*_args, **_kwargs):
-        return huge, {}
+        return huge
 
     monkeypatch.setattr(sdk_context, "summarize_history", summarize)
     agent = SimpleNamespace(tools=[])
@@ -342,7 +343,7 @@ def test_context_limit_diagnostics_contain_only_bounded_metrics():
 
 
 @pytest.mark.parametrize("summary", ["saved summary", ""], ids=["success", "failure"])
-def test_context_step_replays_the_window_and_summary_usage(monkeypatch, summary):
+def test_context_step_replays_window_without_rebilling_summary(monkeypatch, budget_db, summary):
     requests = install_sequence(
         monkeypatch, Reply({"rolling_summary": summary}, 5, 3)
     )
@@ -362,7 +363,7 @@ def test_context_step_replays_the_window_and_summary_usage(monkeypatch, summary)
         if isinstance(payload, SDKContextLimitExceeded):
             raise payload
         assert set(payload) == {
-            "model_input", "summary", "summary_failed_at", "input_tokens", "usage"
+            "model_input", "summary", "summary_failed_at", "input_tokens"
         }
         return payload
 
@@ -371,7 +372,7 @@ def test_context_step_replays_the_window_and_summary_usage(monkeypatch, summary)
     for _ in range(2):
         harness, original = _input(capacity=4000)
         data = CallModelData(model_data=original, agent=agent, context=harness.context)
-        with budget_capture() as usage:
+        with budget_scope(harness.config):
             if summary:
                 result = asyncio.run(harness.durable_filter_model_input(data))
                 assert result.instructions == original.instructions
@@ -385,6 +386,6 @@ def test_context_step_replays_the_window_and_summary_usage(monkeypatch, summary)
                     asyncio.run(harness.durable_filter_model_input(data))
                 assert harness.history_summary is None
         assert (harness.history_summary["text"] if harness.history_summary else "") == summary
-        assert usage["model_calls"] == 1
-        assert usage["total_tokens"] == 8
+        assert budget_db.usage()["model_calls"] == 1
+        assert budget_db.usage()["total_tokens"] == 8
         assert len(requests) == 1

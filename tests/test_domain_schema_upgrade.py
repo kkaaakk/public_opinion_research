@@ -13,6 +13,9 @@ from open_deep_research.workflow.domain_schema import initialize_domain
 # The previous release's shape: no tool name, no status, a smallint search
 # marker, plus the retired Operations table.
 DOWNGRADE = (
+    "DROP TABLE por_domain.run_budget",
+    "ALTER TABLE por_domain.model_attempts DROP COLUMN status",
+    "ALTER TABLE por_domain.model_attempts ADD COLUMN reservation jsonb",
     "ALTER TABLE por_domain.requests ADD COLUMN reconciliation text",
     "CREATE TABLE por_domain.operations (run_id text, id text, name text, fingerprint text, executor_id text, outcome text)",
     "CREATE INDEX legacy_operation_name ON por_domain.operations(name)",
@@ -69,6 +72,9 @@ def test_installer_upgrades_the_previous_call_ledger(pg_database):
     initialize_domain()
     initialize_domain()  # the upgrade must be replayable
 
+    assert {"status", "usage"} <= _columns("model_attempts")
+    assert "reservation" not in _columns("model_attempts")
+    assert {"run_id", "model_calls", "models_with_usage"} <= _columns("run_budget")
     assert {"name", "search", "status"} <= _columns("tool_calls")
     assert "search_calls" not in _columns("tool_calls")
     assert "reconciliation" not in _columns("requests")
@@ -86,15 +92,17 @@ def test_installer_upgrades_the_previous_call_ledger(pg_database):
 def test_mock_cutover_checks_old_journals_before_dropping_and_can_run_twice(monkeypatch):
     engine = MagicMock()
     db = engine.begin.return_value.__enter__.return_value
-    current = {"active": True, "operations": True, "reconciliation": True}
+    current = {"active": True, "operations": True, "reconciliation": True, "reservation": True, "budget": False}
     commands = []
 
     def exists(_db, name):
-        return name == "por_domain.operations" and current["operations"]
+        return {"por_domain.operations": current["operations"], "por_domain.run_budget": current["budget"]}.get(name, False)
 
     def columns(_db, table):
         if table == "requests":
             return {"reconciliation"} if current["reconciliation"] else set()
+        if table == "model_attempts":
+            return {"usage", "reservation"} if current["reservation"] else {"usage", "status"}
         return {"name", "search", "status"}
 
     def verify_journals():
@@ -108,6 +116,10 @@ def test_mock_cutover_checks_old_journals_before_dropping_and_can_run_twice(monk
             current["operations"] = False
         if "DROP COLUMN IF EXISTS reconciliation" in sql:
             current["reconciliation"] = False
+        if "DROP COLUMN reservation" in sql:
+            current["reservation"] = False
+        if sql.startswith("CREATE TABLE IF NOT EXISTS por_domain.run_budget"):
+            current["budget"] = True
 
     monkeypatch.setattr(domain_schema, "domain_engine", lambda: engine)
     monkeypatch.setattr(domain_schema, "_exists", exists)
@@ -120,7 +132,7 @@ def test_mock_cutover_checks_old_journals_before_dropping_and_can_run_twice(monk
 
     with pytest.raises(RunConflict, match="old journal active"):
         initialize_domain()
-    assert current == {"active": True, "operations": True, "reconciliation": True}
+    assert current == {"active": True, "operations": True, "reconciliation": True, "reservation": True, "budget": False}
 
     current["active"] = False
     initialize_domain()
@@ -129,9 +141,26 @@ def test_mock_cutover_checks_old_journals_before_dropping_and_can_run_twice(monk
     assert retired == [
         "DROP TABLE IF EXISTS por_domain.operations",
         "ALTER TABLE por_domain.requests DROP COLUMN IF EXISTS reconciliation",
+        "ALTER TABLE por_domain.model_attempts DROP COLUMN reservation",
     ]
     assert commands.index(retired[0]) > max(
         index for index, command in enumerate(commands) if command == "check journals"
     )
     assert commands.count("check journals") == 2
     assert not any("CREATE TABLE IF NOT EXISTS por_domain.operations" in sql for sql in commands)
+
+
+def test_v4_without_operations_still_checks_journals_before_install(monkeypatch):
+    engine = MagicMock()
+    db = engine.begin.return_value.__enter__.return_value
+    monkeypatch.setattr(domain_schema, "domain_engine", lambda: engine)
+    monkeypatch.setattr(domain_schema, "_exists", lambda *_: False)
+    monkeypatch.setattr(domain_schema, "_columns", lambda _db, table: {"reservation"} if table == "model_attempts" else set())
+
+    def active():
+        raise RunConflict("v4 journal active")
+
+    monkeypatch.setattr(domain_schema, "require_matching_journals", active)
+    with pytest.raises(RunConflict, match="v4 journal active"):
+        initialize_domain()
+    db.exec_driver_sql.assert_called_once_with("CREATE SCHEMA IF NOT EXISTS por_domain")

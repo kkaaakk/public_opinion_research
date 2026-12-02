@@ -53,7 +53,7 @@ constraints. Structured parsing attempts and shortening share existing Budget,
 Usage and Trace accounting. The structured Plan output allowance is at least
 4096 tokens to accommodate Markdown plus its decision envelope.
 
-Images retain the existing limits, isolated temporary message and usage capture.
+Images retain the existing limits, isolated temporary message and shared Run model admission.
 Only the first planning segment parses images, and every later decision sees that
 context, the original request and all preceding questions and answers. Ask only
 when resolving a material ambiguity changes the research scope, evidence or
@@ -142,7 +142,7 @@ explicit feedback. Provider context limits can reject large inputs. The
 planner retains the original context and surfaces that failure to the user.
 
 The native DBOS message and root journal preserve request and execution
-identity. `por_domain.model_attempts` records actual model attempts and usage.
+identity. BudgetManager admits and settles those attempts through `por_domain.run_budget` and `por_domain.model_attempts`. Budget exhaustion ends the Run.
 The native plan event publishes the current Brief, success count and error for
 preview.
 

@@ -7,8 +7,8 @@ from typing import Any
 
 from dbos import DBOS
 
-from open_deep_research.budget import truncate_text_to_token_budget
 from open_deep_research.configuration import Configuration, business_context
+from open_deep_research.llm.context import truncate_text_to_token_budget
 from open_deep_research.mcp.domain_filter import get_tool_domain
 from open_deep_research.public_opinion_agents import (
     get_public_opinion_agent_spec as get_public_opinion_agent_spec,

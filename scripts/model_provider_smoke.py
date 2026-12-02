@@ -31,18 +31,20 @@ def echo_code(code: str) -> str:
 async def smoke_volcengine(model_id: str = DEFAULT_VOLCENGINE_MODEL) -> None:
     """Exercise Ark plain text and structured generation."""
     ref = model_id if model_id.startswith("volcengine:") else f"volcengine:{model_id}"
-    _, usage = await generate_text(ref, "Reply with only: OK", max_tokens=128)
-    summary, structured_usage = await generate_structured(
-        ref, "Summarize and include one key excerpt: The sky is blue.", Summary, max_tokens=128,
+    plain, structured = [], []
+    await generate_text(ref, "Reply with only: OK", max_tokens=128, on_usage=plain.append)
+    summary = await generate_structured(
+        ref, "Summarize and include one key excerpt: The sky is blue.", Summary, max_tokens=128, on_usage=structured.append,
     )
     assert summary.summary and summary.key_excerpts
-    LOGGER.info("Ark model=%s plain=%r structured=%r", ref, usage, structured_usage)
+    LOGGER.info("Ark model=%s plain=%r structured=%r", ref, plain[0], structured[0])
 
 
 async def smoke_deepseek() -> None:
     """Exercise DeepSeek plain, tool request and validated business schemas."""
     ref = "deepseek:deepseek-flash"
-    _, usage = await generate_text(ref, "Think briefly, then reply with only: OK", max_tokens=1024)
+    plain, brief, review = [], [], []
+    await generate_text(ref, "Think briefly, then reply with only: OK", max_tokens=1024, on_usage=plain.append)
     async with sdk_model(ref) as model:
         response = await model.get_response(
             system_instructions=None, input="Call echo_code with code='OK'.",
@@ -50,16 +52,16 @@ async def smoke_deepseek() -> None:
             output_schema=None, handoffs=[], tracing=ModelTracing.DISABLED,
         )
         assert any(isinstance(item, ResponseFunctionToolCall) for item in response.output)
-    _, brief_usage = await generate_structured(
-        ref, "Create a brief about electric vehicle safety.", ResearchQuestion, max_tokens=1024,
+    await generate_structured(
+        ref, "Create a brief about electric vehicle safety.", ResearchQuestion, max_tokens=1024, on_usage=brief.append,
     )
-    _, review_usage = await generate_structured(
+    await generate_structured(
         ref, "Review this evidence and mark complete: Verified sales increased.", ResearchReview,
-        max_tokens=1024,
+        max_tokens=1024, on_usage=review.append,
     )
     LOGGER.info(
         "DeepSeek plain=%r tool=PASS brief=%r review=%r",
-        usage, brief_usage, review_usage,
+        plain[0], brief[0], review[0],
     )
 
 

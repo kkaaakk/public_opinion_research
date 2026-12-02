@@ -968,9 +968,9 @@ def test_enrich_query_images_appends_synthetic_context_once(monkeypatch):
         ]
     }
 
-    message, usage = asyncio.run(intake.enrich_query_images(state["messages"], {}, {}))
+    message = asyncio.run(intake.enrich_query_images(state["messages"], {}))
     second_result = asyncio.run(
-        intake.enrich_query_images([*state["messages"], message], {}, usage)
+        intake.enrich_query_images([*state["messages"], message], {})
     )
 
     assert "Recognized image context from the user's question" in message.content

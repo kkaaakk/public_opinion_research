@@ -16,6 +16,7 @@ pytestmark = pytest.mark.integration
 @pytest.mark.parametrize(
     "version,workflow,args",
     [
+        ("por-manager-v4", "por.run", ("old",)),
         ("por-manager-v3", "por.run", ("old",)),
         ("por-manager-v3", "por.events", ("old",)),
         ("por-manager-v3", "por.finalize", ("old",)),
@@ -170,6 +171,7 @@ def test_cutover_requires_pre_migrated_runfacts_and_reads_retained_reports(
     with domain_engine().begin() as db:
         request = read_request(run_id, db=db)["data"]
         request["version"] = "dbos-native-recovery-v1"
+        request["initial_budget"] = initial()["runtime"]["budget"]
         seed_legacy(db)
         db.execute(
             text("UPDATE por_domain.requests SET value=:v WHERE id=:id"),
@@ -231,7 +233,8 @@ def test_cutover_requires_pre_migrated_runfacts_and_reads_retained_reports(
     assert not created and replay["run_id"] == run_id
 
 
-def test_drained_manager_v3_keeps_physical_usage_and_history(pg_database):
+@pytest.mark.parametrize("old_version", ["por-manager-v3", "por-manager-v4"])
+def test_drained_manager_keeps_physical_usage_and_history(pg_database, old_version):
     from sqlalchemy import text
     from test_python_workflow import config, initial
 
@@ -244,7 +247,11 @@ def test_drained_manager_v3_keeps_physical_usage_and_history(pg_database):
     for suffix in ("", ":events", ":finalize"):
         client.client.cancel_workflow(run_id + suffix)
     with domain_engine().begin() as db:
-        data = read_request(run_id, db=db)["data"] | {"version": "por-manager-v3"}
+        data = read_request(run_id, db=db)["data"] | {
+            "version": old_version,
+            "initial_budget": initial()["runtime"]["budget"],
+        }
+        db.execute(text("DELETE FROM por_domain.run_budget WHERE run_id=:run"), {"run": run_id})
         # A historical request and its authoritative native version must agree.
         updated = db.execute(
             text("UPDATE por_dbos.workflow_status SET application_version=:version WHERE workflow_uuid=:run"),
@@ -277,7 +284,7 @@ def test_drained_manager_v3_keeps_physical_usage_and_history(pg_database):
         )
     initialize_domain()
     result = client.get(run_id, "alice")
-    assert result["workflow_version"] == "por-manager-v3"
+    assert result["workflow_version"] == old_version
     assert (
         result["usage"]["input_tokens"]
         == initial()["runtime"]["budget"]["input_tokens"] + 19

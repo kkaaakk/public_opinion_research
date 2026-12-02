@@ -18,7 +18,6 @@ from open_deep_research.public_opinion_agents import get_public_opinion_agent_sp
 from open_deep_research.runtime.sdk_context import (
     SDKContextHarness,
 )
-from open_deep_research.runtime.sdk_runtime import RunBudget
 from open_deep_research.runtime.tool_executor import ToolExecutor
 from open_deep_research.tools import BusinessTool, business_tool
 from open_deep_research.tools import manager as tool_manager
@@ -41,9 +40,7 @@ def _executor(
     executor = ToolExecutor(
         role,
         domains or frozenset({"web_search"}),
-        Configuration(research_model="openai:fixture"),
         {"configurable": {"fixture": "run"}},
-        RunBudget(initial={}),
         {tool.name: tool},
     )
     harness.tool_executor = executor
@@ -74,7 +71,7 @@ def _invoke(
     stage: str = "stage-1",
     call_id: str = "call-1",
 ) -> Any:
-    scope = StageContext("run", stage, "fixture", 0, {"configurable": {}}, {})
+    scope = StageContext("run", stage, "fixture", 0, Configuration())
     token = stage_context.set(scope)
     try:
         return asyncio.run(
@@ -140,22 +137,14 @@ def test_declared_tool_matches_the_official_sdk_schema() -> None:
 
 
 # 验证声明后的工具自动进入 ToolExecutor，应用默认值并只执行业务函数一次。
-def test_declared_tool_executes_through_the_executor_once() -> None:
+def test_declared_tool_executes_through_the_executor_once(budget_db) -> None:
     tool = _search_tool()
     harness, executor = _executor(tool)
 
-    output = asyncio.run(
-        executor.invoke(
-            tool.sdk_tool,
-            _context(harness, tool.name, '{"query":"brand"}'),
-            '{"query":"brand"}',
-        )
-    )
-
-    assert output == "result:brand:3"
+    assert _invoke(tool, executor, harness) == "result:q:3"
     assert harness.results["call-1"].status == "succeeded"
-    assert executor.budget.delta["tool_calls"] == 1
-    assert executor.budget.delta["search_calls"] == 1
+    assert budget_db.usage()["tool_calls"] == 1
+    assert budget_db.usage()["search_calls"] == 1
 
 
 # 验证第一个参数必须是 ToolContext，避免装饰器误生成模型可见参数。
@@ -169,7 +158,7 @@ def test_declaration_requires_tool_context_first() -> None:
 
 # 验证 SDK 参数错误仍计入准入，但不执行业务函数。
 def test_invalid_arguments_are_charged_without_running_the_body(
-    monkeypatch, memory_ledger
+    monkeypatch, budget_db
 ) -> None:
     invoked: list[str] = []
 
@@ -180,7 +169,7 @@ def test_invalid_arguments_are_charged_without_running_the_body(
 
     _silence_observations(monkeypatch)
     harness, executor = _executor(web_search)
-    scope = StageContext("run", "stage", "fixture", 0, {"configurable": {}}, {})
+    scope = StageContext("run", "stage", "fixture", 0, Configuration())
     token = stage_context.set(scope)
     try:
         output = asyncio.run(
@@ -196,26 +185,10 @@ def test_invalid_arguments_are_charged_without_running_the_body(
     assert output.startswith("Error executing tool:")
     assert invoked == []
     assert harness.results["call-1"].status == "failed"
-    assert executor.budget.delta["tool_calls"] == 1
+    assert budget_db.usage()["tool_calls"] == 1
 
 
-def test_business_failure_keeps_its_charge_and_allows_a_later_call(monkeypatch):
-    from open_deep_research.runtime import tool_executor
-
-    admissions, outcomes = [], []
-
-    def admit(*args, **kwargs):
-        admissions.append((args[4], kwargs["generation"]))
-        return "admitted"
-
-    def finish(_run, call_id, status):
-        outcomes.append((call_id, status))
-        return True
-
-    monkeypatch.setattr(tool_executor, "admit_tool_call", admit)
-    monkeypatch.setattr(tool_executor, "finish_tool_call", finish)
-    _silence_observations(monkeypatch)
-
+def test_business_failure_keeps_its_charge_and_allows_a_later_call(budget_db):
     @business_tool(domain="web_search")
     async def web_search(context: ToolContext, query: str) -> str:
         if context.tool_call_id == "first":
@@ -227,20 +200,17 @@ def test_business_failure_keeps_its_charge_and_allows_a_later_call(monkeypatch):
         "Error executing tool: synthetic remote failure"
     )
     assert _invoke(web_search, executor, harness, call_id="second") == "ok:q"
-    assert [(call_id, generation) for call_id, generation in admissions] == [
-        (executor.ledger_id("first"), 0), (executor.ledger_id("second"), 0),
-    ]
-    assert outcomes == [
-        (executor.ledger_id("first"), "failed"), (executor.ledger_id("second"), "returned"),
-    ]
+    receipts = budget_db.receipts("tool_calls")
+    assert [row["status"] for row in receipts] == ["failed", "returned"]
+    assert len({row["id"] for row in receipts}) == 2
     assert {key: item.status for key, item in harness.results.items()} == {
         "first": "failed", "second": "succeeded",
     }
-    assert executor.budget.delta["tool_calls"] == 2
+    assert budget_db.usage()["tool_calls"] == 2
 
 
 def test_control_failure_still_aborts_and_leaves_the_tool_charged(
-    monkeypatch, memory_ledger
+    monkeypatch, budget_db
 ):
     @business_tool(domain="web_search")
     async def web_search(context: ToolContext, query: str) -> str:
@@ -251,7 +221,7 @@ def test_control_failure_still_aborts_and_leaves_the_tool_charged(
     with pytest.raises(ExecutionControlError, match="ownership lost"):
         _invoke(web_search, executor, harness)
     assert harness.results["call-1"].status == "failed"
-    assert executor.budget.delta["tool_calls"] == 1
+    assert budget_db.usage()["tool_calls"] == 1
 
 
 # 验证同步业务函数在线程中执行，并自动启用取消等待。
@@ -278,7 +248,7 @@ def test_sync_business_function_runs_in_a_thread_and_drains() -> None:
 
 
 # 验证相同 Tool Call ID 的并发调用共享一次业务执行。
-def test_duplicate_call_id_runs_the_business_function_once() -> None:
+def test_duplicate_call_id_runs_the_business_function_once(budget_db) -> None:
     called: list[str] = []
 
     @business_tool(domain="web_search")
@@ -300,9 +270,13 @@ def test_duplicate_call_id_runs_the_business_function_once() -> None:
             ),
         )
 
-    assert asyncio.run(run()) == ["evidence:q", "evidence:q"]
+    token = stage_context.set(StageContext("run", "stage", "fixture", 0, Configuration()))
+    try:
+        assert asyncio.run(run()) == ["evidence:q", "evidence:q"]
+    finally:
+        stage_context.reset(token)
     assert called == ["q"]
-    assert executor.budget.delta["tool_calls"] == 1
+    assert budget_db.usage()["tool_calls"] == 1
 
 
 # 验证 ToolManager 按角色领域和插件授权筛选，并保持目录稳定。
@@ -461,21 +435,11 @@ def test_retrieval_tools_keep_catalog_identity_and_read_run_config(
     assert seen["rag"] == ("rag", {"configurable": {"fixture": "run"}})
 
 
-def test_ledger_identity_deduplicates_within_an_attempt_and_changes_between_attempts(
-    monkeypatch,
-):
-    from open_deep_research.runtime import tool_executor
-
-    class Step:
-        workflow_id = "run"
-        step_id = 7
-
-    monkeypatch.setattr(tool_executor, "DBOS", Step)
+def test_physical_identity_changes_when_the_same_sdk_call_runs_again(budget_db):
     tool = _search_tool()
-    _, first = _executor(tool)
-    _, restarted = _executor(tool)
-
-    original = first.ledger_id("same-sdk-call")
-    assert original == first.ledger_id("same-sdk-call")
-    assert original != first.ledger_id("another-sdk-call")
-    assert original != restarted.ledger_id("same-sdk-call")
+    first_harness, first = _executor(tool)
+    restarted_harness, restarted = _executor(tool)
+    assert _invoke(tool, first, first_harness, call_id="same-sdk-call") == "result:q:3"
+    assert _invoke(tool, restarted, restarted_harness, call_id="same-sdk-call") == "result:q:3"
+    receipts = budget_db.receipts("tool_calls")
+    assert len({row["id"] for row in receipts}) == budget_db.usage()["tool_calls"] == 2

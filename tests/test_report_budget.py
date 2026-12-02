@@ -1,39 +1,30 @@
-"""Delivery-aware call and token allowances keep the last audit available."""
+"""Reports use the same model allowance and preserve the configured context bound."""
 
 import pytest
+from test_role_reports_propagation import make_review, make_state
 
-from open_deep_research.budget import (
-    MANAGER_REPORT_RESERVE,
-    REPORT_AUDIT_RESERVE,
-    RESEARCH_RESERVE,
-    DeliveryReserveReached,
-    ModelBudgetExceeded,
-    require_physical_model_budget,
-)
+from open_deep_research.budget import BudgetExceeded, BudgetManager
 from open_deep_research.configuration import Configuration
+from open_deep_research.workflow.execution import StageContext
+from open_deep_research.workflow.reporting import report_input
 
 
-def test_delivery_can_use_reserved_calls_in_order_and_never_exceed_the_ledger():
-    cfg = Configuration(budget_enabled=True, max_model_calls=7)
-    with pytest.raises(DeliveryReserveReached):
-        require_physical_model_budget(cfg, {}, {"model_calls": 3}, reserve_report=RESEARCH_RESERVE)
-    require_physical_model_budget(cfg, {}, {"model_calls": 3}, reserve_report=MANAGER_REPORT_RESERVE)
-    require_physical_model_budget(cfg, {}, {"model_calls": 4}, reserve_report=REPORT_AUDIT_RESERVE)
-    require_physical_model_budget(cfg, {}, {"model_calls": 5}, reserve_report=REPORT_AUDIT_RESERVE - 1)
-    require_physical_model_budget(cfg, {}, {"model_calls": 6}, reserve_report=0)
-    with pytest.raises(ModelBudgetExceeded):
-        require_physical_model_budget(cfg, {}, {"model_calls": 7}, reserve_report=0)
+def test_report_model_uses_the_same_run_allowance_as_research(budget_db):
+    cfg = Configuration(budget_enabled=True, max_model_calls=2)
+    research = StageContext("run", "research", "research", 0, cfg)
+    report = research.for_tool("report_agent", "report")
+    BudgetManager.admit_model(research, "run", "executor")
+    BudgetManager.admit_model(report, "run", "executor")
+    with pytest.raises(BudgetExceeded, match="model_calls"):
+        BudgetManager.admit_model(research, "run", "executor")
+    assert budget_db.usage()["model_calls"] == 2
 
 
 @pytest.mark.parametrize("limit", ["max_input_tokens", "max_output_tokens"])
-def test_research_cannot_spend_the_token_reserve(limit):
-    cap = 400 if limit == "max_input_tokens" else 180
-    cfg = Configuration(
-        budget_enabled=True, context_capacity_tokens=100,
-        research_model_max_tokens=40, final_report_model_max_tokens=60,
-        **{limit: cap + 20},
-    )
-    actual = {limit.removeprefix("max_"): 20}
-    with pytest.raises(DeliveryReserveReached):
-        require_physical_model_budget(cfg, {}, actual, reserve_report=RESEARCH_RESERVE)
-    require_physical_model_budget(cfg, {}, actual, reserve_report=MANAGER_REPORT_RESERVE)
+def test_report_assignment_uses_the_context_window_and_fixed_output_config(limit):
+    state = make_state()
+    review = make_review(state)
+    cfg = Configuration(budget_enabled=True, final_report_model_max_tokens=3000, **{limit: 1})
+    expected = report_input(state, review, None, cfg.model_copy(update={"budget_enabled": False}))
+    assert report_input(state, review, None, cfg) == expected
+    assert expected[1] == 3000

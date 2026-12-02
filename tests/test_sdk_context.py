@@ -9,8 +9,7 @@ from agents.testing import ModelStep, ScriptedModel, assistant_message, function
 from agents.tool_context import ToolContext
 from test_sdk_runtime import TOKENS, _runtime, _tool
 
-from open_deep_research.budget import ModelBudgetExceeded
-from open_deep_research.configuration import Configuration
+from open_deep_research.budget import BudgetExceeded
 from open_deep_research.runtime.sdk_context import (
     CONTEXT_HOOKS,
     NOT_INVOKED,
@@ -18,7 +17,6 @@ from open_deep_research.runtime.sdk_context import (
     ObservedToolResult,
     SDKContextHarness,
 )
-from open_deep_research.runtime.sdk_runtime import RunBudget
 from open_deep_research.runtime.tool_executor import ToolExecutor
 from open_deep_research.tools import register_tool
 from open_deep_research.tools.manager import ToolManager
@@ -30,9 +28,7 @@ def _executor(tool, name="search", domain="web_search"):
     return ToolExecutor(
         "public_signal",
         frozenset({domain}),
-        Configuration(research_model="openai:fixture"),
         {},
-        RunBudget(initial={}),
         {name: tool},
     )
 
@@ -268,7 +264,7 @@ def test_observation_announced_during_settlement_is_born_terminal():
 
 
 @pytest.mark.parametrize("attempt", range(20))
-def test_parallel_failing_tool_settles_every_record_terminal(attempt):
+def test_parallel_failing_tool_settles_every_record_terminal(attempt, budget_db):
     """Repeat the sibling race: no record may stay live, no allowance is refunded."""
     started = asyncio.Event()
     blocked = asyncio.Event()
@@ -280,7 +276,7 @@ def test_parallel_failing_tool_settles_every_record_terminal(attempt):
             return "never returned"
         # Bounded so a serial SDK loop fails loudly instead of hanging.
         await asyncio.wait_for(started.wait(), timeout=10)
-        raise ModelBudgetExceeded("Tool summary ran out of allowance")
+        raise BudgetExceeded("Tool summary ran out of allowance")
 
     tool = _tool(coroutine=search)
     model = ScriptedModel(
@@ -292,11 +288,11 @@ def test_parallel_failing_tool_settles_every_record_terminal(attempt):
         ],
         default_usage=TOKENS,
     )
-    runtime = _runtime(tools=[tool], model=model)
+    runtime = _runtime(tools=[tool], model=model, budget_db=budget_db)
 
     with pytest.raises(UserError) as caught:
         asyncio.run(runtime.run("collect evidence"))
-    assert isinstance(caught.value.__cause__, ModelBudgetExceeded)
+    assert isinstance(caught.value.__cause__, BudgetExceeded)
 
     harness = runtime.harness
     assert harness.last_settlement is not None
@@ -306,7 +302,7 @@ def test_parallel_failing_tool_settles_every_record_terminal(attempt):
     } == {"call-blocked": "cancelled", "call-failing": "failed"}
     assert harness.results["call-blocked"].error_type == "CancelledError"
     # Both calls were admitted before either body ran, so neither is refunded.
-    assert runtime.budget.delta["tool_calls"] == 2
+    assert runtime.budget_usage["tool_calls"] == 2
 
 
 def test_runner_rejects_handoffs_and_tool_guardrails():

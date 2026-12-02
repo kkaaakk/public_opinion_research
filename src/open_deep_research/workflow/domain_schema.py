@@ -39,7 +39,7 @@ def verify_policy():
             raise RunConflict(
                 "Upgrade the RunFacts schema using the previous release first"
             )
-        if _exists(db, "por_domain.operations"):
+        if _exists(db, "por_domain.operations") or not _exists(db, "por_domain.run_budget"):
             raise RunConflict("Stop the old release and run --initialize-only after drain")
         if (
             db.scalar(text("SELECT value FROM por_domain.policy WHERE id=1"))
@@ -159,8 +159,14 @@ def initialize_domain():
         db.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS por_domain")
         if _exists(db, "por_domain.units"):
             raise RunConflict("Upgrade the RunFacts schema using the previous release first")
-        if _exists(db, "por_domain.operations") or "reconciliation" in _columns(db, "requests"):
+        old_recovery = (
+            _exists(db, "por_domain.operations")
+            or "reconciliation" in _columns(db, "requests")
+        )
+        old_model_ledger = "reservation" in _columns(db, "model_attempts")
+        if old_recovery or old_model_ledger or not _exists(db, "por_domain.run_budget"):
             require_matching_journals()
+        if old_recovery:
             db.exec_driver_sql("DROP TABLE IF EXISTS por_domain.operations")
             db.exec_driver_sql(
                 "ALTER TABLE por_domain.requests DROP COLUMN IF EXISTS reconciliation"
@@ -173,6 +179,19 @@ def initialize_domain():
                 session text NOT NULL, value text NOT NULL, cancel_requested boolean NOT NULL DEFAULT false,
                 UNIQUE(owner, request_key))""",
             "CREATE INDEX IF NOT EXISTS por_request_session ON por_domain.requests(session)",
+            """CREATE TABLE IF NOT EXISTS por_domain.run_budget
+               (run_id text PRIMARY KEY REFERENCES por_domain.requests(id),
+                model_calls bigint NOT NULL DEFAULT 0,
+                tool_calls bigint NOT NULL DEFAULT 0,
+                search_calls bigint NOT NULL DEFAULT 0,
+                input_tokens bigint NOT NULL DEFAULT 0,
+                output_tokens bigint NOT NULL DEFAULT 0,
+                total_tokens bigint NOT NULL DEFAULT 0,
+                cache_read_tokens bigint NOT NULL DEFAULT 0,
+                cache_creation_tokens bigint NOT NULL DEFAULT 0,
+                reasoning_tokens bigint NOT NULL DEFAULT 0,
+                models_with_usage bigint NOT NULL DEFAULT 0,
+                updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP)""",
             """CREATE TABLE IF NOT EXISTS por_domain.agent_memory
                (run_id text REFERENCES por_domain.requests(id) ON DELETE CASCADE,
                 role text, ref text, value jsonb NOT NULL,
@@ -184,7 +203,9 @@ def initialize_domain():
                 content bytea NOT NULL, PRIMARY KEY(run_id, position))""",
             """CREATE TABLE IF NOT EXISTS por_domain.model_attempts
                (run_id text REFERENCES por_domain.requests(id), id text,
-                stage_id text NOT NULL, usage text, PRIMARY KEY(run_id, id))""",
+                stage_id text NOT NULL, usage text, status text, PRIMARY KEY(run_id, id),
+                CONSTRAINT model_attempts_status_check
+                    CHECK (status IN ('admitted','returned','failed','cancelled')))""",
             """CREATE TABLE IF NOT EXISTS por_domain.tool_calls
                (run_id text REFERENCES por_domain.requests(id), id text,
                 name text NOT NULL, search boolean NOT NULL DEFAULT false,
@@ -203,9 +224,15 @@ def initialize_domain():
         db.exec_driver_sql(
             "ALTER TABLE por_domain.tool_calls ADD COLUMN IF NOT EXISTS internal boolean NOT NULL DEFAULT false"
         )
-        db.exec_driver_sql(
-            "ALTER TABLE por_domain.model_attempts ADD COLUMN IF NOT EXISTS reservation jsonb"
-        )
+        if "status" not in _columns(db, "model_attempts"):
+            db.exec_driver_sql("ALTER TABLE por_domain.model_attempts ADD COLUMN status text")
+        if "model_attempts_status_check" not in _constraints(db, "model_attempts"):
+            db.exec_driver_sql(
+                "ALTER TABLE por_domain.model_attempts ADD CONSTRAINT model_attempts_status_check "
+                "CHECK (status IN ('admitted','returned','failed','cancelled'))"
+            )
+        if old_model_ledger:
+            db.exec_driver_sql("ALTER TABLE por_domain.model_attempts DROP COLUMN reservation")
         db.execute(
             text("INSERT INTO por_domain.policy VALUES (1,:v) ON CONFLICT DO NOTHING"),
             {"v": _policy()},

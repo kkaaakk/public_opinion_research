@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from agents.tool_context import ToolContext
 from pydantic import BaseModel, ConfigDict, Field
 
-from open_deep_research.budget import estimate_text_tokens
+from open_deep_research.llm.context import estimate_text_tokens
 from open_deep_research.runtime.agent_memory import (
     history_reference,
     load_memory,

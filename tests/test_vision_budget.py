@@ -5,13 +5,10 @@ import threading
 
 import httpx2
 import pytest
+from budget_support import budget_scope, observe_model_usage
 from sdk_model_support import Reply, install_inference, install_sequence
 
-from open_deep_research.budget import (
-    ModelBudgetExceeded,
-    budget_capture,
-    model_budget_admission,
-)
+from open_deep_research.budget import BudgetExceeded
 from open_deep_research.configuration import Configuration
 from open_deep_research.rag.loaders import knowledge
 
@@ -51,7 +48,7 @@ def test_vision_success_captures_one_attempt_and_only_reported_tokens(
 ):
     model = VisionModel(usage=usage)
     install_inference(monkeypatch, model)
-    with budget_capture() as captured:
+    with observe_model_usage() as captured:
         assert invoke() == "visible text"
     assert captured["model_calls"] == 1
     assert captured["total_tokens"] == (15 if usage else 0)
@@ -69,7 +66,7 @@ def test_vision_success_captures_one_attempt_and_only_reported_tokens(
 def test_vision_provider_failure_counts_attempt_and_preserves_exception(monkeypatch):
     model = VisionModel(error=True)
     install_inference(monkeypatch, model)
-    with budget_capture() as captured:
+    with observe_model_usage() as captured:
         with pytest.raises(RuntimeError, match="RuntimeError") as failure:
             invoke()
         assert str(failure.value.__cause__) == "provider unavailable"
@@ -81,40 +78,24 @@ def test_vision_provider_failure_counts_attempt_and_preserves_exception(monkeypa
 def test_vision_rejected_output_preserves_observed_usage_once(monkeypatch, status):
     model = VisionModel(status=status)
     install_inference(monkeypatch, model)
-    with budget_capture() as outer:
-        with budget_capture() as captured:
-            with pytest.raises(ValueError, match="truncated|refused"):
-                invoke()
-        assert outer["model_calls"] == 0
+    with observe_model_usage() as captured, pytest.raises(ValueError, match="truncated|refused"):
+        invoke()
     assert captured["model_calls"] == len(model.requests) == 1
     assert captured["total_tokens"] == 15
 
 
-def test_vision_budget_rejects_request_before_provider_start(monkeypatch):
+@pytest.mark.parametrize("limit", [0, 1])
+def test_vision_calls_use_remaining_run_allowance(monkeypatch, budget_db, limit):
     model = VisionModel()
     install_inference(monkeypatch, model)
-    with budget_capture() as captured:
-        with model_budget_admission(
-            Configuration(budget_enabled=True, max_model_calls=1), lambda: {}
-        ):
-            with pytest.raises(ModelBudgetExceeded):
-                invoke()
-    assert model.requests == []
-    assert captured["model_calls"] == captured["total_tokens"] == 0
-
-
-def test_vision_repeated_calls_consume_remaining_budget(monkeypatch):
-    model = VisionModel()
-    install_inference(monkeypatch, model)
-    with budget_capture() as role:
-        with model_budget_admission(
-            Configuration(budget_enabled=True, max_model_calls=4), lambda: role
-        ):
+    with budget_scope(Configuration(budget_enabled=True, max_model_calls=limit)):
+        if limit:
             invoke()
-            with pytest.raises(ModelBudgetExceeded):
-                invoke()
-    assert len(model.requests) == role["model_calls"] == 1
-    assert role["total_tokens"] == 15
+        with pytest.raises(BudgetExceeded, match="model_calls"):
+            invoke()
+    usage = budget_db.usage()
+    assert len(model.requests) == usage["model_calls"] == limit
+    assert usage["total_tokens"] == 15 * limit
 
 
 def test_local_file_encoding_and_construction_errors_are_not_model_attempts(
@@ -124,7 +105,7 @@ def test_local_file_encoding_and_construction_errors_are_not_model_attempts(
         raise ValueError("invalid model configuration")
 
     install_inference(monkeypatch, lambda request: pytest.fail("unexpected request"), open_model=fail)
-    with budget_capture() as captured:
+    with observe_model_usage() as captured:
         with pytest.raises(FileNotFoundError):
             knowledge.extract_image_vision_text(
                 tmp_path / "missing.png", "fixture", "", 1
@@ -145,13 +126,12 @@ def test_local_file_encoding_and_construction_errors_are_not_model_attempts(
 @pytest.mark.parametrize(
     "outcome", ["success", "provider_failure", "parse_failure", "no_usage"]
 )
-def test_intake_vision_delta_reaches_success_patch_once(monkeypatch, outcome):
+def test_intake_vision_updates_run_usage_once(monkeypatch, budget_db, outcome):
     import asyncio
 
     from langchain_core.messages import HumanMessage
     from test_query_images import PNG_BYTES, _data_url
 
-    from open_deep_research.budget import merge_budget_usage
     from open_deep_research.workflow import intake
 
     model = VisionModel(
@@ -168,7 +148,6 @@ def test_intake_vision_delta_reaches_success_patch_once(monkeypatch, outcome):
                 ]
             )
         ],
-        "runtime": {"budget": {"model_calls": 2}},
     }
     config = {
         "configurable": {
@@ -177,17 +156,15 @@ def test_intake_vision_delta_reaches_success_patch_once(monkeypatch, outcome):
             "max_model_calls": 6,
         }
     }
-    initial = state["runtime"]["budget"]
-    message, delta = asyncio.run(intake.enrich_query_images(state["messages"], config, initial))
-    assert delta["model_calls"] == len(model.requests) == 1
-    assert delta["total_tokens"] == (
-        0 if outcome in {"provider_failure", "no_usage"} else 15
-    )
+    with budget_scope(Configuration.from_runnable_config(config)):
+        message = asyncio.run(intake.enrich_query_images(state["messages"], config))
+    usage = budget_db.usage()
+    assert usage["model_calls"] == len(model.requests) == 1
+    assert usage["total_tokens"] == (0 if outcome in {"provider_failure", "no_usage"} else 15)
     assert (message is not None) == (outcome in {"success", "no_usage"})
-    assert merge_budget_usage(initial, delta)["model_calls"] == 3
 
 
-def test_intake_vision_admission_preserves_final_report_reserve(monkeypatch):
+def test_intake_stops_on_budget_exhaustion(monkeypatch, budget_db):
     import asyncio
 
     from langchain_core.messages import HumanMessage
@@ -197,22 +174,15 @@ def test_intake_vision_admission_preserves_final_report_reserve(monkeypatch):
 
     model = VisionModel()
     install_inference(monkeypatch, model)
-    state = {
-        "messages": [
-            HumanMessage(
-                content=[{"type": "image_url", "image_url": {"url": _data_url()}}]
-            )
-        ],
-        "runtime": {"budget": {"model_calls": 2}},
-    }
-    config = {"configurable": {"budget_enabled": True, "max_model_calls": 3}}
-    assert asyncio.run(intake.enrich_query_images(state["messages"], config, state["runtime"]["budget"])) == (None, {})
+    messages = [HumanMessage(content=[{"type": "image_url", "image_url": {"url": _data_url()}}])]
+    cfg = Configuration(rag_vision_model="openai:vision-fixture", budget_enabled=True, max_model_calls=0)
+    with budget_scope(cfg), pytest.raises(BudgetExceeded, match="model_calls"):
+        asyncio.run(intake.enrich_query_images(messages, {"configurable": cfg.model_dump()}))
     assert model.requests == []
+    assert budget_db.usage()["model_calls"] == 0
 
 
-def test_intake_failure_after_vision_preserves_existing_step_error_accounting(
-    monkeypatch,
-):
+def test_intake_failure_after_vision_retains_usage_and_error(monkeypatch, budget_db):
     import asyncio
 
     from open_deep_research.workflow import intake
@@ -225,10 +195,10 @@ def test_intake_failure_after_vision_preserves_existing_step_error_accounting(
         raise ValueError("local assembly failed")
 
     monkeypatch.setattr(intake.query_images, "build_query_image_context", build)
-    with pytest.raises(ValueError, match="local assembly failed") as failure:
-        asyncio.run(intake.enrich_query_images([], {}, {}))
-    assert failure.value.budget_usage["model_calls"] == 1
-    assert failure.value.budget_usage["total_tokens"] == 15
+    with budget_scope(Configuration()), pytest.raises(ValueError, match="local assembly failed"):
+        asyncio.run(intake.enrich_query_images([], {}))
+    assert budget_db.usage()["model_calls"] == 1
+    assert budget_db.usage()["total_tokens"] == 15
 
 
 class BlockingVision(VisionModel):
@@ -253,7 +223,7 @@ class BlockingVision(VisionModel):
 )
 @pytest.mark.parametrize("provider_error", [False, True])
 def test_intake_waits_for_started_vision_before_settling_cancel_or_timeout(
-    monkeypatch, exit_kind, provider_error
+    monkeypatch, budget_db, exit_kind, provider_error
 ):
     from langchain_core.messages import HumanMessage
     from test_query_images import _data_url
@@ -280,12 +250,13 @@ def test_intake_waits_for_started_vision_before_settling_cancel_or_timeout(
     cfg = {"configurable": {"rag_vision_model": "openai:vision-fixture"}}
 
     async def run():
-        from open_deep_research.workflow.execution import error_chain, stage_timeout
+        from open_deep_research.workflow.execution import stage_timeout
 
         async def enrich():
             timeout = {"timeout": 0.1, "repeat_cancel_deadline": 10}.get(exit_kind)
-            async with stage_timeout(timeout):
-                return await intake.enrich_query_images(state["messages"], cfg, {})
+            with budget_scope(Configuration.from_runnable_config(cfg), owner_task=asyncio.current_task()):
+                async with stage_timeout(timeout):
+                    return await intake.enrich_query_images(state["messages"], cfg)
 
         task = asyncio.create_task(enrich())
         try:
@@ -301,16 +272,12 @@ def test_intake_waits_for_started_vision_before_settling_cancel_or_timeout(
             model.release.set()
         with pytest.raises(
             asyncio.CancelledError if exit_kind != "timeout" else TimeoutError
-        ) as failure:
+        ):
             await task
         assert await asyncio.to_thread(model.finished.wait, 2)
         assert not settled_before_provider
         assert len(model.requests) == 1, "Cancellation admitted a later image request"
-        usage = next(
-            error.budget_usage
-            for error in error_chain(failure.value)
-            if hasattr(error, "budget_usage")
-        )
+        usage = budget_db.usage()
         assert usage["model_calls"] == 1
         assert usage["total_tokens"] == (0 if provider_error else 15)
 
@@ -334,7 +301,7 @@ def test_real_google_vision_reports_usage_without_optional_model_version(monkeyp
 
     _mock_http(monkeypatch, respond)
     monkeypatch.setenv("GOOGLE_API_KEY", "fixture-only")
-    with budget_capture() as captured:
+    with observe_model_usage() as captured:
         assert knowledge.extract_image_bytes_vision_text(
             PNG_BYTES, "google_genai:gemini-2.5-pro", "Describe", 123,
         ) == "visible"
@@ -356,7 +323,7 @@ def test_observable_partial_usage_survives_sdk_rejecting_billed_output(monkeypat
         return httpx2.Response(200, json=body)
 
     _mock_http(monkeypatch, respond)
-    with budget_capture() as captured, pytest.raises(ValueError, match="truncated"):
+    with observe_model_usage() as captured, pytest.raises(ValueError, match="truncated"):
         invoke()
     assert captured["model_calls"] == 1 and captured["total_tokens"] == 15
 
@@ -370,10 +337,10 @@ def test_nameless_structured_retry_counts_each_observed_response_once(monkeypatc
         Reply({"invalid": True}, 12, 3),
         Reply({"need_clarification": False, "question": "", "verification": "ok"}, 12, 3),
     )
-    with budget_capture() as captured:
-        result, delta = asyncio.run(generate_structured(
+    with observe_model_usage() as captured:
+        result = asyncio.run(generate_structured(
             "openai:fixture", "question", ClarifyWithUser, max_attempts=2
         ))
     assert result.verification == "ok"
-    assert captured["model_calls"] == delta["model_calls"] == 2
-    assert captured["total_tokens"] == delta["total_tokens"] == 30
+    assert captured["model_calls"] == 2
+    assert captured["total_tokens"] == 30

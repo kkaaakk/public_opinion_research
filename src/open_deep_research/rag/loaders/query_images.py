@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 from urllib.parse import unquote, urlparse
 
-from open_deep_research.budget import ModelBudgetExceeded
 from open_deep_research.rag.loaders.knowledge import (
     SUPPORTED_IMAGE_EXTENSIONS,
     _image_mime_type,
@@ -66,7 +65,7 @@ def build_query_image_context(
                 mime_type=mime_type,
             ).strip()
         except Exception as exc:
-            if is_execution_control_failure(exc) and not isinstance(exc, ModelBudgetExceeded):
+            if is_execution_control_failure(exc):
                 raise
             LOGGER.warning("Failed Vision extraction for query image %s: %s", image_index, exc)
             continue

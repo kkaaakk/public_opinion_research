@@ -28,7 +28,7 @@ os.environ["OPENAI_AGENTS_DISABLE_TRACING"] = "1"
 os.environ.setdefault("LANGSMITH_PROJECT", "public-opinion-research")
 
 # Native execution fixtures are lazy; integration selection controls service use.
-pytest_plugins = ["dbos_support", "telemetry_support"]
+pytest_plugins = ["budget_support", "dbos_support", "telemetry_support"]
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -50,7 +50,9 @@ def memory_ledger(monkeypatch):
     The executor writes tool admissions to the Run ledger. Tests that fabricate
     a StageContext can supply a local substitute for those writes.
     """
-    from open_deep_research.runtime import tool_executor
+    from uuid import uuid4
 
-    monkeypatch.setattr(tool_executor, "admit_tool_call", lambda *_args, **_kwargs: "admitted")
-    monkeypatch.setattr(tool_executor, "finish_tool_call", lambda *_args: True)
+    from open_deep_research.budget import BudgetManager
+
+    monkeypatch.setattr(BudgetManager, "admit_tool", lambda *_args, **_kwargs: uuid4().hex)
+    monkeypatch.setattr(BudgetManager, "settle_tool", lambda *_args: True)

@@ -12,16 +12,12 @@ import httpx2
 import pytest
 from agents import Agent, ModelSettings, RunConfig, Runner, function_tool
 from agents.testing import ScriptedModel, assistant_message
+from budget_support import budget_scope, observe_model_usage
 from openai import AsyncOpenAI, AuthenticationError, InternalServerError, RateLimitError
 
 import open_deep_research.models.sdk as sdk_models
-from open_deep_research.budget import (
-    ModelBudgetExceeded,
-    budget_capture,
-    model_budget_admission,
-)
+from open_deep_research.budget import BudgetExceeded
 from open_deep_research.configuration import Configuration
-from open_deep_research.llm import generation
 from open_deep_research.llm.generation import (
     ModelOutputError,
     generate_structured,
@@ -134,7 +130,7 @@ def test_deepseek_chat_native_agent_tool_and_final_output_wire_contract(monkeypa
     assert result.final_output == ManagerResult(approved=True, report_id="candidate", reason="Reviewed")
 
 
-def test_openai_plan_and_review_validate_and_bill_each_structured_attempt(monkeypatch):
+def test_openai_plan_and_review_validate_and_bill_each_structured_attempt(monkeypatch, budget_db):
     brief = "# Scope\n\n## Objective\nVerify recall claims and document independent evidence."
     payloads = iter(
         [
@@ -150,14 +146,6 @@ def test_openai_plan_and_review_validate_and_bill_each_structured_attempt(monkey
         ]
     )
     bodies = []
-    receipts = []
-
-    async def begin(_model_ref, _max_output_tokens):
-        return len(receipts) + 1
-
-    async def settle(identity, usage):
-        receipts.append((identity, usage))
-
     def respond(request):
         assert request.url.path.endswith("/responses")
         request_body = json.loads(request.content)
@@ -167,10 +155,8 @@ def test_openai_plan_and_review_validate_and_bill_each_structured_attempt(monkey
         return httpx2.Response(200, json=body)
 
     _mock_http(monkeypatch, respond)
-    monkeypatch.setattr(generation, "begin_model_call", begin)
-    monkeypatch.setattr(generation, "end_model_call", settle)
-    with budget_capture() as captured:
-        decision, used = asyncio.run(
+    with budget_scope(Configuration()):
+        decision = asyncio.run(
             generate_structured(
                 "openai:fixture",
                 "Investigate recall",
@@ -179,20 +165,18 @@ def test_openai_plan_and_review_validate_and_bill_each_structured_attempt(monkey
                 max_tokens=450,
             )
         )
-        review, review_usage = asyncio.run(
+        review = asyncio.run(
             generate_structured(
                 "openai:fixture",
                 "Review recall evidence",
                 ResearchReview,
             )
         )
-    assert decision.brief_md == brief and used["total_tokens"] == 30
-    assert (
-        review.research_gaps == ["Official recall notice"] and review_usage["model_calls"] == 1
-    )
-    assert [identity for identity, _ in receipts] == [1, 2, 3]
-    assert [usage["total_tokens"] for _, usage in receipts] == [15, 15, 15]
-    assert captured["model_calls"] == 3 and captured["total_tokens"] == 45
+    assert decision.brief_md == brief and review.research_gaps == ["Official recall notice"]
+    receipts = budget_db.receipts("model_attempts")
+    assert len({row["id"] for row in receipts}) == 3
+    assert [json.loads(row["usage"])["total_tokens"] for row in receipts] == [15, 15, 15]
+    assert budget_db.usage()["model_calls"] == 3 and budget_db.usage()["total_tokens"] == 45
     assert bodies[0]["text"]["format"]["schema"]["title"] == "PlanDecision"
     assert bodies[0]["max_output_tokens"] == 450
     assert bodies[2]["text"]["format"]["schema"]["title"] == "ResearchReview"
@@ -226,10 +210,12 @@ def test_json_mode_uses_sdk_schema_and_preserves_plain_text_settings(
         )
 
     _mock_http(monkeypatch, respond)
-    summary, usage = asyncio.run(
-        generate_structured(reference, "Summarize", Summary, max_tokens=140)
-    )
-    plain, plain_usage = asyncio.run(generate_text(reference, "Answer", max_tokens=65))
+    with observe_model_usage() as usage:
+        summary = asyncio.run(
+            generate_structured(reference, "Summarize", Summary, max_tokens=140)
+        )
+    with observe_model_usage() as plain_usage:
+        plain = asyncio.run(generate_text(reference, "Answer", max_tokens=65))
     assert (
         isinstance(summary, Summary)
         and summary.key_excerpts == "Quote"
@@ -267,14 +253,15 @@ def test_ark_uses_one_output_cap_and_function_schema(monkeypatch, model):
 
     _mock_http(monkeypatch, respond)
     monkeypatch.setenv("ARK_BASE_URL", "https://ark.example.test/api/v3")
-    result, usage = asyncio.run(
-        generate_structured(
-            f"volcengine:{model}",
-            "Summarize",
-            Summary,
-            max_tokens=321,
+    with observe_model_usage() as usage:
+        result = asyncio.run(
+            generate_structured(
+                f"volcengine:{model}",
+                "Summarize",
+                Summary,
+                max_tokens=321,
+            )
         )
-    )
     assert result.summary == "Evidence" and usage["total_tokens"] == 15
 
 
@@ -298,7 +285,7 @@ def test_chat_rejects_incomplete_output_after_usage_settlement(
             json=_chat_text(request, content=content, finish=status),
         ),
     )
-    with budget_capture() as usage, pytest.raises(ModelOutputError, match=message):
+    with observe_model_usage() as usage, pytest.raises(ModelOutputError, match=message):
         asyncio.run(generate_text("deepseek:deepseek-flash", "Write a full report"))
     assert usage["model_calls"] == 1 and usage["total_tokens"] == 15
 
@@ -321,13 +308,13 @@ def test_responses_checks_top_level_completion_even_with_text(
         return httpx2.Response(200, json=body)
 
     _mock_http(monkeypatch, respond)
-    with budget_capture() as used, pytest.raises(ModelOutputError, match=match):
+    with observe_model_usage() as used, pytest.raises(ModelOutputError, match=match):
         asyncio.run(generate_text("openai:fixture", "Write the report"))
     assert used["total_tokens"] == 15
 
 
 def test_retry_admission_sees_consumed_budget_and_never_sends_rejected_attempt(
-    monkeypatch,
+    monkeypatch, budget_db,
 ):
     sent = []
 
@@ -338,9 +325,9 @@ def test_retry_admission_sees_consumed_budget_and_never_sends_rejected_attempt(
         )
 
     _mock_http(monkeypatch, respond)
-    cfg = Configuration(budget_enabled=True, max_model_calls=4)
-    with budget_capture() as used, model_budget_admission(cfg, dict):
-        with pytest.raises(ModelBudgetExceeded):
+    cfg = Configuration(budget_enabled=True, max_model_calls=1)
+    with budget_scope(cfg):
+        with pytest.raises(BudgetExceeded):
             asyncio.run(
                 generate_structured(
                     "deepseek:deepseek-flash",
@@ -349,6 +336,7 @@ def test_retry_admission_sees_consumed_budget_and_never_sends_rejected_attempt(
                     max_attempts=3,
                 )
             )
+    used = budget_db.usage()
     assert len(sent) == used["model_calls"] == 1 and used["total_tokens"] == 15
 
 
@@ -361,7 +349,7 @@ def test_sdk_never_retries_transport_or_http_errors_internally(monkeypatch):
 
     _mock_http(monkeypatch, respond)
     with (
-        budget_capture() as used,
+        observe_model_usage() as used,
         pytest.raises(RuntimeError, match="InternalServerError"),
     ):
         asyncio.run(

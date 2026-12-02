@@ -16,7 +16,7 @@ from tests.prompts import (
 
 
 def _evaluate(schema, messages, *, max_attempts=1):
-    result, _ = asyncio.run(generate_structured(
+    result = asyncio.run(generate_structured(
         "openai:gpt-4.1", messages, schema, max_attempts=max_attempts,
     ))
     return result

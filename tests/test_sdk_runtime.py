@@ -4,30 +4,29 @@ import asyncio
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Annotated
+from uuid import uuid4
 
 import pytest
 from agents import Agent, FunctionTool, function_tool
+from agents.exceptions import UserError
 from agents.testing import ModelStep, ScriptedModel, assistant_message, function_call
 from agents.tool_context import ToolContext
 from agents.usage import Usage
 from pydantic import Field
 
-from open_deep_research.budget import (
-    ModelBudgetExceeded,
-    budget_capture,
-    capture_budget_usage,
-    model_budget_admission,
-)
+from open_deep_research.budget import BudgetExceeded
 from open_deep_research.configuration import Configuration
+from open_deep_research.llm.generation import generate_text_sync
 from open_deep_research.public_opinion_agents import (
     PUBLIC_OPINION_AGENT_ORDER,
     get_public_opinion_agent_spec,
 )
 from open_deep_research.runtime.sdk_context import SDKContextHarness
-from open_deep_research.runtime.sdk_runtime import MeteredModel, RunBudget
+from open_deep_research.runtime.sdk_runtime import MeteredModel
 from open_deep_research.runtime.tool_executor import ToolExecutor
 from open_deep_research.tools import BusinessTool
 from open_deep_research.tools.manager import ToolManager
+from open_deep_research.workflow.execution import StageContext, stage_context
 
 ROLES = PUBLIC_OPINION_AGENT_ORDER
 TOKENS = Usage(
@@ -93,7 +92,7 @@ class _SDKFixture:
 
     def __init__(
         self, role="public_signal", *, model=None, tools=None, config=None,
-        initial_budget=None, task_id=None,
+        budget_db=None, task_id=None,
     ):
         self.role = role
         self.config = config or Configuration(research_model="openai:fixture")
@@ -111,9 +110,12 @@ class _SDKFixture:
             role=role, task_id=task_id or role,
             config=self.config, runtime_config=cfg,
         )
-        self.budget = RunBudget(initial_budget or {})
+        self._budget_db = budget_db
+        self.run_id = uuid4().hex
+        if budget_db is not None:
+            budget_db.new_run(self.run_id)
         self.harness.tool_executor = ToolExecutor(
-            role, self.spec.allowed_domains, self.config, cfg, self.budget,
+            role, self.spec.allowed_domains, cfg,
             {tool.name: tool for tool in self.tools},
         )
         self.agent = Agent(
@@ -123,24 +125,27 @@ class _SDKFixture:
 
     @property
     def budget_usage(self):
-        return self.budget.projected()
+        return self._budget_db.usage(self.run_id) if self._budget_db is not None else {}
 
     async def run(self, task):
-        with budget_capture() as usage:
-            self.budget.delta = usage
-            with model_budget_admission(self.config, self.budget.projected):
-                result = await self.harness.run(
-                    self.agent, task, max_turns=self.config.specialist_max_turns
-                )
-        capture_budget_usage(usage)
-        return SimpleNamespace(report=result.final_output, budget=usage)
+        token = None
+        if self._budget_db is not None and stage_context.get() is None:
+            token = stage_context.set(StageContext(self.run_id, self.role, self.role, 0, self.config))
+        try:
+            result = await self.harness.run(
+                self.agent, task, max_turns=self.config.specialist_max_turns
+            )
+        finally:
+            if token is not None:
+                stage_context.reset(token)
+        return SimpleNamespace(report=result.final_output, budget=self.budget_usage)
 
 
 _runtime = _SDKFixture
 
 
 @pytest.mark.parametrize("role", ROLES)
-def test_research_agents_execute_sdk_model_tool_model_with_contracts(role):
+def test_research_agents_execute_sdk_model_tool_model_with_contracts(role, budget_db):
     invoked = []
 
     async def search(query: str, limit: int = 3):
@@ -168,9 +173,8 @@ def test_research_agents_execute_sdk_model_tool_model_with_contracts(role):
         ],
         default_usage=TOKENS,
     )
-    runtime = _runtime(role, model=model, tools=[tool])
-    with budget_capture() as captured:
-        result = asyncio.run(runtime.run("initial assignment"))
+    runtime = _runtime(role, model=model, tools=[tool], budget_db=budget_db)
+    result = asyncio.run(runtime.run("initial assignment"))
     model.assert_complete()
     assert len(model.calls) == 2
     assert invoked == [("brand", 3)]
@@ -186,12 +190,11 @@ def test_research_agents_execute_sdk_model_tool_model_with_contracts(role):
         "cache_creation": 2,
     }
     assert result.budget["output_token_details"] == {"reasoning": 6}
-    assert captured == result.budget
     assert runtime.harness.results["lookup"].status == "succeeded"
 
 
 # 验证 Agent 在多轮工具调用后由普通最终回复自然结束，且仍执行报告整理。
-def test_agent_ends_naturally_after_multiple_tool_rounds():
+def test_agent_ends_naturally_after_multiple_tool_rounds(budget_db):
     queries = []
 
     async def search(query: str, limit: int = 3):
@@ -207,7 +210,7 @@ def test_agent_ends_naturally_after_multiple_tool_rounds():
         ],
         default_usage=TOKENS,
     )
-    runtime = _runtime(tools=[tool], model=model)
+    runtime = _runtime(tools=[tool], model=model, budget_db=budget_db)
     result = asyncio.run(runtime.run("collect evidence"))
     model.assert_complete()
 
@@ -224,7 +227,7 @@ def test_agent_ends_naturally_after_multiple_tool_rounds():
 @pytest.mark.parametrize(
     "arguments", ['{"query":3}', '{"limit":100}', '{"query":"q","limit":0}', "[]", "{"]
 )
-def test_tool_schema_validation_prevents_invalid_execution(role, arguments):
+def test_tool_schema_validation_prevents_invalid_execution(role, arguments, budget_db):
     invoked = []
 
     async def search(**kwargs):
@@ -238,7 +241,7 @@ def test_tool_schema_validation_prevents_invalid_execution(role, arguments):
             [assistant_message("validation handled")],
         ]
     )
-    runtime = _runtime(role, model=model, tools=[tool])
+    runtime = _runtime(role, model=model, tools=[tool], budget_db=budget_db)
     result = asyncio.run(runtime.run("task"))
     assert not invoked
     assert runtime.harness.results["invalid"].status == "failed"
@@ -247,7 +250,7 @@ def test_tool_schema_validation_prevents_invalid_execution(role, arguments):
 
 
 @pytest.mark.parametrize("role", ROLES)
-def test_execution_boundary_denies_tools_outside_the_role(role):
+def test_execution_boundary_denies_tools_outside_the_role(role, budget_db):
     # Assembly filters by domain; the executor re-reads the policy before every
     # call so a tool cannot run after its authorization is gone.
     forbidden = _tool(name="untrusted", domain="unclassified")
@@ -257,7 +260,7 @@ def test_execution_boundary_denies_tools_outside_the_role(role):
             [assistant_message("permission denied")],
         ]
     )
-    runtime = _runtime(role, model=model, tools=[forbidden])
+    runtime = _runtime(role, model=model, tools=[forbidden], budget_db=budget_db)
     asyncio.run(runtime.run("task"))
 
     assert runtime.harness.results["denied"].status == "failed"
@@ -274,21 +277,22 @@ def test_execution_boundary_denies_tools_outside_the_role(role):
     model = ScriptedModel(
         [ModelStep.respond(revoke), [assistant_message("permission denied")]]
     )
-    runtime = _runtime(role, model=model, tools=[tool])
+    runtime = _runtime(role, model=model, tools=[tool], budget_db=budget_db)
     asyncio.run(runtime.run("task"))
     assert runtime.harness.results["revoked"].status == "failed"
     assert runtime.budget_usage.get("tool_calls", 0) == 0
 
 
 @pytest.mark.parametrize("role", ROLES)
-def test_sync_async_tools_execute_once_in_sdk_parallel_batch(role):
+def test_sync_async_tools_execute_once_in_sdk_parallel_batch(role, budget_db, monkeypatch):
+    from sdk_model_support import Reply, install_sequence
+
     calls = []
+    install_sequence(monkeypatch, Reply("summary", 7, 2))
 
     def sync_search(query: str, limit: int = 3):
         calls.append(("sync", query))
-        capture_budget_usage(
-            {"model_calls": 1, "input_tokens": 7, "output_tokens": 2, "total_tokens": 9}
-        )
+        assert generate_text_sync("openai:fixture", query) == "summary"
         return "sync evidence"
 
     async def async_search(query: str, limit: int = 3):
@@ -309,7 +313,7 @@ def test_sync_async_tools_execute_once_in_sdk_parallel_batch(role):
         ],
         default_usage=TOKENS,
     )
-    runtime = _runtime(role, model=model, tools=tools)
+    runtime = _runtime(role, model=model, tools=tools, budget_db=budget_db)
     result = asyncio.run(runtime.run("task"))
     assert sorted(calls) == [("async", "a"), ("sync", "s")]
     assert result.budget["model_calls"] == 3
@@ -318,7 +322,7 @@ def test_sync_async_tools_execute_once_in_sdk_parallel_batch(role):
 
 
 @pytest.mark.parametrize("kind", ["raises", "business_error", "rag_error"])
-def test_explicit_tool_failure_status_is_retained(kind):
+def test_explicit_tool_failure_status_is_retained(kind, budget_db):
     async def fail(query: str, limit: int = 3):
         if kind == "raises":
             raise RuntimeError("MCP transport or business failure")
@@ -328,7 +332,7 @@ def test_explicit_tool_failure_status_is_retained(kind):
 
     tool = _tool("internal_knowledge", coroutine=fail)
     runtime = _runtime(
-        "internal_knowledge",
+        "internal_knowledge", budget_db=budget_db,
         tools=[tool],
         model=ScriptedModel(
             [
@@ -344,20 +348,20 @@ def test_explicit_tool_failure_status_is_retained(kind):
 
 
 @pytest.mark.parametrize(
-    ("limits", "initial_calls", "expected_calls"),
+    ("limits", "expected_calls"),
     [
-        ({"max_model_calls": 5}, 5, 0),
-        ({"max_model_calls": 4}, 0, 1),
-        ({"max_input_tokens": TOKENS.input_tokens}, 0, 1),
+        ({"max_model_calls": 0}, 0),
+        ({"max_model_calls": 1}, 1),
+        ({"max_input_tokens": TOKENS.input_tokens}, 1),
     ],
-    ids=["before-first-request", "final-report-reserve", "token-ceiling"],
+    ids=["before-first-request", "model-ceiling", "token-ceiling"],
 )
 def test_exhausted_model_budget_stops_without_fabricating_a_report(
-    limits, initial_calls, expected_calls
+    limits, expected_calls, budget_db
 ):
     tool = _tool("public_signal")
     runtime = _runtime(
-        "public_signal",
+        "public_signal", budget_db=budget_db,
         tools=[tool],
         model=ScriptedModel(
             [
@@ -366,16 +370,34 @@ def test_exhausted_model_budget_stops_without_fabricating_a_report(
             ],
             default_usage=TOKENS,
         ),
-        initial_budget={"model_calls": initial_calls},
         config=Configuration(
             research_model="openai:fixture",
             budget_enabled=True,
             **limits,
         ),
     )
-    with pytest.raises(ModelBudgetExceeded):
+    with pytest.raises(BudgetExceeded):
         asyncio.run(runtime.run("task"))
-    assert len(runtime.model.calls) == runtime.budget.delta.get("model_calls", 0) == expected_calls
+    assert len(runtime.model.calls) == runtime.budget_usage["model_calls"] == expected_calls
     assert runtime.harness.last_settlement.succeeded
     if expected_calls:
         assert runtime.harness.results["one"].status == "succeeded"
+
+
+def test_tool_budget_exhaustion_terminates_the_sdk_loop(budget_db):
+    tool = _tool()
+    model = ScriptedModel([
+        [function_call(tool.name, '{"query":"q"}', call_id="blocked")],
+        [assistant_message("must never be requested")],
+    ], default_usage=TOKENS)
+    runtime = _runtime(
+        tools=[tool], model=model, budget_db=budget_db,
+        config=Configuration(budget_enabled=True, max_search_calls=0),
+    )
+    with pytest.raises(UserError) as caught:
+        asyncio.run(runtime.run("task"))
+    assert isinstance(caught.value.__cause__, BudgetExceeded)
+    assert caught.value.__cause__.resource == "search_calls"
+    assert len(model.calls) == runtime.budget_usage["model_calls"] == 1
+    assert runtime.budget_usage["tool_calls"] == 0
+    assert runtime.harness.results["blocked"].status == "failed"

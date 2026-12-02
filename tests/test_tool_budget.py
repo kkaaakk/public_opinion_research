@@ -1,144 +1,157 @@
-"""Run-level tool admission replaces Producer-local budget races."""
+"""SDK tools enforce Run-wide admission before invoking the declared callable."""
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
+from agents.tool_context import ToolContext
 from sqlalchemy.exc import SQLAlchemyError
-from test_sdk_runtime import _tool
 
+from open_deep_research.budget import BudgetExceeded, BudgetManager
 from open_deep_research.configuration import Configuration
-from open_deep_research.runtime import tool_executor
-from open_deep_research.runtime.sdk_context import ObservedToolResult
-from open_deep_research.runtime.sdk_runtime import RunBudget
-from open_deep_research.runtime.tool_executor import ToolExecutor, _ToolRejected
-from open_deep_research.workflow.execution import ExecutionControlError, stage_context
+from open_deep_research.llm.generation import generate_text
+from open_deep_research.runtime.sdk_context import SDKContextHarness
+from open_deep_research.runtime.tool_executor import ToolExecutor
+from open_deep_research.tools import business_tool
+from open_deep_research.workflow import execution
 
 
-def _executor(config, *, initial=None):
-    tool = _tool("public_signal")
-    return ToolExecutor(
-        "public_signal",
-        frozenset({"core", "web_search"}),
-        config,
-        {"configurable": {}},
-        RunBudget(initial=initial or {}),
+def _executor(tool, *, coordination=False):
+    harness = SDKContextHarness(role="fixture", task_id="budget")
+    executor = ToolExecutor(
+        "fixture",
+        frozenset({"web_search", "core"}),
+        {},
         {tool.name: tool},
+        coordination=coordination,
+    )
+    harness.tool_executor = executor
+    return executor, harness
+
+
+def _scope(**options):
+    return execution.StageContext(
+        "run", "stage", "fixture", 3, Configuration(**options)
     )
 
 
-def _record(call_id="call-1"):
-    return ObservedToolResult(
-        sdk_run_id="SDK_run_public_signal",
+async def _invoke(tool, scope, *, coordination=False, call_id="same-sdk-call"):
+    executor, harness = _executor(tool, coordination=coordination)
+    context = ToolContext(
+        context=harness.context,
+        tool_name=tool.name,
         tool_call_id=call_id,
-        tool_name="web_search",
-        arguments_json='{"query":"q"}',
-        args={"query": "q"},
-        model_turn=0,
+        tool_arguments="{}",
     )
-
-
-def _in_scope(executor, call_id="call-1"):
-    token = stage_context.set(SimpleNamespace(run_id="run-1", generation=3))
+    token = execution.stage_context.set(scope)
     try:
-        asyncio.run(executor._admit(_record(call_id)))
+        return await executor.invoke(tool.sdk_tool, context, "{}")
     finally:
-        stage_context.reset(token)
+        execution.stage_context.reset(token)
 
 
-def test_run_admission_accepts_and_charges_one_call(monkeypatch):
+@pytest.mark.parametrize("resource", ["tool_calls", "search_calls"])
+def test_tool_and_search_admission_are_hard_limits(budget_db, resource):
     calls = []
 
-    def allow(*args, generation):
-        assert generation == 3
-        calls.append(args)
-        return "admitted"
+    @business_tool(domain="web_search")
+    async def web_search(context: ToolContext) -> str:
+        calls.append(context.tool_call_id)
+        return "evidence"
 
-    monkeypatch.setattr(tool_executor, "admit_tool_call", allow)
-    executor = _executor(
-        Configuration(
-            research_model="openai:fixture",
-            budget_enabled=True,
-            max_tool_calls=1,
-            max_search_calls=1,
+    scope = _scope(budget_enabled=True, **{f"max_{resource}": 1})
+    assert asyncio.run(_invoke(web_search, scope)) == "evidence"
+    with pytest.raises(BudgetExceeded, match=resource):
+        asyncio.run(_invoke(web_search, scope))
+    assert calls == ["same-sdk-call"]
+    snapshot = budget_db.usage()
+    assert snapshot["tool_calls"] == snapshot["search_calls"] == 1
+    receipts = budget_db.receipts("tool_calls")
+    assert len(receipts) == 1 and receipts[0]["status"] == "returned"
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_disabled_or_unbounded_limits_still_record_physical_calls(budget_db, enabled):
+    @business_tool(domain="web_search")
+    async def web_search(context: ToolContext) -> str:
+        return "evidence"
+
+    scope = _scope(budget_enabled=enabled, max_search_calls=None if enabled else 0)
+    assert asyncio.run(_invoke(web_search, scope)) == "evidence"
+    assert budget_db.usage()["tool_calls"] == budget_db.usage()["search_calls"] == 1
+    assert len(budget_db.receipts("tool_calls")) == 1
+
+
+def test_internal_tools_keep_receipts_without_using_allowance(budget_db):
+    # A trusted internal declaration remains exempt even with a search-tool name.
+    @business_tool(domain="core", internal=True)
+    async def web_search(context: ToolContext) -> str:
+        return "memo"
+
+    scope = _scope(budget_enabled=True, max_tool_calls=0, max_search_calls=0)
+    assert asyncio.run(_invoke(web_search, scope)) == "memo"
+    (receipt,) = budget_db.receipts("tool_calls")
+    assert (
+        receipt["internal"]
+        and not receipt["search"]
+        and receipt["status"] == "returned"
+    )
+    assert budget_db.usage()["tool_calls"] == budget_db.usage()["search_calls"] == 0
+
+
+def test_storage_failure_is_control_error_and_leaves_no_phantom_receipt(
+    budget_db, monkeypatch
+):
+    def unavailable(*_args):
+        raise SQLAlchemyError("storage unavailable")
+
+    monkeypatch.setattr(execution, "require_live_execution", unavailable)
+    with pytest.raises(execution.ExecutionControlError) as caught:
+        BudgetManager.admit_tool(
+            _scope(), "run", "executor", "web_search", search=True, internal=False
         )
-    )
-    _in_scope(executor)
-
-    assert calls[0][1] == "run-1"
-    assert calls[0][-1] is True
-    assert executor.budget.delta["tool_calls"] == 1
-    assert executor.budget.delta["search_calls"] == 1
-
-
-def test_run_admission_rejection_returns_an_ordinary_tool_error(monkeypatch):
-    def deny(*args, generation):
-        return "rejected"
-
-    monkeypatch.setattr(tool_executor, "admit_tool_call", deny)
-    executor = _executor(
-        Configuration(research_model="openai:fixture", budget_enabled=True, max_tool_calls=1)
-    )
-
-    with pytest.raises(_ToolRejected, match="Budget guard skipped"):
-        _in_scope(executor)
-
-    assert executor.budget.delta["tool_calls"] == 0
-    assert executor.budget.delta["degradation_reasons"]
-
-
-def test_admission_storage_failure_is_a_control_error(monkeypatch):
-    def fail(*args, generation):
-        raise SQLAlchemyError("admission storage unavailable")
-
-    monkeypatch.setattr(tool_executor, "admit_tool_call", fail)
-    executor = _executor(
-        Configuration(research_model="openai:fixture", budget_enabled=True, max_tool_calls=1)
-    )
-
-    with pytest.raises(ExecutionControlError) as caught:
-        _in_scope(executor)
-
     assert isinstance(caught.value.__cause__, SQLAlchemyError)
-    assert executor.budget.delta.get("tool_calls", 0) == 0
+    assert not budget_db.receipts("tool_calls")
+    assert budget_db.usage()["tool_calls"] == 0
 
 
-def test_unbounded_tool_limits_still_record_the_call(monkeypatch):
-    calls = []
+def test_manager_tool_replay_bills_only_new_physical_child_calls(
+    budget_db, monkeypatch
+):
+    from sdk_model_support import Reply, install_sequence
 
-    def allow(*args, generation):
-        assert generation == 3
-        calls.append(args)
-        return "admitted"
+    from open_deep_research.runtime import tool_executor
 
-    monkeypatch.setattr(tool_executor, "admit_tool_call", allow)
-    executor = _executor(
-        Configuration(
-            research_model="openai:fixture",
-            budget_enabled=True,
-            max_model_calls=10,
-        )
+    requests = install_sequence(
+        monkeypatch, Reply("lost result"), Reply("committed result")
     )
-    _in_scope(executor)
+    saved = None
 
-    # Enforcement is off, but the call is still recorded as an admitted fact.
-    assert calls[0][5] == "web_search" and calls[0][-1] is True
-    assert executor.budget.delta["tool_calls"] == 1
+    async def checkpoint(options, invoke):
+        nonlocal saved
+        assert options["name"] == "por.manager_tool"
+        if saved is None:
+            record = await invoke()
+            if len(requests) == 1:
+                raise RuntimeError("uncommitted result")
+            saved = record
+        return saved
 
+    monkeypatch.setattr(tool_executor.DBOS, "run_step_async", checkpoint)
 
-def test_disabled_budget_still_records_the_call(monkeypatch):
-    calls = []
+    @business_tool(domain="core")
+    async def specialist(context: ToolContext) -> str:
+        return await generate_text("openai:fixture", "specialist task")
 
-    def allow(*args, generation):
-        assert generation == 3
-        calls.append(args)
-        return "admitted"
-
-    monkeypatch.setattr(tool_executor, "admit_tool_call", allow)
-    executor = _executor(
-        Configuration(research_model="openai:fixture", budget_enabled=False)
+    scope = _scope(budget_enabled=True, max_tool_calls=0, max_model_calls=2)
+    with pytest.raises(RuntimeError, match="uncommitted result"):
+        asyncio.run(_invoke(specialist, scope, coordination=True))
+    assert (
+        asyncio.run(_invoke(specialist, scope, coordination=True)) == "committed result"
     )
-    _in_scope(executor)
-
-    assert len(calls) == 1
-    assert executor.budget.delta["tool_calls"] == 1
+    assert (
+        asyncio.run(_invoke(specialist, scope, coordination=True)) == "committed result"
+    )
+    assert len(requests) == budget_db.usage()["model_calls"] == 2
+    assert budget_db.usage()["tool_calls"] == 0
+    assert not budget_db.receipts("tool_calls")
+    assert saved["tool_call_id"] == "same-sdk-call" and "budget" not in saved

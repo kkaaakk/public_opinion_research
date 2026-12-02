@@ -32,8 +32,8 @@ FastAPI 和 `por run` / `por smoke` 通过同一 RunClient 和 DBOSClient 提交
 - `public_signal` 按需加载取证 Skill。插件工具与 Tavily 一起经 `BusinessTool` 进入 `ToolExecutor`
 
 ### 💰 预算管理
-- 可选的 token/调用次数预算守卫
-- 自动降级和预算报告
+- 当前 Run 的模型、业务工具和搜索调用共用原子准入。报告和状态查询展示实际用量。
+- Token 按供应商实际 Usage 结算。达到任一适用上限后，下一次相关调用终止 Run。
 
 ## 🚀 快速开始
 
@@ -137,8 +137,8 @@ por retry <run-id>
 
 ## 🔭 可观测性与预算
 
-DBOS journal/Step/Stream 持久化执行、阶段、错误和重试。研究历史、证据及模型和工具调用账本共用 Run ID。
-SDK hooks 提供角色执行事实。所有推理使用 SDK Usage 写入模型尝试收据，未知 token 标记为未确认。OpenTelemetry 可按进程启用，只导出经过筛选的诊断信息。LangSmith 仍可用于 RAG 等非模型业务追踪。
+DBOS Journal、Step 和 Stream 持久化执行、阶段、错误和重试。研究历史、证据及调用明细共用 Run ID。
+BudgetManager 在 PostgreSQL `por_domain.run_budget` 维护当前 Run 用量。SDK Hooks 提供角色执行事实，模型尝试记录实际 Usage 和用量完整性。OpenTelemetry 可按进程启用，只导出经过筛选的诊断信息。LangSmith 仍可用于 RAG 等非模型业务追踪。
 详见 [观测说明](docs/architecture/observability.md)。
 
 ## 🧩 模块结构
@@ -152,7 +152,7 @@ src/open_deep_research/
 ├── state.py                    # 四个业务状态域与消息
 ├── prompts.py                  # 系统提示词
 ├── utils.py                    # 旧工具导入路径的兼容导出
-├── budget.py                   # 预算守卫
+├── budget.py                   # Run 预算准入与结算
 ├── workflow/                   # DBOS 编排、持久步骤、纯状态归并与业务服务
 ├── runtime/                    # SDK Runner 装配、Context Harness 与滚动压缩
 ├── public_opinion_agents/      # 两个研究 Agent 的提示词、权限与输出合同
@@ -209,7 +209,7 @@ rag_query_rewrite_enabled: true
 
 ### 预算和 SDK 轮次
 
-取证预算保留 Manager 派工、报告生成、候选查阅和终稿批准的模型额度。报告角色可以按需用工具查回完整产物和维护自己的进度。
+预算上限随 Run 冻结，Plan、报告、专业 Agent、压缩和工具内推理使用同一组额度。模型、业务工具和搜索次数在准入时扣减，搜索占用两种工具次数。Input 和 Output Token 在结算时累计，并行请求可能超过软上限。Manager 派出的专业 Agent Tool 和内部查询工具免于业务工具计数。关闭 `budget_enabled` 仍记录实际用量。SDK 轮次、上下文窗口和每次输出长度继续作为模型执行约束。
 
 ```yaml
 budget_enabled: true

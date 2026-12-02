@@ -261,7 +261,6 @@ class Configuration(BaseModel):
             }
         },
     )
-    # 预算管理：模型、工具、搜索和令牌限额，以及预警与上下文压力阈值。
     tracing_enabled: bool = Field(
         default=True,
         metadata={
@@ -272,6 +271,7 @@ class Configuration(BaseModel):
             }
         },
     )
+    # 预算管理：模型、业务工具和搜索次数，以及实际结算令牌。
     budget_enabled: bool = Field(
         default=False,
         metadata={
@@ -298,7 +298,7 @@ class Configuration(BaseModel):
         metadata={
             "x_oap_ui_config": {
                 "type": "number",
-                "description": "Maximum executed tool calls allowed for a run. Leave empty for no limit."
+                "description": "Maximum admitted business tool calls for a run. Leave empty for no limit."
             }
         }
     )
@@ -308,7 +308,7 @@ class Configuration(BaseModel):
         metadata={
             "x_oap_ui_config": {
                 "type": "number",
-                "description": "Maximum executed web, native web, or local RAG search calls allowed for a run. Leave empty for no limit."
+                "description": "Maximum admitted search tool calls for a run. Leave empty for no limit."
             }
         }
     )
@@ -318,7 +318,7 @@ class Configuration(BaseModel):
         metadata={
             "x_oap_ui_config": {
                 "type": "number",
-                "description": "Maximum observed input tokens for a run. Leave empty for no limit."
+                "description": "Stop admitting models once settled input tokens reach this limit. Leave empty for no limit."
             }
         }
     )
@@ -328,19 +328,7 @@ class Configuration(BaseModel):
         metadata={
             "x_oap_ui_config": {
                 "type": "number",
-                "description": "Maximum observed output tokens for a run. Leave empty for no limit."
-            }
-        }
-    )
-    budget_warning_ratio: float = Field(
-        default=0.8,
-        metadata={
-            "x_oap_ui_config": {
-                "type": "number",
-                "default": 0.8,
-                "min": 0.0,
-                "max": 1.0,
-                "description": "Warn when a configured budget reaches this fraction."
+                "description": "Stop admitting models once settled output tokens reach this limit. Leave empty for no limit."
             }
         }
     )
@@ -1222,8 +1210,6 @@ class Configuration(BaseModel):
             field_value = getattr(self, field_name)
             if field_value is not None and field_value < 0:
                 raise ValueError(f"{field_name} must be greater than or equal to 0.")
-        if not 0 <= self.budget_warning_ratio <= 1:
-            raise ValueError("budget_warning_ratio must be between 0 and 1.")
         supported_business_scenarios = {"public_opinion_risk"}
         if self.business_scenario.strip().lower() not in supported_business_scenarios:
             raise ValueError(

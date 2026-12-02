@@ -184,16 +184,16 @@ SDK 原生 MCP 声明提供服务方 Schema、协议状态和结构化结果。`
 
 ## 6. 业务 Agent 中的工具执行
 
-1. `ToolExecutor.invoke` 复检领域并原子登记预算，然后调用 SDK 声明。SDK 校验 Python 工具参数、填充默认值并运行原函数。MCP 回调校验服务方 Schema 后发起 SDK 请求。
+1. `ToolExecutor.invoke` 复检领域，通过 BudgetManager 原子登记实际工具调用，再调用 SDK 声明。SDK 校验 Python 工具参数、填充默认值并运行原函数。MCP 回调校验服务方 Schema 后发起 SDK 请求。
 2. Executor 记录工具状态和结果，将普通工具错误返回 SDK，并传播数据库、预算和取消等执行控制异常。同一 SDK 调用 ID 在一次实际尝试中复用结果。
 3. Manager 的 `Agent.as_tool()` 回调在 `por.manager_tool` 内启动独立的专业 Harness 和 Executor。SDK Runner 管理专业 Agent 的推理、并行工具调用和结构化成果。
-4. 专业 Step 提交完整产物、模型可见摘要、角色记忆引用和局部预算增量。DBOS 重放该结果时恢复观察记录及预算视图。Step 未提交时，整个专业 Agent 从第一轮重跑，物理账本记录每次真实准入的调用。 [恢复边界](dbos-deployment.md#故障恢复和用户重试)
+4. 专业 Step 提交完整产物、模型可见摘要和角色记忆引用。DBOS 重放该结果时恢复观察记录，已提交调用免于重复计费。Step 未提交时，整个专业 Agent 从第一轮重跑，新的物理调用分别准入。 [恢复边界](dbos-deployment.md#故障恢复和用户重试)
 
 Context Harness 在退出时关闭新准入，在宽限内等待已启动调用。已宣布但尚未执行的 SDK 调用结为取消。DBOS Finalizer 等待负责 Executor 的退出信号再交付取消终态。
 
-## 7. Budget Guard 对工具的影响
+## 7. 业务工具与搜索准入
 
-`ToolExecutor` 和 `budget.py` 共用 `max_tool_calls` 与 `max_search_calls`。正式 Run 的工具准入写入 `por_domain.tool_calls`，预算开关控制额度检查。并发调用在同一 Run 请求行锁下占用额度，失败或取消的已准入调用仍计费。`web_search` 与 `rag_search` 计入检索配额。记忆工具以 `internal=true` 独立记录，受每次 Agent 调用的数量限制。摘要模型走物理模型账本并保留后续业务模型的额度。
+BudgetManager 在事务内依次锁定 Run 请求和预算行。已准入的业务调用消耗一次工具额度，可信工具名或目录声明标识的搜索同时消耗一次搜索额度。失败和取消保留已扣次数，结算只更新明细状态。内部查询仍校验权限并写明细，适用每次 Agent 调用的内部工具数量上限。Manager 的专业 Agent Tool 由 `por.manager_tool` 跟踪，子 Agent 发起的实际模型和工具调用正常计费。网页摘要走统一模型准入。
 
 ## 8. 工具提示词
 

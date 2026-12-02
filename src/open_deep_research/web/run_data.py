@@ -57,42 +57,24 @@ def _json_default(value: Any) -> Any:
             )
         }
     if isinstance(value, BaseException):
+        from open_deep_research.budget import BudgetExceeded
         from open_deep_research.runtime.sdk_context import SDKContextLimitExceeded
-
-        reserve = getattr(value, "model_reserve", None)
-        admission = {"model_reserve": reserve} if reserve is not None else {}
-        if isinstance(value, SDKContextLimitExceeded):
-            return {
-                "__por_context_limit__": str(value),
-                "budget_usage": getattr(value, "budget_usage", {}),
-                **admission,
-            }
-        if isinstance(value, ModelInvocationError):
-            return {
-                "__por_model_error__": {
-                    "error_type": value.error_type,
-                    "context_limit": value.context_limit,
-                    "budget_usage": value.budget_usage,
-                },
-                **admission,
-            }
-        from open_deep_research.budget import ModelBudgetExceeded
         from open_deep_research.workflow.execution import persisted_control_error
 
-        if (control := persisted_control_error(value)) is not None:
-            return {
-                "__por_control_error__": (
-                    "ModelBudgetExceeded" if isinstance(control, ModelBudgetExceeded)
-                    else "ExecutionControlError"
-                ),
-                "budget_usage": getattr(value, "budget_usage", getattr(control, "budget_usage", {})),
-                **admission,
-            }
-        return {
-            "__dbos_error__": type(value).__name__,
-            "budget_usage": getattr(value, "budget_usage", {}),
-            **admission,
-        }
+        control = persisted_control_error(value)
+        if isinstance(control, BudgetExceeded):
+            return {"__por_budget_exhausted__": control.resource}
+        if control is not None:
+            return {"__por_control_error__": "ExecutionControlError"}
+        if isinstance(value, SDKContextLimitExceeded):
+            return {"__por_context_limit__": str(value)}
+        if isinstance(value, ModelInvocationError):
+            return {"__por_model_error__": {
+                "error_type": value.error_type,
+                "context_limit": value.context_limit,
+            }}
+
+        return {"__dbos_error__": type(value).__name__}
     if isinstance(value, BaseMessage):
         return {"__p4_message__": message_to_dict(value)}
     if isinstance(value, BaseModel) and type(value).__name__ in _MODELS:
@@ -112,32 +94,28 @@ def loads(value: str) -> Any:
     """Restore known state types without importing names from stored input."""
 
     def restore(item):
-        if "__por_reasoning_stop__" in item:
-            from open_deep_research.budget import ModelBudgetExceeded
+        if "__por_budget_exhausted__" in item:
+            from open_deep_research.budget import BudgetExceeded
 
-            error = ModelBudgetExceeded(item["__por_reasoning_stop__"])
-            error.budget_usage = item.get("budget_usage", {})
-        elif "__por_context_limit__" in item:
+            return BudgetExceeded(item["__por_budget_exhausted__"])
+        if "__por_reasoning_stop__" in item or item.get("__por_control_error__") == "ModelBudgetExceeded":
+            from open_deep_research.budget import BudgetExceeded
+
+            return BudgetExceeded()
+        if "__por_context_limit__" in item:
             from open_deep_research.runtime.sdk_context import SDKContextLimitExceeded
 
-            error = SDKContextLimitExceeded(item["__por_context_limit__"])
-            error.budget_usage = item["budget_usage"]
-        elif "__por_model_error__" in item:
-            error = ModelInvocationError(**item["__por_model_error__"])
-        elif "__por_control_error__" in item:
-            from open_deep_research.budget import ModelBudgetExceeded
+            return SDKContextLimitExceeded(item["__por_context_limit__"])
+        if "__por_model_error__" in item:
+            data = item["__por_model_error__"]
+            return ModelInvocationError(data["error_type"], context_limit=data.get("context_limit", False))
+        if "__por_control_error__" in item:
             from open_deep_research.workflow.execution import ExecutionControlError
 
-            cls = {
-                "ModelBudgetExceeded": ModelBudgetExceeded,
-                "ExecutionControlError": ExecutionControlError,
-            }[item["__por_control_error__"]]
-            error = cls(item["__por_control_error__"])
-            error.budget_usage = item["budget_usage"]
-        elif "__dbos_error__" in item:
-            error = RuntimeError(item["__dbos_error__"])
-            error.budget_usage = item.get("budget_usage", {})
-        elif "__por_sdk_response__" in item:
+            return ExecutionControlError(item["__por_control_error__"])
+        if "__dbos_error__" in item:
+            return RuntimeError(item["__dbos_error__"])
+        if "__por_sdk_response__" in item:
             return _SDK_RESPONSE.validate_python(item["__por_sdk_response__"])
         elif "__p4_message__" in item:
             return messages_from_dict([item["__p4_message__"]])[0]
@@ -146,11 +124,7 @@ def loads(value: str) -> Any:
             return item["value"]
         elif item.get("__p4_model__") in _MODELS:
             return _MODELS[item["__p4_model__"]].model_validate(item["value"])
-        else:
-            return item
-        if "model_reserve" in item:
-            error.model_reserve = item["model_reserve"]
-        return error
+        return item
 
     return json.loads(value, object_hook=restore)
 
@@ -335,7 +309,7 @@ def result_budget(result):
 
 
 def initial_budget(data):
-    """Read the frozen admission allowance from current or historical requests."""
+    """Read starting usage from historical requests."""
     if "initial_budget" in data:
         return data["initial_budget"]
     return data.get("initial", {}).get("runtime", {}).get("budget", {})
@@ -363,6 +337,30 @@ def role_deliverables(result):
         if report:
             reports[role] = report
     return reports
+
+
+def historical_call_usage(db, run_id):
+    """Read receipts for drained releases that predate the Run budget row."""
+    from open_deep_research.budget import merge_budget_usage
+
+    usage, pending, complete = {}, 0, True
+    for value in db.execute(
+        text("SELECT usage FROM por_domain.model_attempts WHERE run_id=:r"),
+        {"r": run_id},
+    ).scalars():
+        receipt = loads(value) if value is not None else {"model_calls": 1}
+        pending += value is None
+        complete &= value is not None and receipt.get("usage_complete", True)
+        usage = merge_budget_usage(usage, receipt)
+
+    calls, searches = db.execute(
+        text("""SELECT count(*), count(*) FILTER (WHERE search)
+            FROM por_domain.tool_calls WHERE run_id=:r AND NOT internal"""),
+        {"r": run_id},
+    ).one()
+    usage["tool_calls"] = calls
+    usage["search_calls"] = searches
+    return usage, pending, complete
 
 
 def legacy_projection(db, run_id):

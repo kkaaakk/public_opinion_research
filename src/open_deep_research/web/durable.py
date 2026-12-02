@@ -13,12 +13,12 @@ from langchain_core.messages import convert_to_messages
 from sqlalchemy import bindparam, text
 
 from open_deep_research.budget import (
-    ModelBudgetExceeded,
-    compose_run_usage,
+    BUDGET_LIST_FIELDS,
+    MODEL_LIMITS,
+    TOOL_LIMITS,
+    BudgetExceeded,
+    BudgetManager,
     merge_budget_usage,
-    model_bill,
-    require_physical_model_budget,
-    tool_ledger,
 )
 from open_deep_research.config_file import effective_config, non_sensitive_config
 from open_deep_research.configuration import Configuration
@@ -39,6 +39,7 @@ from open_deep_research.web.run_data import (
     digest,
     dumps,
     finalizer_id,
+    historical_call_usage,
     initial_budget,
     legacy_projection,
     loads,
@@ -114,25 +115,20 @@ def validate_request(request):
         )
 
 
-def check_retry_budget(db, req, target):
-    """Check whether the remaining physical model budget can fund the failed step."""
-    if (reserve_report := target["model_reserve"]) is not None:
-        data = req["data"]
-        config = Configuration.from_runnable_config(data["config"])
-        if config.budget_enabled:
-            actual, _, complete = model_bill(db, req["id"], config=config)
-            try:
-                require_physical_model_budget(
-                    config,
-                    initial_budget(data),
-                    actual,
-                    reserve_report=reserve_report,
-                )
-            except ModelBudgetExceeded as exc:
-                reason = "The remaining model budget cannot fund the failed Step"
-                if not complete:
-                    reason += " after reserving unconfirmed usage"
-                raise RunConflict(reason) from exc
+def check_retry_budget(db, req, target, *, lock=False):
+    """Check the fixed limits relevant to the failed native Step."""
+    resources = MODEL_LIMITS if target["requires_model"] else ()
+    resource = target.get("budget_resource")
+    if resource in (*MODEL_LIMITS, *TOOL_LIMITS) and resource not in resources:
+        resources = (*resources, resource)
+    if resources:
+        config = Configuration.from_runnable_config(req["data"]["config"])
+        try:
+            BudgetManager.require_available(
+                config, BudgetManager.get_usage(db, req["id"], lock=lock), resources
+            )
+        except BudgetExceeded as exc:
+            raise RunConflict(str(exc)) from exc
 
 
 def request_fingerprint(request, configuration, session_id=None):
@@ -347,7 +343,6 @@ class RunClient:
                     "fingerprint": fingerprint,
                     "config": cfg,
                     "messages": convert_to_messages(state.get("messages", [])),
-                    "initial_budget": state.get("runtime", {}).get("budget", {}),
                     "configuration": configuration,
                     "configuration_source": config_source or "",
                     "version": VERSION,
@@ -371,6 +366,7 @@ class RunClient:
                         "v": dumps(data),
                     },
                 )
+                BudgetManager.initialize(db, run_id)
                 if images:
                     db.execute(
                         text("""
@@ -685,19 +681,20 @@ class RunClient:
             old = self.client.get_event(run_id + ":events", "projection", 0) or {}
         with self.engine.connect() as db:
             generation = retry_generation(db, run_id)
-            tool_counts: dict[str, int] = {}
             historical_unsettled = False
             pending_usage = False
-            if version not in DOMAIN_LEDGER_VERSIONS:
-                historic, charges, historical_unsettled = legacy_projection(db, run_id)
-                old |= historic
-                complete = not historical_unsettled
-            else:
-                charges, pending_model, complete = model_bill(db, run_id)
-                tool_counts = tool_ledger(db, run_id)
+            if version == VERSION:
+                usage = BudgetManager.get_usage(db, run_id)
+                complete = usage["usage_complete"]
+            elif version in DOMAIN_LEDGER_VERSIONS:
+                usage, pending_model, complete = historical_call_usage(db, run_id)
                 pending_usage = bool(pending_model) and (
                     legacy_settlement or (manager_journal and native.status == "CANCELLED")
                 )
+            else:
+                historic, usage, historical_unsettled = legacy_projection(db, run_id)
+                old |= historic
+                complete = not historical_unsettled
             expired = (
                 terminal
                 and native.completed_at is not None
@@ -718,7 +715,8 @@ class RunClient:
         error = dict(next(iter(errors), {}))
         error.pop("unknown_outcome", None)  # Internal field from historical error events.
         error.pop("invalid_model_output", None)
-        error.pop("model_reserve", None)
+        if version != VERSION:
+            error.pop("model_reserve", None)
         unsettled = bool(error.pop("unsettled", False)) or historical_unsettled
         if manager_journal and native.status == "CANCELLED":
             unsettled |= bool(self.client.get_event(
@@ -770,17 +768,13 @@ class RunClient:
             outcome = self.client.retrieve_workflow(run_id).get_result()
             if isinstance(outcome, dict):
                 view["report"] = outcome.get("report", {}).get("final", "")
-        notes = view.pop("stage_usage")
-        initial_usage = initial_budget(data)
-        if version not in DOMAIN_LEDGER_VERSIONS:
-            # Drained releases keep their historical projection, counters included.
-            usage = merge_budget_usage(
-                merge_budget_usage(initial_usage, charges), notes
-            )
-        else:
-            usage = compose_run_usage(initial_usage, charges, tool_counts, notes)
-        if not complete:
-            usage["usage_complete"] = False
+        if version != VERSION:
+            notes = view.pop("stage_usage")
+            if version in DOMAIN_LEDGER_VERSIONS:
+                notes = {key: notes[key] for key in BUDGET_LIST_FIELDS if key in notes}
+            usage = merge_budget_usage(merge_budget_usage(initial_budget(data), usage), notes)
+            if not complete:
+                usage["usage_complete"] = False
         settled_at = native.completed_at or native.updated_at or 0
         retry_requested = self._retry_pending(run_id, generation, applied)
         if retry_requested and native.status == "ERROR" and not req["cancel_requested"]:
@@ -1193,7 +1187,7 @@ class RunClient:
                 )
         return self.get(run_id, owner)
 
-    def _retry_plan(self, db, req, native, generation):
+    def _retry_plan(self, db, req, native, generation, *, lock_budget=False):
         from open_deep_research.workflow.dbos_workflow import failure_target
 
         if req["cancel_requested"] or native.status == "CANCELLED":
@@ -1207,9 +1201,9 @@ class RunClient:
         if self._retry_pending(run_id, generation):
             raise RunConflict("A recovery request is already pending")
         target = failure_target(native)
-        check_retry_budget(db, req, target)
+        check_retry_budget(db, req, target, lock=lock_budget)
         self._admit(db, req["owner"], req["session"], excluding=run_id)
-        return target
+        return {key: target[key] for key in ("workflow_id", "start_step", "completed_at")}
 
     def retry(self, run_id, owner, key, expected_version):
         if not isinstance(key, str) or not IDEMPOTENCY_KEY_PATTERN.fullmatch(key):
@@ -1234,7 +1228,7 @@ class RunClient:
                     raise RunConflict(
                         "Run state changed. Refresh before requesting recovery."
                     )
-                target = self._retry_plan(db, req, native, generation)
+                target = self._retry_plan(db, req, native, generation, lock_budget=True)
                 generation += 1
                 db.execute(
                     text("""

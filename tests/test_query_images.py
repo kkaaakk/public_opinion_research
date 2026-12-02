@@ -50,7 +50,7 @@ def _context(messages, **overrides):
 
 @pytest.fixture
 def vision_runtime(monkeypatch):
-    generate = Mock(return_value=(RECOGNIZED_TEXT, {}))
+    generate = Mock(return_value=RECOGNIZED_TEXT)
     monkeypatch.setattr(knowledge, "generate_text_sync", generate)
     # Restore compatibility-hook assignments along with their test patches.
     for module in (knowledge, loaders, query_images, query_image_loader):
@@ -238,7 +238,7 @@ def test_local_image_text_and_file_uri(input_format, tmp_path, vision_runtime):
     "messages", [[], [HumanMessage(content="Research brand sentiment.")]]
 )
 def test_no_images_do_not_call_vision(messages, vision_runtime):
-    assert asyncio.run(intake.enrich_query_images(messages, {}, {})) == (None, {})
+    assert asyncio.run(intake.enrich_query_images(messages, {})) is None
     vision_runtime.assert_not_called()
 
 
@@ -252,20 +252,20 @@ def test_vision_failure_keeps_workflow_running_and_processes_remaining_images(
         (RECOGNIZED_TEXT, {}),
     ]
 
-    message, _ = asyncio.run(intake.enrich_query_images(state["messages"], {}, {}))
+    message = asyncio.run(intake.enrich_query_images(state["messages"], {}))
     assert RECOGNIZED_TEXT in message.content
     assert generate.call_count == 2
 
     generate.side_effect = RuntimeError("Vision unavailable")
-    message, usage = asyncio.run(intake.enrich_query_images(state["messages"], {}, {}))
-    assert message is None and not usage
+    message = asyncio.run(intake.enrich_query_images(state["messages"], {}))
+    assert message is None
 
 
 def test_query_image_switch_disables_recognition(vision_runtime):
     state = {"messages": [_image_message(_data_url())]}
     config = {"configurable": {"rag_query_image_enabled": False}}
 
-    assert asyncio.run(intake.enrich_query_images(state["messages"], config, {})) == (None, {})
+    assert asyncio.run(intake.enrich_query_images(state["messages"], config)) is None
     vision_runtime.assert_not_called()
 
 
@@ -289,16 +289,16 @@ def test_context_reaches_clarification_and_brief_without_rag_enabled(
         action="ready", questions=[],
         brief_md="# Research delivery complaints\n\n## Scope\nFind evidence of late orders and verify the impact.",
     )
-    invoke = AsyncMock(return_value=(planned, {}))
+    invoke = AsyncMock(return_value=planned)
     monkeypatch.setattr(intake, "generate_structured", invoke)
     original_messages = [_image_message(_data_url())]
     original_messages[0].id = "user-image-input"
 
-    message, usage = asyncio.run(intake.enrich_query_images(original_messages, config, {}))
+    message = asyncio.run(intake.enrich_query_images(original_messages, config))
     assert message.additional_kwargs["rag_query_image_context"] is True
     messages = [*original_messages, message]
-    assert asyncio.run(intake.enrich_query_images(messages, config, usage)) == (None, {})
-    decision, _ = asyncio.run(intake.plan_research(messages, config, usage))
+    assert asyncio.run(intake.enrich_query_images(messages, config)) is None
+    decision = asyncio.run(intake.plan_research(messages, config))
     assert decision == planned
     invoke.assert_awaited_once()
     assert RECOGNIZED_TEXT in invoke.await_args.args[1]
@@ -354,11 +354,10 @@ def test_user_and_rag_images_use_independent_prompts(
         rag_prompt or knowledge.DEFAULT_RAG_VISION_PROMPT
     )
 
-    message, _ = asyncio.run(
+    message = asyncio.run(
         intake.enrich_query_images(
             [_image_message(_data_url())],
             {"configurable": configurable.model_dump()},
-            {},
         )
     )
     assert RECOGNIZED_TEXT in message.content
@@ -410,7 +409,6 @@ def test_query_image_prompts_come_from_configuration_not_environment(
         intake.enrich_query_images(
             [_image_message(_data_url())],
             {"configurable": configurable.model_dump()},
-            {},
         )
     )
     vision_runtime.assert_called_once()

@@ -28,7 +28,7 @@ async def summarize_history(
     max_tokens: int | None = None,
     max_retries: int = 1,
     progress_text: str = "",
-) -> tuple[str, dict[str, Any]]:
+) -> str:
     """Summarize one admitted history slice and merge it into the summary."""
     prompt = (
         "Merge the newly covered Agent history into the previous summary in free text. "
@@ -45,7 +45,7 @@ async def summarize_history(
         f"Previous summary:\n{previous_summary or 'None'}\n\n"
         f"Newly covered history:\n{compactable_text}"
     )
-    response, budget_usage = await generate_structured(
+    response = await generate_structured(
         model_name,
         prompt,
         RollingCompactOutput,
@@ -57,7 +57,7 @@ async def summarize_history(
     summary = response.rolling_summary.strip()
     if not summary:
         raise ValueError("Rolling compaction returned an empty summary.")
-    return summary, budget_usage
+    return summary
 
 
 __all__ = ["RollingCompactOutput", "summarize_history"]

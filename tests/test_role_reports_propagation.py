@@ -3,8 +3,9 @@ from copy import deepcopy
 import pytest
 from test_state_architecture import artifact
 
-from open_deep_research.budget import ModelBudgetExceeded, estimate_text_tokens
 from open_deep_research.configuration import Configuration
+from open_deep_research.llm.context import estimate_text_tokens
+from open_deep_research.llm.generation import ModelOutputError
 from open_deep_research.state import (
     ApprovedBrief,
     ReportArtifact,
@@ -45,7 +46,7 @@ def test_report_receives_all_accepted_evidence_and_review_from_state():
     review = make_review(state)
     original = deepcopy(state)
     config = Configuration(organization_context="Manufacturer and service centers")
-    prompt, output_limit = report_input(state, review, None, config, {})
+    prompt, output_limit = report_input(state, review, None, config)
     assert state == original
     assert output_limit == config.final_report_model_max_tokens
     for text in (
@@ -61,7 +62,7 @@ def test_revision_includes_previous_candidate_and_complete_feedback():
     review = make_review(state)
     state.review = review
     state.report = ReportArtifact(id="draft-1", markdown=REPORT, review=review)
-    prompt, _ = report_input(state, review, "Add the escalation owner.", Configuration(), {})
+    prompt, _ = report_input(state, review, "Add the escalation owner.", Configuration())
     assert REPORT in prompt and "draft-1" in prompt and "Add the escalation owner." in prompt
 
 
@@ -70,9 +71,9 @@ def test_report_bounds_evidence_without_losing_brief_review_or_revision():
     state.research_results["pub"] = artifact("big-source", report="source excerpt " * 10000)
     review = make_review(state)
     cfg = Configuration(context_capacity_tokens=8000, final_report_model_max_tokens=2000)
-    prompt, cap = report_input(state, review, None, cfg, {})
+    prompt, cap = report_input(state, review, None, cfg)
     assert BRIEF in prompt and "Unverified customer claim" in prompt
     assert "Evidence excerpt bounded" in prompt and "[SOURCE: evidence.md]" in prompt
     assert estimate_text_tokens(prompt) + cap < cfg.context_capacity_tokens
-    with pytest.raises(ModelBudgetExceeded):
-        report_input(state, review, None, Configuration(context_capacity_tokens=512), {})
+    with pytest.raises(ModelOutputError, match='context window'):
+        report_input(state, review, None, Configuration(context_capacity_tokens=512))

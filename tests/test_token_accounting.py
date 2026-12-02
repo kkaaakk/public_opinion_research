@@ -4,6 +4,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from budget_support import observe_model_usage
 from sdk_model_support import (
     Reply,
     install_inference,
@@ -11,13 +12,7 @@ from sdk_model_support import (
     run_report_model,
 )
 
-from open_deep_research.budget import (
-    budget_capture,
-    empty_budget_usage,
-    merge_budget_usage,
-    start_budget_capture,
-    stop_budget_capture,
-)
+from open_deep_research.budget import empty_budget_usage, merge_budget_usage
 from open_deep_research.configuration import Configuration
 from open_deep_research.llm.errors import ModelInvocationError
 from open_deep_research.llm.generation import (
@@ -39,14 +34,13 @@ def test_structured_validation_retains_reported_usage_from_every_attempt(
     bad = [Reply({"missing_fields": True}, 10, 5)] * bad_replies
     replies = [*bad, Reply(VALID, 4, 2)]
     requests = install_sequence(monkeypatch, *replies)
-    with budget_capture() as captured:
-        decision, usage = asyncio.run(
+    with observe_model_usage() as captured:
+        decision = asyncio.run(
             generate_structured(
                 MODEL, "Clarify", ClarifyWithUser, max_attempts=len(replies)
             )
         )
     assert decision == ClarifyWithUser.model_validate(VALID)
-    assert usage == captured
     assert captured["model_calls"] == len(requests) == 1 + bad_replies
     assert captured["input_tokens"] == 4 + 10 * bad_replies
     assert captured["output_tokens"] == 2 + 5 * bad_replies
@@ -67,8 +61,8 @@ def test_invalid_completed_responses_record_usage_before_returning_error(
 ):
     requests = install_sequence(monkeypatch, reply, reply)
     with (
-        budget_capture() as captured,
-        pytest.raises(ModelOutputError, match=match) as failure,
+        observe_model_usage() as captured,
+        pytest.raises(ModelOutputError, match=match),
     ):
         asyncio.run(
             generate_structured(MODEL, "Clarify", ClarifyWithUser, max_attempts=2)
@@ -76,7 +70,6 @@ def test_invalid_completed_responses_record_usage_before_returning_error(
     expected = 1 if reply.status == "content_filter" else 2
     assert (
         len(requests)
-        == failure.value.budget_usage["model_calls"]
         == captured["model_calls"]
         == expected
     )
@@ -90,15 +83,14 @@ def test_provider_failure_counts_its_attempt_without_fabricating_tokens(
     first = [Reply("bad JSON", 4, 2)] if prior_invalid else []
     requests = install_sequence(monkeypatch, *first, RuntimeError("unavailable"))
     with (
-        budget_capture() as usage,
-        pytest.raises(ModelInvocationError, match="RuntimeError") as failure,
+        observe_model_usage() as usage,
+        pytest.raises(ModelInvocationError, match="RuntimeError"),
     ):
         asyncio.run(
             generate_structured(MODEL, "Clarify", ClarifyWithUser, max_attempts=4)
         )
     assert len(requests) == usage["model_calls"] == 1 + prior_invalid
     assert usage["total_tokens"] == 6 * prior_invalid
-    assert failure.value.budget_usage == usage
 
 
 def test_boundary_preserves_base_exception_and_leaves_capture_balanced(monkeypatch):
@@ -107,9 +99,9 @@ def test_boundary_preserves_base_exception_and_leaves_capture_balanced(monkeypat
 
     failure = Interrupted()
     install_sequence(monkeypatch, failure, Reply("done", 4, 2))
-    with budget_capture() as first, pytest.raises(Interrupted) as raised:
+    with observe_model_usage() as first, pytest.raises(Interrupted) as raised:
         asyncio.run(generate_text(MODEL, "Interrupt"))
-    with budget_capture() as second:
+    with observe_model_usage() as second:
         asyncio.run(generate_text(MODEL, "Complete"))
     assert raised.value is failure
     assert first["model_calls"] == second["model_calls"] == 1
@@ -120,7 +112,7 @@ def test_boundary_preserves_base_exception_and_leaves_capture_balanced(monkeypat
 def test_nested_summary_retry_keeps_all_attempts_in_tool_capture(monkeypatch, valid):
     final = {"summary": "Verified", "key_excerpts": "Source"} if valid else {}
     requests = install_sequence(monkeypatch, Reply({}, 4, 2), Reply(final, 10, 5))
-    with budget_capture() as captured:
+    with observe_model_usage() as captured:
         result = asyncio.run(
             summarize_webpage(
                 MODEL, "raw evidence", max_attempts=2, fallback_content="Short excerpt"
@@ -176,11 +168,8 @@ def _sdk_compaction(config, *, instructions="system", tools=None):
 
 
 def _compact_sdk(harness, data, agent):
-    token = start_budget_capture()
-    try:
+    with observe_model_usage() as usage:
         result = asyncio.run(harness._compact_history(data, agent))
-    finally:
-        usage = stop_budget_capture(token)
     return result, usage
 
 
@@ -248,7 +237,7 @@ def test_tools_are_part_of_context_pressure(monkeypatch):
 
 
 def test_pressure_estimation_uses_the_same_message_structure_as_the_call():
-    from open_deep_research.budget import estimate_text_tokens
+    from open_deep_research.llm.context import estimate_text_tokens
     from open_deep_research.web.run_data import dumps
 
     harness, data, agent = _sdk_compaction(
@@ -301,10 +290,10 @@ def _token_limit_error() -> Exception:
 
 def test_report_provider_error_propagates_without_retry(monkeypatch):
     requests = install_sequence(monkeypatch, RuntimeError("provider unavailable"))
-    with pytest.raises(ModelInvocationError, match="RuntimeError") as failure:
+    with observe_model_usage() as observed, pytest.raises(ModelInvocationError, match="RuntimeError") as failure:
         asyncio.run(run_report_model())
     assert str(failure.value.__cause__) == "provider unavailable"
-    assert failure.value.budget_usage["model_calls"] == len(requests) == 1
+    assert observed["model_calls"] == len(requests) == 1
 
 
 # 验证超限识别依赖供应商错误特征，避免误判。
@@ -327,20 +316,20 @@ def test_token_limit_detection_is_specific_to_provider_errors():
 
 def test_final_report_surfaces_context_limit_with_billed_usage(monkeypatch):
     requests = install_sequence(monkeypatch, _token_limit_error())
-    with pytest.raises(ModelInvocationError) as failure:
+    with observe_model_usage() as observed, pytest.raises(ModelInvocationError) as failure:
         asyncio.run(run_report_model())
     assert failure.value.context_limit
-    assert failure.value.budget_usage["model_calls"] == len(requests) == 1
-    assert failure.value.budget_usage["total_tokens"] == 0
+    assert observed["model_calls"] == len(requests) == 1
+    assert observed["total_tokens"] == 0
 
 
 # ---------------------------------------------------------------------------
-# Reducer stays delta-only
+# Standalone usage diagnostics
 # ---------------------------------------------------------------------------
 
 
 # 验证并行 reducer 只累加新消耗增量。
-def test_parallel_receipt_merge_remains_delta_only():
+def test_standalone_diagnostic_aggregation():
     # 按给定次数和令牌构造单份预算增量。
     def delta(calls: int, tokens: int) -> dict:
         return {"model_calls": calls, "input_tokens": tokens, "total_tokens": tokens}
@@ -363,9 +352,10 @@ def test_parallel_invocations_keep_usage_isolated_and_merge_once(monkeypatch):
     install_inference(monkeypatch, respond)
 
     async def invoke(tokens):
-        with budget_capture() as delta:
-            await generate_text(MODEL, str(tokens))
-        return delta
+        observations = []
+        await generate_text(MODEL, str(tokens), on_usage=observations.append)
+        usage, = observations
+        return dict(usage, model_calls=1)
 
     async def exercise():
         return await asyncio.gather(invoke(10), invoke(20))

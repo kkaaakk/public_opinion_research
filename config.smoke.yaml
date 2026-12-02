@@ -17,10 +17,9 @@ max_structured_output_retries: 2
 workflow_step_timeout_seconds: 900
 allow_clarification: false
 
-# Smaller hard ceilings while keeping the final-report reservation. Tool and
-# search allowance supports a single narrow search. Each web_search
-# summarizes up to eight pages. The model ceiling covers these nested requests,
-# Plan, research, report generation, and the two Manager audit turns.
+# Smaller Run ceilings for one narrow search. Each web_search summarizes up
+# to eight pages. Plan, nested summaries, research and report calls use the
+# same model limit. Input and output limits use settled provider tokens.
 # Output caps stay inherited from config.yaml: real deepseek-flash output also
 # carries reasoning tokens, so the formal 16384 caps are the ones smoke uses.
 # Process-level tracing only applies when this file starts its own Executor;
@@ -31,9 +30,7 @@ max_model_calls: 48
 max_tool_calls: 8
 max_search_calls: 1
 max_input_tokens: 800000
-# Hold two Manager calls for reading and approving the candidate.
 max_output_tokens: 100000
-budget_warning_ratio: 0.8
 
 # Web-only smoke research: no local index build, OCR, vision or plugin MCP.
 rag_enabled: false

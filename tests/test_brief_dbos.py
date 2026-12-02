@@ -538,7 +538,6 @@ def test_repeated_failed_revisions_do_not_spend_success_quota(native_case):
     "mode,expected,calls",
     [
         ("provider", "model_error", 1),
-        ("budget", "budget_exhausted", 0),
         ("oversize", "invalid_brief", 2),
         ("compact", None, 2),
     ],
@@ -556,10 +555,6 @@ def test_revision_failure_keeps_old_version_and_compaction_bills_once(
             brief += "\n" + "长" * 10000
         return {"brief_md": brief}
 
-    if mode == "budget":
-        c.cfg["configurable"]["max_model_calls"] = (
-            c.state["runtime"]["budget"]["model_calls"] + 2
-        )
     c.revision_response = respond
     run = c.create(approval=True)
     old = pending_brief(c, run)
@@ -691,3 +686,18 @@ def test_waiting_snapshot_reads_phase_before_its_versioned_payload(
     observed = c.client.get(run["run_id"], "alice")
     assert observed["status"] == "awaiting_approval"
     assert observed["plan"]["version"] == plan["version"]
+
+
+def test_revision_budget_exhaustion_terminates_the_run(native_case):
+    c = native_case
+    c.cfg["configurable"]["max_model_calls"] = 1
+    run = c.create(approval=True)
+    old = pending_brief(c, run)
+    revise(c, run, old, "Add stronger evidence.", key="exhausted")
+    result = c.wait(run, lambda outcome: outcome["events_complete"])
+    assert result["status"] == "failed" and result["error"]["kind"] == "budget_exhausted"
+    assert result["error"]["budget_resource"] == "model_calls"
+    assert result["usage"]["model_calls"] == 1
+    assert result["plan"]["version"] == old["version"]
+    assert not c.revision_requests and not c.models and not c.calls
+    assert not result["retry_safe"]

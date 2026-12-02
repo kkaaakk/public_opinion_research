@@ -17,9 +17,9 @@ from time import perf_counter
 from typing import Any
 
 import yaml
+from budget_support import observe_model_usage
 from pydantic import ValidationError
 
-from open_deep_research.budget import budget_capture
 from open_deep_research.config_file import (
     SENSITIVE_CONFIG_FIELDS,
     frozen_config,
@@ -717,7 +717,7 @@ async def _execute_cases(
         observed_warnings = len(warnings)
         started = perf_counter()
         try:
-            with budget_capture() as observed:
+            with observe_model_usage() as observed:
                 if record["scope"]["mode"] == "tool":
                     result = await search_rag_context(case["question"], config=runnable)
                 else:
@@ -811,7 +811,7 @@ def run_evaluation(args: argparse.Namespace) -> tuple[Path, dict, bool]:
             index["initialization_ms"] = (perf_counter() - started) * 1000
             phase = "index_build"
             started = perf_counter()
-            with budget_capture() as observed_index:
+            with observe_model_usage() as observed_index:
                 pipeline.ensure_indexed()
             index_usage = _usage(observed_index)
             index["build_ms"] = (perf_counter() - started) * 1000

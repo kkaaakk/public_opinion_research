@@ -24,6 +24,7 @@ from agents.tool_context import ToolContext
 from mcp.types import CallToolResult, ImageContent, TextContent, Tool
 from test_sdk_runtime import TOKENS, _runtime
 
+from open_deep_research.budget import BudgetManager
 from open_deep_research.configuration import Configuration
 from open_deep_research.mcp import tools as mcp_tools
 from open_deep_research.mcp.tool_wrapper import (
@@ -35,7 +36,6 @@ from open_deep_research.mcp.tool_wrapper import (
 from open_deep_research.runtime.sdk_context import (
     SDKContextHarness,
 )
-from open_deep_research.runtime.sdk_runtime import RunBudget
 from open_deep_research.runtime.tool_executor import ToolExecutor
 from open_deep_research.tools import BusinessTool
 from open_deep_research.workflow.execution import StageContext, stage_context
@@ -132,7 +132,7 @@ def _call_model(tool_name: str, arguments: str, call_id: str = "mcp-call"):
     )
 
 
-def test_sdk_stdio_discovery_declaration_and_real_call(tmp_path):
+def test_sdk_stdio_discovery_declaration_and_real_call(tmp_path, budget_db):
     script = _write_server(tmp_path)
     tools = _load(_stdio_spec(script))
 
@@ -142,7 +142,7 @@ def test_sdk_stdio_discovery_declaration_and_real_call(tmp_path):
     assert echo.sdk_tool._mcp_tool_binding[1] == "echo"
 
     model = _call_model("echo", '{"query":"brand"}')
-    runtime = _runtime("internal_knowledge", tools=[echo], model=model)
+    runtime = _runtime("internal_knowledge", tools=[echo], model=model, budget_db=budget_db)
     result = asyncio.run(runtime.run("task"))
 
     assert runtime.harness.results["mcp-call"].status == "succeeded"
@@ -226,11 +226,9 @@ def test_allocate_tool_name_keeps_duplicates_visible():
 
 
 def test_invalid_mcp_arguments_never_reach_the_remote_server(
-    tmp_path, monkeypatch, memory_ledger
+    tmp_path, monkeypatch, budget_db
 ):
 
-    from open_deep_research.llm import generation
-    from open_deep_research.runtime import tool_executor
 
     script = _write_server(tmp_path)
     tools = _load(_stdio_spec(script))
@@ -245,12 +243,8 @@ def test_invalid_mcp_arguments_never_reach_the_remote_server(
     async def observe(_self, _kind, _payload, *, call_id=None):
         return None
 
-    async def begin_model_call(*_args):
-        return None
-
-    monkeypatch.setattr(tool_executor, "finish_tool_call", finish)
+    monkeypatch.setattr(BudgetManager, "settle_tool", finish)
     monkeypatch.setattr(StageContext, "observe", observe)
-    monkeypatch.setattr(generation, "begin_model_call", begin_model_call)
 
     model = ScriptedModel(
         [
@@ -280,8 +274,9 @@ def test_invalid_mcp_arguments_never_reach_the_remote_server(
         default_usage=TOKENS,
     )
     runtime = _runtime("internal_knowledge", tools=[record], model=model)
+    budget_db.new_run("fixture-run")
     scope = StageContext(
-        "fixture-run", "fixture-stage", "internal_knowledge_agent", 0, runtime.config, {}
+        "fixture-run", "fixture-stage", "internal_knowledge_agent", 0, runtime.config
     )
     token = stage_context.set(scope)
     try:
@@ -585,9 +580,7 @@ def test_duplicate_mcp_tool_call_id_calls_the_remote_once(tmp_path):
     executor = ToolExecutor(
         "internal_knowledge",
         frozenset({"rag"}),
-        Configuration(research_model="openai:fixture"),
         {"configurable": {}},
-        RunBudget(initial={}),
         {record.name: record},
     )
     harness.tool_executor = executor
@@ -650,9 +643,7 @@ async def _invoke_mcp(tool, *, run_id="fixture-run"):
     executor = ToolExecutor(
         "public_signal",
         frozenset({"social_media"}),
-        Configuration(research_model="openai:fixture"),
         {"configurable": {}},
-        RunBudget(initial={}),
         {tool.name: tool},
     )
     harness.tool_executor = executor
@@ -663,7 +654,7 @@ async def _invoke_mcp(tool, *, run_id="fixture-run"):
         tool_call_id="mcp-call",
         tool_arguments=arguments,
     )
-    token = stage_context.set(StageContext(run_id, "stage", "fixture", 0, executor.config, {}))
+    token = stage_context.set(StageContext(run_id, "stage", "fixture", 0, Configuration()))
     try:
         return await executor.invoke(tool.sdk_tool, context, arguments)
     finally:
@@ -671,11 +662,10 @@ async def _invoke_mcp(tool, *, run_id="fixture-run"):
 
 
 def test_cancelled_mcp_call_settles_the_admitted_charge(monkeypatch, memory_ledger):
-    from open_deep_research.runtime import tool_executor
 
     outcomes = []
     monkeypatch.setattr(
-        tool_executor, "finish_tool_call",
+        BudgetManager, "settle_tool",
         lambda _run, call_id, status: outcomes.append((call_id, status)) or True,
     )
 
@@ -708,12 +698,11 @@ def test_cancelled_mcp_call_settles_the_admitted_charge(monkeypatch, memory_ledg
 def test_apify_calls_again_on_reentry_and_keeps_structured_status(
     monkeypatch, memory_ledger, actor_status,
 ):
-    from open_deep_research.runtime import tool_executor
 
     calls, outcomes = [], []
     name = "zen-studio--rednote-search-scraper"
     monkeypatch.setattr(
-        tool_executor, "finish_tool_call",
+        BudgetManager, "settle_tool",
         lambda _run, call_id, status: outcomes.append((call_id, status)) or True,
     )
 

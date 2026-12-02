@@ -5,11 +5,7 @@ import asyncio
 import pytest
 from langchain_core.messages import HumanMessage
 
-from open_deep_research.budget import (
-    ModelBudgetExceeded,
-    budget_capture,
-    capture_budget_usage,
-)
+from open_deep_research.budget import BudgetExceeded
 from open_deep_research.configuration import Configuration
 from open_deep_research.workflow import get_workflow, intake
 from open_deep_research.workflow.execution import failure_kind
@@ -59,7 +55,7 @@ def test_backend_selection_rejects_retired_in_process_factory():
 @pytest.mark.parametrize(
     "error,kind",
     [
-        (ModelBudgetExceeded(), "budget_exhausted"),
+        (BudgetExceeded(), "budget_exhausted"),
         (TimeoutError(), "timeout"),
         (asyncio.CancelledError(), "cancelled"),
     ],
@@ -68,19 +64,17 @@ def test_failure_kinds(error, kind):
     assert failure_kind(error) == kind
 
 
-def test_failed_planner_preserves_its_nested_capture(monkeypatch):
+def test_planner_propagates_generation_failure(monkeypatch):
     async def run():
         calls = []
 
         async def invoke(model_name, prompt, *args, **kwargs):
             calls.append("planner")
-            capture_budget_usage({"model_calls": 1, "input_tokens": 9})
             raise RuntimeError("planner failed")
 
         monkeypatch.setattr(intake, "generate_structured", invoke)
-        with budget_capture() as usage, pytest.raises(RuntimeError, match="planner failed"):
-            await intake.plan_research(initial()["messages"], config(), {})
+        with pytest.raises(RuntimeError, match="planner failed"):
+            await intake.plan_research(initial()["messages"], config())
         assert calls == ["planner"]
-        assert usage["model_calls"] == 1 and usage["input_tokens"] == 9
 
     asyncio.run(run())

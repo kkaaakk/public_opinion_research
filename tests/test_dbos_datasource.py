@@ -34,10 +34,6 @@ def stage_scope(run_id, name="plan_research", generation=0):
         name,
         generation,
         Configuration(),
-        {},
-        True,
-        None,
-        1,
     )
 
 
@@ -127,7 +123,7 @@ def test_stage_transaction_commits_events_and_checkpoint_together(native_databas
             commit_stage,
             scope,
             "completed",
-            result={"report": "# report"},
+            report="# report",
         )
 
     async def drive():

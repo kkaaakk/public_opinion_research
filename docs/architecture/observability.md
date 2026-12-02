@@ -8,7 +8,7 @@ or resource release. See the [implementation audit](../audits/langfuse-otel.md).
 | --- | --- |
 | Native execution / retries / elapsed time / errors | DBOS Workflow/Step journal; root Workflow ID equals public Run ID |
 | Role invocation | Role stage ID plus SDK Harness `invocation_id`, role and round |
-| Model usage | Actual SDK response/provider usage, plus captured single-call business-service attempts |
+| Model usage | Actual SDK/provider usage for admitted Run model attempts |
 | Tool calls | The physical ledger records admission, search and terminal status. SDK Harness observations correlate role, invocation and SDK call ID. |
 | Evidence | Run, role, task and tool call IDs link sources and findings. |
 | Public progress | DBOS Durable Stream seq, generation and Run ID; SSE is a read projection |
@@ -23,13 +23,14 @@ uploader is replaced; only OpenInference creates SDK spans. No trace store, quer
 API, execution table, scheduler or new frontend waterfall is added.
 
 `budget.py` applies budget policy and aggregates physical use from
-`por_domain.model_attempts`. SDK Runtime captures SDK usage, and the bounded
-Tool/report services record their model attempts and usage. Provider
-usage gaps are marked as incomplete. Context admission uses estimates of prompt
-size. Request redelivery and SSE replay do not create new model attempts.
+`por_domain.model_attempts`. Agent and bounded service calls share one model
+admission and settlement path. `por_domain.run_budget` owns current Run totals.
+Incomplete provider usage remains visible, including attempts interrupted after
+admission. Context limits use prompt and schema estimates. Model admission uses
+settled provider tokens.
 
-Run and history detail show the same usage, including warnings, cache details,
-and tool counts. The SSE settlement frame carries the full usage for that
+Run and history detail show actual usage, call counts and available cache or
+reasoning details. Historical Runs can display archived warnings. The SSE settlement frame carries the full usage for that
 generation. Unconfirmed opaque effects project as `interrupted` and `unresolved`.
 The relay writes one `done` per generation and publishes the delivered cursor.
 Read the Run and its current-generation delivery receipt after SSE EOF.

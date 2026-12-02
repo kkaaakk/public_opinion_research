@@ -5,17 +5,16 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from budget_support import observe_model_usage
 from pydantic import ValidationError
 from sdk_model_support import Reply, install_sequence, run_report_model
 from starlette.requests import Request
-
-from open_deep_research.budget import budget_capture
 
 
 @pytest.mark.parametrize("input_tokens,output_tokens", [(11, 7), (0, 0)])
 def test_final_report_records_actual_usage(monkeypatch, input_tokens, output_tokens):
     requests = install_sequence(monkeypatch, Reply("# Report\nScope.\n\n## Evidence\nRecorded evidence.", input_tokens, output_tokens))
-    with budget_capture() as usage:
+    with observe_model_usage() as usage:
         result = asyncio.run(run_report_model())
     assert "Recorded evidence" in result.final_output
     assert usage["model_calls"] == len(requests) == 1

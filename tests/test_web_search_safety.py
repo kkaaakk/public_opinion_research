@@ -9,7 +9,7 @@ from dbos import error as dbos_error
 from sdk_model_support import install_sequence
 from sqlalchemy.exc import SQLAlchemyError
 
-from open_deep_research.budget import ModelBudgetExceeded
+from open_deep_research.budget import BudgetExceeded
 from open_deep_research.search import tavily
 from open_deep_research.state import Summary
 from open_deep_research.workflow.execution import ExecutionControlError
@@ -93,7 +93,7 @@ def test_next_summary_starts_only_after_the_previous_settles(monkeypatch):
         events.append(("begin", prompt))
         await asyncio.sleep(0)
         events.append(("settle", prompt))
-        return Summary(summary="model summary", key_excerpts="excerpt"), {}
+        return Summary(summary="model summary", key_excerpts="excerpt")
 
     monkeypatch.setattr(tavily, "generate_structured", fake_budget_invoke)
 
@@ -149,7 +149,7 @@ def test_failed_summary_bounds_raw_fallback_without_hiding_the_failure(monkeypat
 @pytest.mark.parametrize(
     "error",
     [
-        ModelBudgetExceeded("token bill is unsettled"),
+        BudgetExceeded("token bill is unsettled"),
         ExecutionControlError("execution control failed"),
         SQLAlchemyError("connection pool unavailable"),
         dbos_error.DBOSWorkflowCancelledError("workflow cancelled"),

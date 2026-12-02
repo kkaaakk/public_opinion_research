@@ -5,9 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from contextvars import ContextVar
 from dataclasses import asdict, dataclass
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from agents import FunctionTool
@@ -16,24 +15,13 @@ from agents.tool_context import ToolContext
 from dbos import DBOS
 from dbos import error as dbos_error
 from langchain_core.runnables import RunnableConfig
-from sqlalchemy.exc import SQLAlchemyError
 
-from open_deep_research.budget import (
-    budget_capture,
-    budget_from_tool_calls,
-    budget_usage_with_reason,
-    can_spend_tool_call,
-)
-from open_deep_research.configuration import Configuration
+from open_deep_research.budget import BudgetManager, is_search_tool
 from open_deep_research.mcp.domain_filter import get_tool_domain
 from open_deep_research.runtime.sdk_context import SpecialistSettlement
 from open_deep_research.tools import tool_result_text
-from open_deep_research.web.run_data import digest
 from open_deep_research.workflow.execution import (
-    ExecutionControlError,
-    admit_tool_call,
     finish_owned,
-    finish_tool_call,
     is_cancellation,
     is_execution_control_failure,
     owned_io,
@@ -46,10 +34,7 @@ if TYPE_CHECKING:
         ObservedToolResult,
         SDKContextHarness,
     )
-    from open_deep_research.runtime.sdk_runtime import RunBudget
     from open_deep_research.tools import BusinessTool
-
-tool_usage: ContextVar[dict | None] = ContextVar("tool_usage", default=None)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -120,18 +105,14 @@ class ToolExecutor:
         self,
         role: str,
         allowed_domains: frozenset[str],
-        config: Configuration,
         runtime_config: RunnableConfig,
-        budget: RunBudget,
         tools: dict[str, BusinessTool],
         *,
         coordination: bool = False,
     ):
         self.role = role
         self.allowed_domains = allowed_domains
-        self.config = config
         self.runtime_config = runtime_config
-        self.budget = budget
         self.tools = tools
         self.coordination = coordination
         self.attempt_id = None if coordination else uuid4().hex
@@ -199,39 +180,19 @@ class ToolExecutor:
         async def invoke_step():
             nonlocal executed
             executed = True
-            local: dict[str, Any] = {}
-            token = tool_usage.set(local)
-            try:
-                await self._perform(call)
-            except BaseException as exc:
-                if call.previous is None:
-                    exc.budget_usage = local
-                raise
-            finally:
-                tool_usage.reset(token)
-            return {
-                "record": asdict(call.harness.results[call.record.tool_call_id]),
-                "budget": local,
-            }
+            await self._perform(call)
+            return asdict(call.harness.results[call.record.tool_call_id])
 
         try:
-            saved = await DBOS.run_step_async(
+            record = await DBOS.run_step_async(
                 {"name": "por.manager_tool", "preemptible": True}, invoke_step
             )
         except BaseException as exc:
-            # Live execution already applied the local delta. Only a replay of
-            # the owning call has to restore it from the error receipt.
             if not executed and call.previous is None:
-                self.budget.add(getattr(exc, "budget_usage", {}))
-                # This Step never reached ``_perform``, so the tool body did not
-                # run or spend an allowance. Close its observation because the
-                # SDK cancelled the invocation before it could start.
                 call.harness.close_unexecuted(call.record, type(exc).__name__)
             raise
         if not executed:
-            call.harness.restore_tool(saved["record"])
-            self.budget.add(saved["budget"])
-        record = saved["record"]
+            call.harness.restore_tool(record)
         return record["model_output"] or tool_result_text(record["observation"])
 
     async def _perform(self, call: _Invocation) -> Any:
@@ -242,7 +203,8 @@ class ToolExecutor:
         # From here on the call may reach the tool body, so settlement must not
         # close its record as never executed even if this coroutine is killed.
         harness.mark_executing(record.tool_call_id)
-        admitted = False
+        call_id = None
+        scope = stage_context.get()
         internal = False
         cancelled_while_running = None
         try:
@@ -252,15 +214,22 @@ class ToolExecutor:
                 )
                 raise asyncio.CancelledError()
             try:
-                internal = self._authorize(record.tool_name).internal
-                scope = None
-                if not self.coordination or internal:
-                    cancellation = await self._admit(record, internal=internal)
-                    admitted = True
+                declaration = self._authorize(record.tool_name)
+                internal = declaration.internal
+                if internal and self._internal_calls[record.tool_call_id] >= 32:
+                    raise _ToolRejected("Too many memory tool calls in this Agent invocation.")
+                if scope is not None and (not self.coordination or internal):
+                    call_id, cancellation = await owned_io(
+                        BudgetManager.admit_tool,
+                        scope,
+                        DBOS.workflow_id,
+                        DBOS.executor_id,
+                        record.tool_name,
+                        search=is_search_tool(record.tool_name, declaration),
+                        internal=internal,
+                    )
                     if cancellation is not None:
                         raise cancellation
-                    scope = stage_context.get()
-                if scope is not None:
                     metadata = {
                         "role": self.role,
                         "name": record.tool_name,
@@ -268,29 +237,16 @@ class ToolExecutor:
                         "invocation_id": record.sdk_run_id,
                     }
                     event_id = self.observation_call_id(record.tool_call_id)
-                    await scope.observe(
-                        "tool",
-                        dict(
-                            metadata,
-                            status="started",
-                            **budget_from_tool_calls([{"name": record.tool_name}], self.tools),
-                        ),
-                        call_id=event_id + ":started",
-                    )
-                with budget_capture() as captured:
-                    try:
-                        invoked = call.tool.on_invoke_tool(call.context, call.arguments)
-                        if call.drain_on_cancel:
-                            output, cancelled_while_running = await finish_owned(
-                                asyncio.ensure_future(invoked)
-                            )
-                        else:
-                            output = await invoked
-                    finally:
-                        self.budget.add(captured)
+                    await scope.observe("tool", dict(metadata, status="started"),
+                                        call_id=event_id + ":started")
+                invoked = call.tool.on_invoke_tool(call.context, call.arguments)
+                if call.drain_on_cancel:
+                    output, cancelled_while_running = await finish_owned(asyncio.ensure_future(invoked))
+                else:
+                    output = await invoked
                 if not isinstance(output, SpecialistSettlement):
                     output = _result_text(record.tool_name, output)
-                    if scope is not None:
+                    if call_id is not None:
                         await scope.observe(
                             "tool", dict(metadata, status="returned"),
                             call_id=event_id + ":returned",
@@ -354,8 +310,8 @@ class ToolExecutor:
             return output
         finally:
             # Only an admitted call has a ledger row to settle.
-            if admitted:
-                await self._settle_call(record)
+            if call_id is not None:
+                await self._settle_call(scope.run_id, call_id, record.status)
 
     def _authorize(self, name: str) -> BusinessTool:
         # Registration filters each role's tools; re-read the current domain at
@@ -367,83 +323,21 @@ class ToolExecutor:
             )
         return tool
 
-    def _skip(self, name: str) -> NoReturn:
-        reason = f"Budget guard skipped {name}: tool or search budget exhausted."
-        self.budget.add(budget_usage_with_reason(reason))
-        raise _ToolRejected(reason)
-
-    async def _admit(
-        self, record: ObservedToolResult, *, internal: bool = False
-    ) -> asyncio.CancelledError | None:
-        """Charge and record one logical call before its arguments are validated."""
-        name = record.tool_name
-        increment = budget_from_tool_calls([{"name": name}], self.tools)
-        scope = stage_context.get()
-        cancellation = None
-        if internal and self._internal_calls[record.tool_call_id] >= 32:
-            raise _ToolRejected("Too many memory tool calls in this Agent invocation.")
-        if scope is None:
-            if not internal and not can_spend_tool_call(self.config, self.budget.projected(), increment):
-                self._skip(name)
-        else:
-            # Every admitted call is recorded, whether or not budget enforcement
-            # is on. Concurrent Producers share the Run's State snapshot, so only
-            # this atomic Run-level admission can enforce the configured ceiling.
-            try:
-                outcome, cancellation = await owned_io(
-                    admit_tool_call,
-                    self.config,
-                    scope.run_id,
-                    DBOS.workflow_id,
-                    DBOS.executor_id,
-                    self.ledger_id(record.tool_call_id),
-                    name,
-                    increment["search_calls"] > 0,
-                    generation=scope.generation,
-                    **({"internal": True} if internal else {}),
-                )
-            except SQLAlchemyError as exc:
-                raise ExecutionControlError(
-                    "Tool admission storage unavailable"
-                ) from exc
-            if outcome == "rejected":
-                if cancellation is not None:
-                    raise cancellation
-                self._skip(name)
-            if outcome == "duplicate":
-                return cancellation
-        if not internal:
-            self.budget.add(increment)
-        return cancellation
-
-    def ledger_id(self, call_id: str) -> str:
-        # Count each actual specialist attempt. SDK call IDs only deduplicate
-        # callbacks within that attempt.
-        namespace = self.attempt_id or DBOS.step_id
-        return digest((DBOS.workflow_id, namespace, call_id))
-
     def observation_call_id(self, call_id: str) -> str:
         return (
             f"{self.attempt_id}:{call_id}" if self.attempt_id is not None else call_id
         )
 
-    async def _settle_call(self, record: ObservedToolResult) -> None:
-        """Persist the ledger outcome; a bookkeeping error never masks the tool.
-
-        The committed Manager Tool result stays authoritative.
-        """
-        scope = stage_context.get()
-        status = LEDGER_STATUS.get(record.status)
-        if scope is None or status is None:
+    async def _settle_call(self, run_id, call_id, outcome) -> None:
+        """Persist the ledger outcome without masking the tool's result."""
+        status = LEDGER_STATUS.get(outcome)
+        if status is None:
             return
         try:
             recorded, cancellation = await owned_io(
-                finish_tool_call,
-                scope.run_id,
-                self.ledger_id(record.tool_call_id),
-                status,
+                BudgetManager.settle_tool, run_id, call_id, status
             )
-        except Exception:  # noqa: BLE001 - the journal owns the tool outcome
+        except Exception:  # The journal owns the tool outcome.
             LOGGER.warning("Could not record tool call outcome.", exc_info=True)
             return
         if not recorded:

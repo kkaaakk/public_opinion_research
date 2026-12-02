@@ -1,5 +1,6 @@
 """Keep each native Agent Tool invocation's resources local to that call."""
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import replace
 
@@ -9,13 +10,6 @@ from agents.tool_context import ToolContext
 from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, ValidationError
 
-from open_deep_research.budget import (
-    REPORT_AUDIT_RESERVE,
-    RESEARCH_RESERVE,
-    DeliveryReserveReached,
-    ModelBudgetExceeded,
-    budget_capture,
-)
 from open_deep_research.configuration import Configuration
 from open_deep_research.ids import stable_id
 from open_deep_research.llm.generation import ModelOutputError
@@ -85,6 +79,7 @@ def specialist_tool(
     """Wrap native structured input and full output in the existing Tool Step."""
     catalog = {tool.name: tool for tool in declarations}
     is_report = role == "report_agent"
+
     def native_tool(*, session=None, assignment_text=None, extract=_final_output):
         return agent.as_tool(
             role,
@@ -116,16 +111,8 @@ def specialist_tool(
         if ((config.memory.session_enabled or config.memory.working_memory_enabled)
                 and parent.harness.first_tool_calls.get(role, context.tool_call_id) != context.tool_call_id):
             raise _ToolRejected(f"Combine same-turn assignments into one call to {role}.")
-        budget = parent.tool_executor.budget
-        prompt_error = None
-        try:
-            instruction, review, output_limit = assignment(params, budget.projected())
-        except ModelBudgetExceeded as exc:
-            prompt_error = str(exc)
-        if prompt_error is not None:
-            raise _ToolRejected(prompt_error)
-
-        executor = ToolExecutor(role, domains, config, runtime_config, budget, catalog)
+        instruction, review, output_limit = assignment(params)
+        executor = ToolExecutor(role, domains, runtime_config, catalog)
         harness = SDKContextHarness(
             role=role,
             task_id=context.tool_call_id,
@@ -143,12 +130,10 @@ def specialist_tool(
             else None
         )
         if child_scope is not None:
-            child_scope.reserve_report = (
-                REPORT_AUDIT_RESERVE if is_report else RESEARCH_RESERVE
-            )
             child_scope.max_model_output_tokens = output_limit
+            child_scope.owner_task = asyncio.current_task()
         token = stage_context.set(child_scope)
-        output = rejection = artifact = None
+        artifact = None
 
         async def extract(result):
             nonlocal artifact
@@ -158,46 +143,32 @@ def specialist_tool(
                 complete, harness, catalog,
             )
             return receipt
-        with budget_capture() as usage:
-            try:
-                async with (
-                    stage_timeout(config.workflow_step_timeout_seconds),
-                    harness.invocation(),
-                ):
-                    await harness.load_session(parent.harness)
-                    native = native_tool(
-                        session=harness.session,
-                        assignment_text=instruction if harness.session is not None else None,
-                        extract=extract,
-                    )
-                    output = await native.on_invoke_tool(context, arguments)
-            except Exception as exc:
-                control = persisted_control_error(exc)
-                if child_scope is not None and child_scope.unsettled:
-                    raise
-                if isinstance(exc, _ToolRejected):
-                    rejection = str(exc)
-                elif isinstance(control, DeliveryReserveReached):
-                    rejection = str(control)
-                elif control is None and isinstance(
-                    exc, (ModelOutputError, ModelBehaviorError, MaxTurnsExceeded)
-                ):
-                    rejection = (
-                        f"{role} did not produce a valid result ({type(exc).__name__})."
-                    )
-                else:
-                    if child_scope is not None:
-                        (control or exc).model_reserve = child_scope.reserve_report
-                    raise
-            finally:
-                if child_scope is not None and child_scope.unsettled:
-                    scope.unsettled = True
-                stage_context.reset(token)
-                context.context = parent
-                budget.add(usage)
+        try:
+            async with (
+                stage_timeout(config.workflow_step_timeout_seconds),
+                harness.invocation(),
+            ):
+                await harness.load_session(parent.harness)
+                native = native_tool(
+                    session=harness.session,
+                    assignment_text=instruction if harness.session is not None else None,
+                    extract=extract,
+                )
+                output = await native.on_invoke_tool(context, arguments)
+        except (ModelOutputError, ModelBehaviorError, MaxTurnsExceeded) as exc:
+            if persisted_control_error(exc) is not None or (
+                child_scope is not None and child_scope.unsettled
+            ):
+                raise
+            raise _ToolRejected(
+                f"{role} did not produce a valid result ({type(exc).__name__})."
+            ) from None
+        finally:
+            if child_scope is not None and child_scope.unsettled:
+                scope.unsettled = True
+            stage_context.reset(token)
+            context.context = parent
 
-        if rejection is not None:
-            raise _ToolRejected(rejection)
         if artifact is None or not isinstance(output, str):
             raise _ToolRejected(f"{role} did not complete.")
         harness.sync_progress()

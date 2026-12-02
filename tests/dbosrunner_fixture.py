@@ -84,10 +84,12 @@ async def producer():
         from sdk_model_support import Reply, install_inference
         from test_sdk_runtime import _runtime
 
-        from open_deep_research.budget import ModelBudgetExceeded
+        from open_deep_research.budget import BudgetExceeded, BudgetManager
         from open_deep_research.configuration import Configuration
         from open_deep_research.llm.generation import generate_text
         from open_deep_research.runtime.sdk_context import SDKContextHarness
+        from open_deep_research.workflow.dbos_config import domain_engine
+        from open_deep_research.workflow.execution import StageContext, stage_context
 
         original = SDKContextHarness.filter_model_input
 
@@ -101,29 +103,27 @@ async def producer():
         patch = pytest.MonkeyPatch()
         install_inference(patch, lambda request: Reply("context", 1, 1))
         patch.setattr(SDKContextHarness, "filter_model_input", context_calls)
+        cfg = Configuration(budget_enabled=True, max_model_calls=2)
+        scope = StageContext(DBOS.workflow_id, "producer-context", "producer", 0, cfg)
+        token = stage_context.set(scope)
         try:
             runtime = _runtime(
-                config=Configuration(
-                    budget_enabled=True, max_model_calls=7
-                ),
-                initial_budget={"model_calls": 2},
+                config=cfg,
                 model=ScriptedModel([[assistant_message("must not execute")]]),
                 tools=[],
             )
-            with pytest.raises(ModelBudgetExceeded) as denied:
+            with pytest.raises(BudgetExceeded, match="model_calls"):
                 await runtime.run("bounded research")
-            expected = (
-                "ModelBudgetExceeded" if (directory / "released").exists()
-                else "Nested model budget exhausted; final report reserve retained."
-            )
-            assert str(denied.value) == expected
             assert not runtime.model.calls
             await gate("budget")
+            with domain_engine().connect() as db:
+                usage = BudgetManager.get_usage(db, scope.run_id)
             return {
-                "model_calls": runtime.budget.delta["model_calls"],
+                "model_calls": usage["model_calls"],
                 "settled": runtime.harness.last_settlement.succeeded,
             }
         finally:
+            stage_context.reset(token)
             patch.undo()
     result = await DBOSRunner.run(
         Agent(name="producer", model=Producer(), tools=[read]),
