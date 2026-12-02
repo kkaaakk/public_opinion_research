@@ -62,6 +62,7 @@ from open_deep_research.workflow.dbos_config import (
     FINALIZE,
     MANAGER_JOURNAL_VERSIONS,
     REPORT_AGENT_JOURNAL_VERSIONS,
+    RUN_BUDGET_VERSIONS,
     SDK_VERSION,
     SETTLEMENT_GRACE_SECONDS,
     VERSION,
@@ -683,7 +684,7 @@ class RunClient:
             generation = retry_generation(db, run_id)
             historical_unsettled = False
             pending_usage = False
-            if version == VERSION:
+            if version in RUN_BUDGET_VERSIONS:
                 usage = BudgetManager.get_usage(db, run_id)
                 complete = usage["usage_complete"]
             elif version in DOMAIN_LEDGER_VERSIONS:
@@ -768,7 +769,7 @@ class RunClient:
             outcome = self.client.retrieve_workflow(run_id).get_result()
             if isinstance(outcome, dict):
                 view["report"] = outcome.get("report", {}).get("final", "")
-        if version != VERSION:
+        if version not in RUN_BUDGET_VERSIONS:
             notes = view.pop("stage_usage")
             if version in DOMAIN_LEDGER_VERSIONS:
                 notes = {key: notes[key] for key in BUDGET_LIST_FIELDS if key in notes}

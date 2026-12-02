@@ -16,7 +16,7 @@ from open_deep_research.web.run_data import (
 from open_deep_research.workflow.dbos_config import (
     MANAGER_JOURNAL_VERSIONS,
     REPORT_AGENT_JOURNAL_VERSIONS,
-    VERSION,
+    RUN_BUDGET_VERSIONS,
 )
 
 _HISTORICAL_ANALYSIS_ROLES = ("risk_assessment", "response_strategy")
@@ -169,7 +169,7 @@ def stage_results(client, run_id, version):
             )
         )
     result = {}
-    if version != VERSION:
+    if version not in RUN_BUDGET_VERSIONS:
         usage = {}
         for _, notes in stages:
             usage = merge_budget_usage(usage, notes)

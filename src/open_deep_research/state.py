@@ -51,6 +51,7 @@ class ResearchArtifact(BaseModel):
     task: str
     result: ResearchResult
     evidence_collected: bool
+    tool_refs: list[str] = Field(default_factory=list)
 
 
 class ResearchReview(BaseModel):

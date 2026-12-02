@@ -1,6 +1,6 @@
 # DBOS 部署、数据库和恢复
 
-当前应用版本为 `por-manager-v5`，由 `workflow/dbos_config.py:VERSION` 固定，并同时用于入队与 Executor 配置。SDK Runtime 版本为 `sdk-manager-v5`。新环境使用 `--initialize-only`，旧环境先盘点并排空。 [执行架构](agent-loop.md) · [可靠性验收](../audits/dbos-architecture-closeout.md#故障验收清单)
+当前应用版本为 `por-manager-v6`，由 `workflow/dbos_config.py:VERSION` 固定，并同时用于入队与 Executor 配置。SDK Runtime 版本为 `sdk-manager-v6`。新环境使用 `--initialize-only`，旧环境先盘点并排空。 [执行架构](agent-loop.md) · [可靠性验收](../audits/dbos-architecture-closeout.md#故障验收清单)
 
 ## Local setup
 
@@ -70,14 +70,14 @@ PostgreSQL/DBOS。Web 准入可接受本次 Run 的 RAG 开关，模型、预算
 | `por_domain.run_budget` | `run_id` 主键及请求外键，`model_calls`、`tool_calls`、`search_calls`、`input_tokens`、`output_tokens`、`total_tokens`、`cache_read_tokens`、`cache_creation_tokens`、`reasoning_tokens`、`models_with_usage`、`updated_at` | 当前 Run 的预算汇总。新 Run 在同一事务写入请求、零值预算行及三个原生入队记录。 `models_with_usage` 计数完整用量结算，等于 `model_calls` 时用量完整。 |
 | `por_domain.model_attempts` | `(run_id, id)` 主键，`stage_id`、`status`、可空 `usage` | 每次物理准入生成新的 ID。状态从 `admitted` 结算为 `returned`、`failed` 或 `cancelled`，用量缺失以 `usage_complete=false` 标记。历史行的状态可为空。 |
 | `por_domain.tool_calls` | `(run_id, id)` 主键，`name`、`search`、`internal`、`status` | 一次经准入的工具调用一条明细，状态从 `admitted` 结算为 `returned`、`failed` 或 `cancelled`。内部记忆调用有明细。Manager 的专业 Agent Tool 由原生 Step 记录。 |
-| `por_domain.agent_memory` | `(run_id, role, ref)` 主键，`value` 为 JSONB，记录 `updated_at` | 存放版本化的角色进度、Session 批次、摘要和原始工具结果。当前记忆由已提交的 Journal 引用决定。 |
+| `por_domain.agent_memory` | `(run_id, role, ref)` 主键，`value` 为 JSONB，记录 `updated_at` | v6 写入工具原文、完整研究成果和报告候选。查询可见性由本次调用的执行记录和 Manager 已接受成果决定。 |
 
 | 其他存储 | 所有权与可读内容 |
 | --- | --- |
 | PostgreSQL `por_dbos` | DBOS 维护原生 Workflow 状态、队列、输入输出、Step 结果、消息、Events 与 Streams。`workflow_status`、`operation_outputs` 等表由库管理。应用执行写入使用原生 API，运维按 API 查询和恢复。 |
 | PostgreSQL `por_archive_native_recovery` | 已迁移的 RunFacts 安装保留历史产物和计费用量。`web/run_data.py:legacy_projection` 只读历史结果和用量下限。 |
 
-安装器在单一事务内创建 `run_budget`、补齐调用明细列并移除 `model_attempts.reservation`。变更前盘点未排空的旧版 Journal。更早的 v3 结构同时移除 `por_domain.operations` 及 `requests.reconciliation`。升级保留实际 Usage、历史报告及调用记录，可重复执行。旧 Run 继续用对应的调用明细或归档读取。
+v6 复用 v5 的业务表及复合主键，保留既有数据。v5 和 v6 的历史用量均直接读取 `run_budget`。此前采用物理明细的版本继续汇总旧明细，早期归档由原有只读投影提供。
 
 ## 历史查询与数据保留
 
@@ -89,17 +89,17 @@ PostgreSQL/DBOS。Web 准入可接受本次 Run 的 RAG 开关，模型、预算
 
 ## 应用版本切换
 
-`por-manager-v5` 只执行同版 Journal。`por-manager-v4` 及更早的 Journal 使用对应发行版和插件目录完成控制、恢复与终态交付。终态历史通过 Run API 读取旧版原生结果、Stream 和保留的业务用量。
+`por-manager-v6` 只执行同版 Journal。v5 及更早的 Journal 使用对应发行版和插件目录完成控制、恢复与终态交付。终态历史通过 Run API 读取旧版原生结果、Stream 和保留的业务用量。
 
 1. 停止旧版新 Run 准入。保留匹配版本的 API / Executor，处理排队、运行、人工等待及已接受的重试与取消。
 2. 用 `--migration-check` 盘点旧版根 Workflow、子 Workflow、Finalizer 与 relay。已交付失败且明确放弃重试的旧 Run，可以用匹配发行版取消它的闲置 relay，保留已提交的 Stream。确认旧进程退出并备份同一时间点的 `por_dbos` 和 `por_domain`。
-3. 尚有 `por_domain.units` 的 RunFacts 安装先用支持 `--migrate-domain` 的旧发行版完成原归档流程。已升级到历史归档 schema、v3 或 v4 的安装，用新版本执行 `--initialize-only`。它检查旧版活动或仍需处理的 Journal，然后在同一事务内安装预算汇总和模型状态列，清理退役的预留字段及适用的更早字段。新装直接建立现行 schema。 [旧版归档流程](../audits/dbos-domain-simplification.md)
+3. 尚有 `por_domain.units` 的 RunFacts 安装先用支持 `--migrate-domain` 的旧发行版完成原归档流程。用 v6 执行 `--initialize-only` 校验旧 Journal 状态。v5 安装沿用现有表与记录，早期安装在同一事务内补齐预算汇总和模型状态列，并清理适用的退役字段。新装直接建立现行 schema。 [旧版归档流程](../audits/dbos-domain-simplification.md)
 4. 用同一新版本启动 Executor 和 API，核对就绪后开放新 Run。已交付的旧 Run 保持只读。需要再次研究时提交新请求及新键。
-5. 回滚时先停止 v5 准入。v5 接纳的任务由对应发行版和数据库完成。恢复旧服务时使用切换前成对备份的数据库及匹配发行版，v4 仍依赖已移除的模型预留列。
+5. 回滚时先停止 v6 准入。v6 接纳的任务由对应发行版和数据库完成。恢复旧服务时使用切换前成对备份的数据库及匹配发行版。
 
 ## 故障恢复和用户重试
 
-- 进程中断由 DBOS 依据同版 Journal 接手。已提交的 Manager 模型回复及专业工具结果直接重放。未提交的专业工具重新执行整个子 Agent，所有重新发起的物理调用分别计入本 Run 预算。已准入但未结算的模型次数保留，统计将用量标为不完整。
+- 进程中断由 DBOS 依据同版 Journal 接手。已提交的 Manager 输入窗口及压缩状态、模型回复和专业工具结果直接重放。未提交的专业工具重新从任务开始执行整个子 Agent，重新发起的物理调用分别计入本 Run 预算。已准入但未结算的模型次数保留，统计将用量标为不完整。
 - 用户从失败 Run 的当前状态提交新键。Finalizer 核对原完成时间，从根的失败位置 rewind，并沿用 owner 分区。Journal 前缀保留，切点后的工作重新执行。重试沿用原 `run_budget`。准入检查已知失败资源及确定会重跑的模型 Step。
 - 短时数据库故障会让控制与准入失败。API 可以在存储恢复后用原请求键查询确认。SSE 从最后完整游标再连接。切换期间的旧请求可凭原 Run ID 或已有提交键查询。
 - 取消经 Finalizer 送达原生 Workflow。Finalizer 等待该 Executor 清理在途工作，并使用现有 60 秒宽限期等待 Executor 退出。在宽限期内无法确认时终态可以为 `interrupted`。
@@ -130,7 +130,7 @@ uv run por report $runId --output .tmp/manager-acceptance.md
 
 Smoke 使用 `config.smoke.yaml`、Tavily、Public Signal 和 Report Agent。Manager 按证据决定补研，研究配置关闭 RAG 和插件。配置预算为 48 次模型、8 次外部工具、1 次搜索，输入和输出上限为 800,000 和 100,000 tokens，所有模型入口共享这些额度。页面摘要会消耗模型预算，使用窄主题控制成本。需要验证内部知识、并行取证和社媒时，在独立的正式验收环境使用 `config.yaml`，准备相应本地索引、插件和凭据。正式验收时核对引用、风险评估、响应方案、Review 的证据版本和最终审核的报告 ID。
 
-部署自定义 YAML 时改用 `manager_max_turns` 和 `specialist_max_turns`，移除 `budget_warning_ratio` 和旧预算预留字段。将旧的 `context_compaction_threshold_ratio` 和 `recent_raw_steps` 替换为 `memory.compact_threshold` 和 `memory.recent_model_turns`。`enabled_business_agents` 只列取证角色。Report Agent 固定装配。
+从 v5 升级自定义 YAML 时，移除 `memory.session_enabled`、`memory.working_memory_enabled` 和 `memory.offload_threshold`。工具输出使用 `memory.tool_result_max_chars` 和 `memory.tool_result_preview_chars`，L2 用 `memory.compact_threshold` 和 `memory.recent_model_turns`。`enabled_business_agents` 列出取证角色，Report Agent 固定装配。 [配置字段](../../README.md#run-内记忆)
 
 有只读数据库访问的验收者可核对根 Workflow 持久化的审核事实。输出只包含审核决定和证据版本。
 

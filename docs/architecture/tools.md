@@ -39,7 +39,7 @@ SDK 工具只公开 `query: str`。`rag_search_tool` 从 `ToolContext` 读取配
 - 调用 `RAGPipeline.query()`。
 - 返回带 SOURCE、CHUNK ID、METADATA、EXCERPT 和 Sources 列表的纯文本上下文。
 
-返回的带引用文本由 SDK 配对为工具输出。Harness 收集证据，并为报告服务生成消息投影。
+ToolExecutor 用完整返回判断证据和保存原文。SDK 配对其模型可见结果，包含全文或预览及原文引用。
 
 失败时不会抛出到 agent loop，而是返回：
 
@@ -82,7 +82,7 @@ Local RAG search failed: ...
 
 ### 2.4 Agent Loop 结束
 
-模型根据证据决定是否继续调用检索、RAG、Skill 或 MCP 工具。证据足够时输出原生最终成果，SDK Runner 结束循环。专业工具提取结构化成果并清算，将完整产物和模型可见摘要交给 Manager。
+模型根据证据决定是否继续调用检索、RAG、Skill 或 MCP 工具，并以原生最终输出结束 SDK Runner。专业工具校验成果、完成清算并保存全文。Manager 通过原生 Step 获得摘要和成果引用。
 
 `load_skill` 只返回研究方法，不计为外部检索能力；`has_external_research_tool()` 仅把它视为指导工具。
 
@@ -185,11 +185,22 @@ SDK 原生 MCP 声明提供服务方 Schema、协议状态和结构化结果。`
 ## 6. 业务 Agent 中的工具执行
 
 1. `ToolExecutor.invoke` 复检领域，通过 BudgetManager 原子登记实际工具调用，再调用 SDK 声明。SDK 校验 Python 工具参数、填充默认值并运行原函数。MCP 回调校验服务方 Schema 后发起 SDK 请求。
-2. Executor 记录工具状态和结果，将普通工具错误返回 SDK，并传播数据库、预算和取消等执行控制异常。同一 SDK 调用 ID 在一次实际尝试中复用结果。
+2. Executor 根据完整结果判断取证状态并执行 L1，再记录状态和模型可见结果。同一 SDK 调用 ID 在一次调用中复用结果。普通工具错误返回 SDK，数据库、预算和取消等执行控制异常继续传播。
 3. Manager 的 `Agent.as_tool()` 回调在 `por.manager_tool` 内启动独立的专业 Harness 和 Executor。SDK Runner 管理专业 Agent 的推理、并行工具调用和结构化成果。
-4. 专业 Step 提交完整产物、模型可见摘要和角色记忆引用。DBOS 重放该结果时恢复观察记录，已提交调用免于重复计费。Step 未提交时，整个专业 Agent 从第一轮重跑，新的物理调用分别准入。 [恢复边界](dbos-deployment.md#故障恢复和用户重试)
+4. 专业调用把完整成果写入 `agent_memory`，随后由父 Step 提交完整成果和模型可见回执。DBOS 重放后 Manager 通过同一接收逻辑重建已接受引用。Step 未提交时，整个专业 Agent 从第一轮重跑，新的物理调用分别准入。 [恢复边界](dbos-deployment.md#故障恢复和用户重试)
 
 Context Harness 在退出时关闭新准入，在宽限内等待已启动调用。已宣布但尚未执行的 SDK 调用结为取消。DBOS Finalizer 等待负责 Executor 的退出信号再交付取消终态。
+
+### L1 工具原文与成果查询
+
+有证据价值或超过 `memory.tool_result_max_chars` 的成功业务结果写入一条不可变原文。证据判断依据本地工具领域、工具名和完整结果。Tavily、RAG、企查查和实际社交数据集可提供证据。Actor 启动、状态、发现工具和 Skill 指令属于执行信息，大结果仍可引用。引用以 Run、角色、调用实例、SDK 工具调用 ID 和原文为输入生成。
+
+| 内部工具 | 输入与返回 | 可见性 |
+| --- | --- | --- |
+| `get_tool_result` | `result_ref`、`offset`、`limit`。默认每页 6,000 字符，最多 12,000。 | 当前调用成功保存的结果，或已接受成果公开且调用者有权查看的证据引用。 |
+| `get_research_result` | 成果 ID、`section=full/markdown`、`offset`。每页最多 12,000 字符，返回 `next_offset` 和 `total_chars`。 | Manager 接受的本 Run 成果，经角色授权后从 `agent_memory` 读取。 |
+
+两项查询沿用内部工具的明细记录和调用次数上限，免占业务工具和搜索额度。分页内容直接作为查询结果返回，原来的存储引用保持有效。
 
 ## 7. 业务工具与搜索准入
 

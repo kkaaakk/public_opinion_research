@@ -80,7 +80,7 @@ class ToolManager:
         configurable = Configuration.from_runnable_config(self.config)
         all_tools = _declared(await get_all_tools(self.config))
         if include_memory:
-            all_tools.extend(self.memory_tools(configurable))
+            all_tools.extend(self.memory_tools())
         local_tool_names = {tool.name for tool in all_tools}
         plugin_tools, _role_plugins = await load_plugin_tools(
             self.config,
@@ -116,19 +116,13 @@ class ToolManager:
         return selected
 
     @staticmethod
-    def memory_tools(configurable: Configuration) -> list[BusinessTool]:
+    def memory_tools() -> list[BusinessTool]:
         from open_deep_research.tools.memory import (
-            get_history,
-            get_research_progress,
             get_research_result,
             get_tool_result,
-            update_research_progress,
         )
 
-        tools = [get_research_result, get_history, get_tool_result]
-        if configurable.memory.working_memory_enabled:
-            tools.extend([get_research_progress, update_research_progress])
-        return tools
+        return [get_research_result, get_tool_result]
 
     @staticmethod
     def bind(tools: Iterable[BusinessTool]) -> list[FunctionTool]:

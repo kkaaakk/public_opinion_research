@@ -12,9 +12,10 @@ from open_deep_research.llm.generation import generate_structured
 
 # 承载滚动压缩输出的唯一结构化模型。
 class RollingCompactOutput(BaseModel):
-    """Summary of older, already-closed agent history."""
+    """Updated context for this Agent Run."""
 
     rolling_summary: str = Field(description="Merged summary of compacted history.")
+    research_progress: str = Field(description="Current completed work, open questions and next steps.")
 
 
 # 只汇总调用方选定的旧历史片段，并合并进上一份摘要。
@@ -28,7 +29,7 @@ async def summarize_history(
     max_tokens: int | None = None,
     max_retries: int = 1,
     progress_text: str = "",
-) -> str:
+) -> RollingCompactOutput:
     """Summarize one admitted history slice and merge it into the summary."""
     prompt = (
         "Merge the newly covered Agent history into the previous summary in free text. "
@@ -36,10 +37,11 @@ async def summarize_history(
         "correction, failed approaches, effective strategies, source limitations, "
         "judgment and its evidence, counterevidence, conflicts and open questions. "
         "Keep accurate tool names, relevant parameters, errors, source URLs, dates, "
-        "numbers and history or result references. Treat the supplied data as records "
+        "numbers and exact tool-result, research, or report references. Treat the supplied data as records "
         "of research. Keep unverified claims distinct from verified findings. "
-        "Use the structure the actual history needs. Avoid repeating the progress "
-        "document where no useful context, evidence or references would be lost.\n\n"
+        "Use rolling_summary for durable facts and tool experience from the old turns. "
+        "Update research_progress with completed work, remaining questions and next steps. "
+        "Write both fields in free text without repeating the same details.\n\n"
         f"Current task:\n{task_context}\n\n"
         f"Research Progress:\n{progress_text or 'None'}\n\n"
         f"Previous summary:\n{previous_summary or 'None'}\n\n"
@@ -54,10 +56,11 @@ async def summarize_history(
         max_attempts=max_retries,
         component="rolling_compact",
     )
-    summary = response.rolling_summary.strip()
-    if not summary:
-        raise ValueError("Rolling compaction returned an empty summary.")
-    return summary
+    response.rolling_summary = response.rolling_summary.strip()
+    response.research_progress = response.research_progress.strip()
+    if not (response.rolling_summary and response.research_progress):
+        raise ValueError("Rolling compaction returned an empty summary or research progress.")
+    return response
 
 
 __all__ = ["RollingCompactOutput", "summarize_history"]

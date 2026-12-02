@@ -58,9 +58,15 @@ def report_input(
     )
     if feedback and state.report is not None:
         base += (
-            f"\nPrevious candidate {state.report.id}:\n{state.report.markdown}"
-            f"\n\nManager's requested changes:\n{feedback}\n"
+            f"\nManager's requested changes:\n{feedback}\n\n"
+            f"Previous candidate {state.report.id}:\n{state.report.markdown}\n"
         )
+    result_ids = ", ".join(f"{item.role} {item.id}" for item in state.research_results.values())
+    base += (
+        f"\nAccepted evidence results: {result_ids or 'none'}.\n"
+        "Use get_research_result to page through evidence, citations and counterevidence "
+        "when the excerpts below do not cover the claim.\n\n"
+    )
     chunks = [
         f"## {artifact.role} · {artifact.id}\n"
         + artifact.model_dump_json(exclude={"id", "role"})
@@ -70,10 +76,6 @@ def report_input(
         cfg.final_report_model, cfg.context_capacity_tokens
     )
     fixed = estimate_text_tokens(base) + 1400
-    if cfg.memory.working_memory_enabled:
-        fixed += 1600
-    if cfg.memory.session_enabled and cfg.memory.compression_enabled:
-        fixed += cfg.rolling_compaction_model_max_tokens
     output = min(cfg.final_report_model_max_tokens, capacity - fixed - 256)
     input_limit = capacity - output
     if cfg.memory.compression_enabled:

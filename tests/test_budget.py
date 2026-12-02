@@ -360,13 +360,15 @@ def test_context_pressure_ratio_boundaries():
     assert context_pressure_ratio(1000, 1000) == pytest.approx(1.0)
 
 
-# 验证上下文压缩阈值范围合法。
-def test_configuration_validates_pressure_ordering():
+# 验证模型输入阈值和工具结果长度使用各自的配置。
+def test_configuration_validates_memory_limits():
     configurable = Configuration(memory={"compact_threshold": 0.75})
     assert configurable.memory.compact_threshold == 0.75
 
-    with pytest.raises(ValueError):
-        Configuration(memory={"offload_threshold": 0.8, "compact_threshold": 0.75})
+    with pytest.raises(ValueError, match="compact_threshold"):
+        Configuration(memory={"compact_threshold": 1})
+    with pytest.raises(ValueError, match="tool_result_preview_chars"):
+        Configuration(memory={"tool_result_max_chars": 1000, "tool_result_preview_chars": 1000})
 
 
 
