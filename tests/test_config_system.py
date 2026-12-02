@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
@@ -573,8 +574,8 @@ class FakeClient:
         self.approved.append((version, decision, brief_md, kwargs))
         return dict(self.run, status="running")
 
-    def clarify(self, run_id, owner, version, answers, skip=False):
-        self.clarified.append((version, answers, skip))
+    def clarify(self, run_id, owner, version, answers, skip=False, *, key):
+        self.clarified.append((version, answers, skip, key))
         return dict(self.run, status="running")
 
     def retry(self, run_id, owner, key, state_version):
@@ -654,6 +655,9 @@ def test_cli_approve_clarify_report_and_retry(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(cli, "_client", lambda: client)
     assert cli.main(["approve", "run-1"]) == 0
     assert client.approved[-1][:2] == ("v1", "approve")
+    approved_key = client.approved[-1][3]["key"]
+    assert UUID(approved_key).version == 4
+    assert f"Idempotency-Key: {approved_key}\nInteraction version: v1" in capsys.readouterr().out
 
     client.run = dict(
         client.run,
@@ -666,7 +670,10 @@ def test_cli_approve_clarify_report_and_retry(monkeypatch, tmp_path, capsys):
     assert (
         cli.main(["clarify", "run-1", "--answers", '{"brand": "Brand A"}']) == 0
     )
-    assert client.clarified[-1] == ("c1", {"brand": "Brand A"}, False)
+    version, answers, skip, clarified_key = client.clarified[-1]
+    assert (version, answers, skip) == ("c1", {"brand": "Brand A"}, False)
+    assert UUID(clarified_key).version == 4 and clarified_key != approved_key
+    assert f"Idempotency-Key: {clarified_key}\nInteraction version: c1" in capsys.readouterr().out
 
     client.run = dict(
         client.run,
@@ -680,6 +687,52 @@ def test_cli_approve_clarify_report_and_retry(monkeypatch, tmp_path, capsys):
     assert cli.main(["retry", "run-1", "--key", "retry-key"]) == 0
     assert client.retried[-1] == ("retry-key", 7)
     capsys.readouterr()
+
+
+def test_cli_lost_edit_ack_preserves_request_key_and_version(monkeypatch, tmp_path, capsys):
+    from sqlalchemy.exc import OperationalError
+
+    client = FakeClient()
+    send = client.approve
+
+    def lose_ack(*args, **kwargs):
+        send(*args, **kwargs)
+        raise OperationalError("send", None, RuntimeError("Lost acknowledgement"))
+
+    monkeypatch.setattr(cli, "_client", lambda: client)
+    monkeypatch.setattr(client, "approve", lose_ack)
+    file = tmp_path / "brief.md"
+    file.write_text("# Edited\n\n## Scope\n\nVerify the issue.", encoding="utf-8")
+    command = ["approve", "run-1", "--decision", "edit", "--brief-file", str(file)]
+    assert cli.main(command) == 1
+    key = client.approved[0][3]["key"]
+    assert f"Idempotency-Key: {key}\nInteraction version: v1" in capsys.readouterr().out
+
+    monkeypatch.setattr(client, "approve", send)
+    client.run["plan"] = dict(client.run["plan"], version="v2", revision=2)
+    assert cli.main(command + ["--key", key]) == 2
+    assert len(client.approved) == 1
+    assert "--version is required" in capsys.readouterr().err
+    assert cli.main(command + ["--key", key, "--version", "v1"]) == 0
+    assert client.approved[0] == client.approved[1]
+    output = capsys.readouterr().out
+    assert "edit submitted" in output and "saved as revision" not in output
+
+
+def test_cli_clarification_resend_uses_original_challenge(monkeypatch, capsys):
+    client = FakeClient()
+    client.run = dict(client.run, status="awaiting_clarification", clarification={"version": "c1"})
+    monkeypatch.setattr(cli, "_client", lambda: client)
+    command = ["clarify", "run-1", "--skip", "--key", "skip-key"]
+    assert cli.main(command) == 2
+    assert not client.clarified
+    assert cli.main(command + ["--version", "c1"]) == 0
+    assert cli.main(command + ["--version", "c1"]) == 0
+    assert client.clarified == [("c1", {}, True, "skip-key")] * 2
+    client.run["clarification"]["version"] = "c2"
+    assert cli.main(command + ["--version", "c1"]) == 1
+    assert "Interaction version changed" in capsys.readouterr().err
+    assert len(client.clarified) == 2
 
 
 def test_cli_rejects_configuration_overrides():

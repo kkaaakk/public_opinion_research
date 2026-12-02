@@ -314,20 +314,12 @@ class Approval(BaseModel):
 @router.post(
     "/{run_id}/approval",
     response_model=contracts.RunSnapshot,
-    openapi_extra={
-        "parameters": [
-            IDEMPOTENCY_HEADER
-            | {
-                "required": False,
-                "description": "Required for revise.",
-            }
-        ]
-    },
+    openapi_extra=IDEMPOTENT,
 )
 def approve(run_id: str, body: Approval, raw: Request) -> JSONResponse:
     """Submit a version-bound decision and return the current Run snapshot."""
     owner = trusted_owner(raw)
-    key = _key(raw) if body.decision == "revise" else raw.headers.get("idempotency-key")
+    key = _key(raw)
     return JSONResponse(
         public_run(
             _call(
@@ -487,14 +479,20 @@ class ClarificationAnswer(BaseModel):
     answers: dict[str, str | list[str]] = Field(default_factory=dict, max_length=4)
 
 
-@router.post("/{run_id}/clarification", response_model=contracts.RunSnapshot)
+@router.post(
+    "/{run_id}/clarification",
+    response_model=contracts.RunSnapshot,
+    openapi_extra=IDEMPOTENT,
+)
 def clarify(run_id: str, body: ClarificationAnswer, raw: Request) -> JSONResponse:
     """Continue this same Run using a durable, version-bound answer or explicit skip."""
     owner = trusted_owner(raw)
+    key = _key(raw)
     return JSONResponse(
         public_run(
             _call(
-                _store().clarify, run_id, owner, body.version, body.answers, body.skip
+                _store().clarify, run_id, owner, body.version, body.answers, body.skip,
+                key=key,
             )
         ),
         headers={"Cache-Control": "no-store"},

@@ -15,7 +15,7 @@ from sqlalchemy import text
 from open_deep_research.config_file import load_configuration
 from open_deep_research.rag.types import AnswerReadyContext, RAGChunk, RetrievalResult
 from open_deep_research.web import knowledge, runs, server
-from open_deep_research.web.run_data import RunConflict
+from open_deep_research.web.run_data import IDEMPOTENCY_KEY_PATTERN, RunConflict
 
 TOKEN = {"Authorization": "Bearer workbench-test-token"}
 HEADERS = TOKEN | {"Idempotency-Key": "workbench-test-request"}
@@ -148,6 +148,37 @@ def test_images_have_scoped_body_limit_and_are_verified_before_admission(
     assert len(received) == 1
 
 
+@pytest.mark.parametrize(
+    "action,body",
+    [
+        ("approval", {"decision": "approve"}),
+        ("approval", {"decision": "reject"}),
+        ("approval", {"decision": "edit", "brief_md": "A brief"}),
+        ("approval", {"decision": "revise", "feedback": "Adjust scope"}),
+        ("clarification", {"answers": {"market": "Shanghai"}}),
+        ("clarification", {"skip": True}),
+    ],
+)
+def test_all_human_actions_require_a_bounded_idempotency_key(http, monkeypatch, action, body):
+    monkeypatch.setattr(runs, "_store", lambda: pytest.fail("Invalid Key reached RunClient"))
+    path = f"/api/runs/test/{action}"
+    for headers in (TOKEN, TOKEN | {"Idempotency-Key": "has space"}, TOKEN | {"Idempotency-Key": "k" * 129}):
+        response = http.post(path, headers=headers, json=body | {"version": "a" * 64})
+        assert response.status_code == 400
+        assert "Idempotency-Key" in response.json()["detail"]
+
+
+def test_openapi_requires_idempotency_headers_for_human_actions(http):
+    paths = http.get("/openapi.json").json()["paths"]
+    for action in ("approval", "clarification"):
+        (header,) = [
+            item for item in paths[f"/api/runs/{{run_id}}/{action}"]["post"]["parameters"]
+            if item["in"] == "header"
+        ]
+        assert header["name"] == "Idempotency-Key" and header["required"]
+        assert header["schema"]["pattern"] == IDEMPOTENCY_KEY_PATTERN.pattern
+
+
 def test_version_bound_controls_preserve_original_idempotency_identity(
     http, monkeypatch
 ):
@@ -158,8 +189,8 @@ def test_version_bound_controls_preserve_original_idempotency_identity(
             actions.append((run_id, owner, version, decision, body, kwargs))
             return {"run_id": run_id}
 
-        def clarify(self, *command):
-            actions.append(command)
+        def clarify(self, *command, key):
+            actions.append((*command, key))
             raise RunConflict("Interaction version changed")
 
         def retry(self, *command):
@@ -169,10 +200,6 @@ def test_version_bound_controls_preserve_original_idempotency_identity(
     version = "a" * 64
     monkeypatch.setattr(runs, "_store", Store)
     body = {"version": version, "decision": "revise", "feedback": "adjust scope"}
-    assert (
-        http.post("/api/runs/test/approval", headers=TOKEN, json=body).status_code
-        == 400
-    )
     assert (
         http.post("/api/runs/test/approval", headers=HEADERS, json=body).status_code
         == 200
@@ -200,7 +227,7 @@ def test_version_bound_controls_preserve_original_idempotency_identity(
             None,
             {"feedback": "adjust scope", "key": HEADERS["Idempotency-Key"]},
         ),
-        ("test", "operator", version, {}, True),
+        ("test", "operator", version, {}, True, HEADERS["Idempotency-Key"]),
         ("test", "operator", HEADERS["Idempotency-Key"], 7),
     ]
 
@@ -383,7 +410,7 @@ def test_image_context_survives_starting_the_native_plan_and_reopening_history(
     assert (
         http.post(
             "/api/runs/" + run["run_id"] + "/approval",
-            headers=TOKEN,
+            headers=HEADERS,
             json={
                 "version": pending["plan"]["version"],
                 "decision": "reject",

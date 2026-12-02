@@ -53,6 +53,8 @@ from open_deep_research.web.run_data import (
 from open_deep_research.workflow.brief import (
     MAX_BRIEF_FEEDBACK_CHARS,
     MAX_BRIEF_REVISIONS,
+    validate_answers,
+    validate_brief,
 )
 from open_deep_research.workflow.dbos_config import (
     ACTIVE,
@@ -1067,7 +1069,9 @@ class RunClient:
             delivery, phase, interaction, req["data"]["version"]
         )
 
-    def _human_command(self, run_id, owner, version, topic, payload, *, key=None):
+    def _human_command(self, run_id, owner, version, topic, payload, *, key: str):
+        if not isinstance(key, str) or not IDEMPOTENCY_KEY_PATTERN.fullmatch(key):
+            raise RunConflict("A bounded Idempotency-Key is required for human interactions")
         req = read_request(run_id, owner)
         validate_request(req)
         native = self.native(run_id)
@@ -1090,25 +1094,19 @@ class RunClient:
             if db_time(db) >= pending["expires_at"]:
                 raise RunConflict("Interaction expired")
 
+        key_hash = digest(dict(run_id=run_id, owner=owner, key=key))
+        message_key = f"human:{key_hash}"
         command = dict(owner=owner, version=version, **payload)
-        if key is not None:
+        if topic == "approval" and payload["decision"] == "revise":
             revision = pending.get("ai_revision")
             if not revision or revision["used"] >= MAX_BRIEF_REVISIONS:
                 raise RunConflict("Brief AI revision limit reached")
-            key_hash = digest(dict(run_id=run_id, owner=owner, key=key))
             command["revision_key_hash"] = key_hash
-            message_key = f"{topic}:revise:{key_hash}"
-        else:
-            if topic == "clarification":
-                from open_deep_research.workflow.brief import validate_answers
-
-                try:
-                    validate_answers(
-                        pending["questions"], payload["answers"], payload["skip"]
-                    )
-                except ValueError as exc:
-                    raise RunConflict(str(exc)) from exc
-            message_key = f"{topic}:{digest(command)}"
+        elif topic == "clarification":
+            try:
+                validate_answers(pending["questions"], payload["answers"], payload["skip"])
+            except ValueError as exc:
+                raise RunConflict(str(exc)) from exc
 
         # The workflow rechecks version and deadline when consuming a message.
         self.client.send(run_id, command, topic=topic, idempotency_key=message_key)
@@ -1121,17 +1119,13 @@ class RunClient:
         decision,
         brief_md=None,
         *,
+        key: str,
         feedback=None,
-        key=None,
     ):
         if decision not in {"approve", "reject", "edit", "revise"}:
             raise RunConflict("Invalid approval decision")
         payload = dict(decision=decision)
         if decision == "revise":
-            if not isinstance(key, str) or not IDEMPOTENCY_KEY_PATTERN.fullmatch(key):
-                raise RunConflict(
-                    "A bounded Idempotency-Key is required for Brief revision"
-                )
             if (
                 not isinstance(feedback, str)
                 or not feedback.strip()
@@ -1139,11 +1133,9 @@ class RunClient:
             ):
                 raise RunConflict("Brief revision requires bounded feedback")
             payload["feedback"] = feedback.strip()
-        elif feedback is not None or key is not None:
-            raise RunConflict("Feedback and Idempotency-Key require a revise decision")
+        elif feedback is not None:
+            raise RunConflict("Feedback requires a revise decision")
         if decision == "edit":
-            from open_deep_research.workflow.brief import validate_brief
-
             try:
                 payload["brief_md"] = validate_brief(brief_md)
             except ValueError as exc:
@@ -1155,13 +1147,14 @@ class RunClient:
         self._human_command(run_id, owner, plan_version, "approval", payload, key=key)
         return self.get(run_id, owner)
 
-    def clarify(self, run_id, owner, version, answers, skip=False):
+    def clarify(self, run_id, owner, version, answers, skip=False, *, key: str):
         self._human_command(
             run_id,
             owner,
             version,
             "clarification",
             dict(answers=answers, skip=skip),
+            key=key,
         )
         return self.get(run_id, owner)
 

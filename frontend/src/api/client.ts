@@ -6,11 +6,14 @@ export type Run = Schema['RunSnapshot'];
 export type RunStatus = Run['status'];
 export type ResearchRequest = Schema['ResearchRequest'];
 export type HistoryStatus = Schema['HistoryItem']['status'];
-export type RunCommand =
+type KeyedRunCommand =
   | { action: 'clarification'; body: Schema['ClarificationAnswer'] }
   | { action: 'approval'; body: Schema['Approval'] }
-  | { action: 'retry'; body: Schema['Retry'] }
-  | { action: 'cancel' };
+  | { action: 'retry'; body: Schema['Retry'] };
+type CancelRunCommand = { action: 'cancel' };
+export type RunCommand = KeyedRunCommand | CancelRunCommand;
+export type RunCommandRequest =
+  { command: KeyedRunCommand; key: string } | { command: CancelRunCommand; key?: never };
 
 export const TERMINAL = new Set<RunStatus>(['completed', 'failed', 'cancelled', 'interrupted']);
 
@@ -101,7 +104,7 @@ export class Api {
     return this.json<Run>('/api/runs/submission', { headers: { 'Idempotency-Key': key } });
   }
 
-  command(id: string, command: RunCommand, key?: string) {
+  command(id: string, { command, key }: RunCommandRequest) {
     return this.post<Run>(
       runPath(id) + '/' + command.action,
       'body' in command ? command.body : undefined,

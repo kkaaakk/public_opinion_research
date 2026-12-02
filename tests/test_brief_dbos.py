@@ -31,7 +31,7 @@ def test_manual_edit_keeps_original_approval_deadline(native_case):
     run = c.create(approval=True)
     old = pending_brief(c, run)
     edited = BRIEF + "\nKeep uncertainty explicit."
-    c.client.approve(run["run_id"], "alice", old["version"], "edit", edited)
+    c.client.approve(run["run_id"], "alice", old["version"], "edit", edited, key="edit")
     current = c.wait(run, lambda r: r["plan"]["revision"] == 2)["plan"]
     assert current["expires_at"] == old["expires_at"]
     done = c.wait(run, lambda r: r["events_complete"])
@@ -51,7 +51,7 @@ def test_accepted_brief_config_is_frozen_across_operator_default_changes(
     accepted = read_request(run["run_id"])["data"]["config"]["configurable"]
     assert accepted["allow_clarification"] is False
     monkeypatch.setenv("ALLOW_CLARIFICATION", "true")
-    c.client.approve(run["run_id"], "alice", pending["plan"]["version"], "approve")
+    c.client.approve(run["run_id"], "alice", pending["plan"]["version"], "approve", key="approve")
     done = c.wait(run, lambda r: r["events_complete"])
     assert done["status"] == "completed"
     assert done["plan"]["brief"].startswith("# ")
@@ -79,11 +79,12 @@ def test_clarification_same_run_keeps_queue_admission_and_resumes(
     assert not c.runtimes and not c.calls
     version = pending["clarification"]["version"]
     c.client.clarify(
-        run["run_id"], "alice", version, {} if skip else {"brand": "Brand A"}, skip
+        run["run_id"], "alice", version, {} if skip else {"brand": "Brand A"}, skip,
+        key="clarify",
     )
     approved = c.wait(run, lambda r: r["status"] == "awaiting_approval")
     assert approved["clarification"] is None and approved["run_id"] == run["run_id"]
-    c.client.approve(run["run_id"], "alice", approved["plan"]["version"], "approve")
+    c.client.approve(run["run_id"], "alice", approved["plan"]["version"], "approve", key="approve")
     done = c.wait(run, lambda r: r["events_complete"])
     assert done["status"] == "completed" and len(c.models) == 2
     assert done["plan"]["locked"]
@@ -137,7 +138,7 @@ def test_clarification_rounds_preserve_context_and_versioned_approval(
             old_version, old_answers = previous
             assert pending["version"] != old_version
             with pytest.raises(RunConflict, match="version changed"):
-                c.client.clarify(run_id, "alice", old_version, old_answers)
+                c.client.clarify(run_id, "alice", old_version, old_answers, key=f"clarify-{number - 1}")
             # Simulate an older admitted command reaching the mailbox late.
             c.client.client.send(
                 run_id,
@@ -148,7 +149,9 @@ def test_clarification_rounds_preserve_context_and_versioned_approval(
             )
         skip_this_round = skip and number == rounds
         answers = {} if skip_this_round else CLARIFICATION_ANSWERS[number - 1]
-        c.client.clarify(run_id, "alice", pending["version"], answers, skip_this_round)
+        c.client.clarify(
+            run_id, "alice", pending["version"], answers, skip_this_round, key=f"clarify-{number}",
+        )
         previous = pending["version"], answers
 
     planned = c.wait(run, lambda r: r["status"] == "awaiting_approval")
@@ -171,13 +174,13 @@ def test_clarification_rounds_preserve_context_and_versioned_approval(
 
     old_plan = planned["plan"]
     edited = old_plan["brief"] + "\n\nKeep unresolved facts explicit."
-    c.client.approve(run_id, "alice", old_plan["version"], "edit", edited)
+    c.client.approve(run_id, "alice", old_plan["version"], "edit", edited, key="edit")
     new_plan = c.wait(run, lambda r: r["plan"]["revision"] == 2)["plan"]
     assert new_plan["brief"] == edited and new_plan["version"] != old_plan["version"]
     assert new_plan["expires_at"] == old_plan["expires_at"]
     with pytest.raises(RunConflict):
-        c.client.approve(run_id, "alice", old_plan["version"], "approve")
-    c.client.approve(run_id, "alice", new_plan["version"], "approve")
+        c.client.approve(run_id, "alice", old_plan["version"], "approve", key="stale-approve")
+    c.client.approve(run_id, "alice", new_plan["version"], "approve", key="approve")
     done = c.wait(run, lambda r: r["events_complete"])
     assert done["status"] == "completed" and done["plan"]["locked"]
     assert done["plan"]["brief"] == edited and len(c.plan_prompts) == rounds + 1
@@ -191,7 +194,7 @@ def test_fourth_plan_asking_again_fails_without_publishing_a_fourth_challenge(
     run = c.create()
     for number, answers in enumerate(CLARIFICATION_ANSWERS, 1):
         pending = waiting_for_round(c, run, number)
-        c.client.clarify(run["run_id"], "alice", pending["version"], answers)
+        c.client.clarify(run["run_id"], "alice", pending["version"], answers, key=f"clarify-{number}")
     done = c.wait(run, lambda r: r["events_complete"])
     assert done["status"] == "failed" and done["native_status"] == "ERROR"
     assert done["clarification"] is None and done["plan"] is None
@@ -223,15 +226,16 @@ def test_concurrent_runs_keep_clarification_answers_scoped_to_their_run(native_c
             "alice",
             second_challenge["version"],
             {"brand": "Wrong run"},
+            key="wrong-run",
         )
     for run, challenge, brand in [
         (second, second_challenge, "Second unique brand"),
         (first, first_challenge, "First unique brand"),
     ]:
-        c.client.clarify(run["run_id"], "alice", challenge["version"], {"brand": brand})
+        c.client.clarify(run["run_id"], "alice", challenge["version"], {"brand": brand}, key="brand")
     for run in (first, second):
         pending = waiting_for_round(c, run, 2)
-        c.client.clarify(run["run_id"], "alice", pending["version"], {}, skip=True)
+        c.client.clarify(run["run_id"], "alice", pending["version"], {}, skip=True, key="skip")
         c.wait(run, lambda r: r["status"] == "awaiting_approval")
     assert len(c.plan_prompts) == 6
     for prompt in c.plan_prompts:
@@ -249,12 +253,12 @@ def test_edit_rejects_old_approval_and_execution_uses_frozen_brief(native_case):
     old = c.wait(run, lambda r: r["status"] == "awaiting_approval")["plan"]
     edited = BRIEF.replace("Brand", "User edited Brand")
 
-    c.client.approve(run["run_id"], "alice", old["version"], "edit", edited)
+    c.client.approve(run["run_id"], "alice", old["version"], "edit", edited, key="edit")
     pending = c.wait(run, lambda r: r["plan"] and r["plan"]["revision"] == 2)
     with pytest.raises(RunConflict):
-        c.client.approve(run["run_id"], "alice", old["version"], "approve")
+        c.client.approve(run["run_id"], "alice", old["version"], "approve", key="stale-approve")
     version = pending["plan"]["version"]
-    c.client.approve(run["run_id"], "alice", version, "approve")
+    c.client.approve(run["run_id"], "alice", version, "approve", key="approve")
     done = c.wait(run, lambda r: r["events_complete"])
     assert done["plan"]["version"] == version and done["plan"]["locked"]
     assert done["status"] == "completed" and len(c.models) == 2
@@ -269,7 +273,7 @@ def test_edit_rejects_old_approval_and_execution_uses_frozen_brief(native_case):
             )
             assert data.count(pending["plan"]["brief"]) == 1
     with pytest.raises(RunConflict):
-        c.client.approve(run["run_id"], "alice", version, "edit", BRIEF)
+        c.client.approve(run["run_id"], "alice", version, "edit", BRIEF, key="locked-edit")
 
 
 @pytest.mark.parametrize("native_case", ["clarify"], indirect=True)
@@ -282,7 +286,7 @@ def test_cancel_pending_clarification_is_terminal_and_never_runs_agents(native_c
     assert done["status"] == "cancelled" and not c.models and not c.calls
     with pytest.raises(RunConflict):
         c.client.clarify(
-            run["run_id"], "alice", pending["clarification"]["version"], {}, True
+            run["run_id"], "alice", pending["clarification"]["version"], {}, True, key="skip",
         )
 
 
@@ -294,14 +298,14 @@ def test_clarification_timeout_cancels_without_success_or_research(native_case, 
     run = c.create()
     for prior, answers in enumerate(CLARIFICATION_ANSWERS[: number - 1], 1):
         pending = waiting_for_round(c, run, prior)
-        c.client.clarify(run["run_id"], "alice", pending["version"], answers)
+        c.client.clarify(run["run_id"], "alice", pending["version"], answers, key=f"clarify-{prior}")
     pending = waiting_for_round(c, run, number)
     done = c.wait(run, lambda r: r["events_complete"])
     assert done["status"] == "cancelled" and not c.models and not c.calls
     assert done["report"] == "" and done["events_complete"]
     assert done["clarification"] is None and len(c.plan_prompts) == number
     with pytest.raises(RunConflict):
-        c.client.clarify(run["run_id"], "alice", pending["version"], {}, True)
+        c.client.clarify(run["run_id"], "alice", pending["version"], {}, True, key="skip")
 
 
 def pending_brief(case, run, used=0, *, error=None):
@@ -341,7 +345,7 @@ def test_three_brief_revisions_after_three_clarifications_then_manual_edit_and_a
     run_id = run["run_id"]
     for number, answer in enumerate(CLARIFICATION_ANSWERS, 1):
         challenge = waiting_for_round(c, run, number)
-        c.client.clarify(run_id, "alice", challenge["version"], answer)
+        c.client.clarify(run_id, "alice", challenge["version"], answer, key=f"clarify-{number}")
 
     plan = initial = pending_brief(c, run)
     assert initial["ai_revision"]["used"] == 0 and not c.revision_requests
@@ -361,7 +365,7 @@ def test_three_brief_revisions_after_three_clarifications_then_manual_edit_and_a
             next(iter(answer.values())) in context for answer in CLARIFICATION_ANSWERS
         )
         with pytest.raises(RunConflict):
-            c.client.approve(run_id, "alice", plan["version"], "approve")
+            c.client.approve(run_id, "alice", plan["version"], "approve", key=f"stale-approve-{n}")
         plan = next_plan
 
     with pytest.raises(RunConflict, match="limit"):
@@ -372,13 +376,13 @@ def test_three_brief_revisions_after_three_clarifications_then_manual_edit_and_a
     assert not c.models and not c.calls and not holds_business_slot(run_id)
 
     edited = plan["brief"] + "\n\nExplicit manual constraint."
-    c.client.approve(run_id, "alice", plan["version"], "edit", edited)
+    c.client.approve(run_id, "alice", plan["version"], "edit", edited, key="edit")
     manual = c.wait(run, lambda r: r["plan"] and r["plan"]["revision"] == 5)["plan"]
     assert (
         manual["ai_revision"]["used"] == 3
         and manual["expires_at"] == initial["expires_at"]
     )
-    c.client.approve(run_id, "alice", manual["version"], "approve")
+    c.client.approve(run_id, "alice", manual["version"], "approve", key="approve")
     done = c.wait(run, lambda r: r["events_complete"])
     assert done["status"] == "completed" and done["plan"]["locked"]
     assert done["plan"]["brief"] == edited and done["report"]
@@ -477,7 +481,10 @@ def test_native_revision_admission_race(
             )
             assert submit("during").status_code == 409
             assert (
-                http.post(path, json=base | {"decision": "approve"}).status_code == 409
+                http.post(
+                    path, json=base | {"decision": "approve"},
+                    headers={"Idempotency-Key": "approve-during-revision"},
+                ).status_code == 409
             )
         finally:
             gate.set()
@@ -491,7 +498,8 @@ def test_native_revision_admission_race(
         assert submit("one").status_code == 409
         assert (
             http.post(
-                path, json={"version": result["version"], "decision": "approve"}
+                path, json={"version": result["version"], "decision": "approve"},
+                headers={"Idempotency-Key": "approve-result"},
             ).status_code
             == 200
         )
@@ -522,7 +530,7 @@ def test_repeated_failed_revisions_do_not_spend_success_quota(native_case):
     result = revise(c, run, plan, feedback, key="failure-1")
     assert not result["plan"]["ai_revision"]["pending"]
     assert len(c.revision_requests) == 4
-    c.client.approve(run["run_id"], "alice", plan["version"], "approve")
+    c.client.approve(run["run_id"], "alice", plan["version"], "approve", key="approve")
     done = c.wait(run, lambda r: r["events_complete"])
     assert done["status"] == "completed" and done["plan"]["locked"]
     assert done["plan"]["version"] == plan["version"]

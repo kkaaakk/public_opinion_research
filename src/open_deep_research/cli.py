@@ -81,7 +81,7 @@ def _parser() -> argparse.ArgumentParser:
     for name, help_text in (
         ("status", "Show Run status and pending interaction."),
         ("inspect", "Show failure, model and tool execution details."),
-        ("approve", "Approve, reject or edit the Research Brief."),
+        ("approve", "Approve, reject, edit or revise the Research Brief."),
         ("clarify", "Answer or skip the pending clarification."),
         ("report", "Print or save the final Markdown report."),
         ("retry", "Retry a verified safe failure."),
@@ -99,7 +99,6 @@ def _parser() -> argparse.ArgumentParser:
     approve.add_argument("--version", help="Expected Brief version (default: current).")
     approve.add_argument("--brief-file", help="Markdown file for --decision edit.")
     approve.add_argument("--feedback", help="Revision feedback for --decision revise.")
-    approve.add_argument("--key", help="Idempotency-Key for --decision revise.")
 
     clarify = commands.choices["clarify"]
     clarify.add_argument("--version", help="Expected clarification version (default: current).")
@@ -112,6 +111,11 @@ def _parser() -> argparse.ArgumentParser:
         help="Repeatable single answer; use --answers for multiple-choice lists.",
     )
     clarify.add_argument("--skip", action="store_true")
+    for command in (approve, clarify):
+        command.add_argument(
+            "--key",
+            help="Idempotency-Key (default: fresh UUID). Supply --version with an explicit key.",
+        )
 
     report = commands.choices["report"]
     report.add_argument("--output", help="Save the Markdown report to this path.")
@@ -342,61 +346,71 @@ def _inspect(args) -> int:
     return 0
 
 
+def _interaction_key(args) -> str:
+    if args.key is None:
+        return uuid4().hex
+    if not args.version:
+        raise ValueError("--version is required when supplying --key.")
+    return args.key
+
+
 def _approve(args) -> int:
+    key = _interaction_key(args)
     client = _client()
     run = client.get(args.run_id, OWNER)
     if run["status"] != "awaiting_approval":
         raise RunConflict("Run is not awaiting Brief approval.")
     plan = run.get("plan") or {}
-    version = args.version or plan.get("version")
+    version = args.version if args.version is not None else plan.get("version")
     if not version:
         raise RunConflict("Approval version is unavailable.")
     decision = args.decision
+    brief_md = None
     if decision == "edit":
         if not args.brief_file:
             raise ValueError("--brief-file is required for --decision edit.")
         brief_md = Path(args.brief_file).read_text(encoding="utf-8")
-        result = client.approve(args.run_id, OWNER, version, "edit", brief_md)
-        print(f"Brief saved as revision {result['plan']['revision']}.")
-        version = result["plan"]["version"]
-        print(f"Approve it with: por approve {args.run_id} --version {version}")
-        return 0
-    if decision == "revise":
-        if not args.feedback:
-            raise ValueError("--feedback is required for --decision revise.")
-        key = args.key or uuid4().hex
-        result = client.approve(
-            args.run_id,
-            OWNER,
-            version,
-            "revise",
-            feedback=args.feedback,
-            key=key,
-        )
-    else:
-        result = client.approve(args.run_id, OWNER, version, decision)
-    print(f"Decision {decision} accepted; status={result['status']}.")
+    if decision == "revise" and not args.feedback:
+        raise ValueError("--feedback is required for --decision revise.")
+    print(f"Idempotency-Key: {key}\nInteraction version: {version}", flush=True)
+    result = client.approve(
+        args.run_id, OWNER, version, decision, brief_md,
+        key=key, feedback=args.feedback,
+    )
+    print(
+        f"Brief decision {decision} submitted (status={result['status']}). "
+        "Check por status for the outcome."
+    )
     return 0
 
 
 def _clarify(args) -> int:
+    key = _interaction_key(args)
     client = _client()
     run = client.get(args.run_id, OWNER)
     if run["status"] != "awaiting_clarification":
         raise RunConflict("Run is not awaiting clarification.")
     pending = run.get("clarification") or {}
-    version = args.version or pending.get("version")
+    current_version = pending.get("version")
+    version = args.version if args.version is not None else current_version
     if not version:
         raise RunConflict("Clarification version is unavailable.")
+    if version != current_version:
+        raise RunConflict("Interaction version changed")
     answers = _clarification_answers(args, pending)
+    print(f"Idempotency-Key: {key}\nInteraction version: {version}", flush=True)
     result = client.clarify(
         args.run_id,
         OWNER,
         version,
         answers,
         args.skip,
+        key=key,
     )
-    print(f"Clarification submitted; status={result['status']}.")
+    print(
+        f"Clarification submitted (status={result['status']}). "
+        "Check por status for the outcome."
+    )
     return 0
 
 

@@ -237,7 +237,10 @@ class NativeCase:
             if predicate(value):
                 return value
             if run["run_id"] in self.auto_approve and value.get("can_approve"):
-                self.client.approve(run["run_id"], run["owner"], value["plan"]["version"], "approve")
+                self.client.approve(
+                    run["run_id"], run["owner"], value["plan"]["version"], "approve",
+                    key="auto-approve",
+                )
                 self.auto_approve.discard(run["run_id"])
             time.sleep(0.05)
         raise AssertionError(

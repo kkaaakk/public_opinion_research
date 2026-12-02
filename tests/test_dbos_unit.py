@@ -2,23 +2,134 @@
 
 import ast
 import asyncio
+from contextlib import nullcontext
 from inspect import unwrap
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from langchain_core.messages import HumanMessage
 
 from open_deep_research.state import ClarifyWithUser, Summary
+from open_deep_research.web import durable
 from open_deep_research.web.run_data import (
+    RunConflict,
     RunJSON,
+    digest,
     dumps,
     legacy_projection,
     public_payload,
 )
-from open_deep_research.workflow import dbos_workflow
-from open_deep_research.workflow.dbos_config import ExecutionSettings
+from open_deep_research.workflow import dbos_workflow, domain_schema
+from open_deep_research.workflow.dbos_config import VERSION, ExecutionSettings
 from open_deep_research.workflow.execution import owned_io
+
+
+@pytest.fixture
+def waiting_human_run(monkeypatch):
+    events = {
+        "phase": "awaiting_approval",
+        "plan": {"version": "plan-v1", "expires_at": 10, "ai_revision": {"used": 0}},
+        "clarification": {
+            "version": "challenge-v1",
+            "expires_at": 10,
+            "questions": [{"id": "brand", "text": "Which brand?", "kind": "single", "options": ["A", "B"]}],
+        },
+    }
+    store = object.__new__(durable.RunClient)
+    store.client = Mock()
+    store.client.get_event.side_effect = lambda _run, event, **_kwargs: events[event]
+    store.engine = SimpleNamespace(connect=nullcontext)
+    store.native = Mock(return_value=SimpleNamespace(status="PENDING", app_version=VERSION))
+    store.get = Mock(return_value={"status": "awaiting_approval"})
+    monkeypatch.setattr(durable, "db_time", lambda _db: 1)
+    monkeypatch.setattr(durable, "read_request", Mock(return_value={"cancel_requested": False}))
+    monkeypatch.setattr(durable, "validate_request", Mock())
+    return store, events
+
+
+def test_all_human_commands_use_the_same_run_owner_key_scope(waiting_human_run):
+    store, events = waiting_human_run
+    brief = "# Brief\n\n## Scope\nVerify the public record."
+    approvals = [
+        ("approve", {}, {}),
+        ("reject", {}, {}),
+        ("edit", {"brief_md": brief}, {"brief_md": brief}),
+        ("revise", {"feedback": " Add context. "}, {"feedback": "Add context."}),
+    ]
+    for decision, fields, payload in approvals:
+        for _ in range(2):
+            store.approve("run", "alice", "plan-v1", decision, key=decision, **fields)
+        key_hash = digest(dict(run_id="run", owner="alice", key=decision))
+        if decision == "revise":
+            payload["revision_key_hash"] = key_hash
+        calls = store.client.send.call_args_list[-2:]
+        assert calls[0] == calls[1]
+        assert calls[0].args == (
+            "run", dict(owner="alice", version="plan-v1", decision=decision, **payload),
+        )
+        assert calls[0].kwargs == {"topic": "approval", "idempotency_key": f"human:{key_hash}"}
+
+    events["phase"] = "awaiting_clarification"
+    previous_key = store.client.send.call_args.kwargs["idempotency_key"]
+    for run, owner, key, answers, skip in (
+        ("run", "alice", "revise", {"brand": "A"}, False),
+        ("other-run", "alice", "revise", {"brand": "A"}, False),
+        ("run", "bob", "revise", {"brand": "A"}, False),
+        ("run", "alice", "skip", {}, True),
+    ):
+        store.clarify(run, owner, "challenge-v1", answers, skip, key=key)
+        message_key = f"human:{digest(dict(run_id=run, owner=owner, key=key))}"
+        store.client.send.assert_called_with(
+            run, dict(owner=owner, version="challenge-v1", answers=answers, skip=skip),
+            topic="clarification", idempotency_key=message_key,
+        )
+    sends = store.client.send.call_args_list
+    assert sends[-4].kwargs["idempotency_key"] == previous_key
+    assert len({call.kwargs["idempotency_key"] for call in sends}) == 7
+
+
+def test_human_key_and_operation_fields_are_validated_before_send(waiting_human_run):
+    store, events = waiting_human_run
+    with pytest.raises(TypeError, match="key"):
+        store.approve("run", "alice", "plan-v1", "approve")
+    with pytest.raises(TypeError, match="key"):
+        store.clarify("run", "alice", "challenge-v1", {}, True)
+    for key in (None, 123, "", "has space", "k" * 129):
+        with pytest.raises(RunConflict, match="Idempotency-Key"):
+            store.approve("run", "alice", "plan-v1", "approve", key=key)
+        with pytest.raises(RunConflict, match="Idempotency-Key"):
+            store.clarify("run", "alice", "challenge-v1", {}, True, key=key)
+    with pytest.raises(RunConflict, match="Feedback requires"):
+        store.approve("run", "alice", "plan-v1", "reject", feedback="Feedback", key="reject")
+    with pytest.raises(RunConflict, match="Brief edits"):
+        store.approve("run", "alice", "plan-v1", "approve", "Brief text", key="approve")
+    events["plan"]["ai_revision"]["used"] = 3
+    with pytest.raises(RunConflict, match="limit"):
+        store.approve("run", "alice", "plan-v1", "revise", feedback="Feedback", key="fourth")
+    with pytest.raises(RunConflict, match="version changed"):
+        store.approve("run", "alice", "old-version", "approve", key="stale")
+    events["phase"] = "awaiting_clarification"
+    with pytest.raises(RunConflict, match="Invalid single-choice answer"):
+        store.clarify("run", "alice", "challenge-v1", {"brand": "C"}, key="bad-answer")
+    store.client.send.assert_not_called()
+    events["phase"] = "awaiting_approval"
+    store.approve("run", "alice", "plan-v1", "approve", key="k" * 128)
+    store.client.send.assert_called_once()
+
+
+def test_unfinished_v7_journal_requires_matching_release(monkeypatch):
+    old_run = SimpleNamespace(workflow_id="run", name="por.run", app_version="por-manager-v7", status="PENDING")
+    client = Mock()
+    client.list_workflows.return_value = [old_run]
+    monkeypatch.setattr(domain_schema, "native_client", lambda: client)
+    with pytest.raises(RunConflict, match="Incompatible unfinished DBOS journals"):
+        domain_schema.require_matching_journals()
+    with pytest.raises(RunConflict, match="use the original release"):
+        durable.validate_request({"data": {"version": old_run.app_version}})
+    old_run.app_version = VERSION
+    domain_schema.require_matching_journals()
 
 
 def test_terminal_relay_drains_prefix_and_delivers_one_done_per_generation(monkeypatch):
