@@ -172,7 +172,7 @@ def test_live_old_executor_is_fenced_after_public_recovery(pg_database, tmp_path
     directory = tmp_path
     old_id = "old-" + uuid4().hex
     new_id = "new-" + uuid4().hex
-    old = start(directory, old_id, queues="por-control,por-business,por-finalize")
+    old = start(directory, old_id, queues="por-control,por-business,por-lifecycle")
     new = None
     try:
         wait(lambda: (directory / "executor-ready").exists(), old, directory)

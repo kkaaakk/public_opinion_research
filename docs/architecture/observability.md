@@ -55,12 +55,12 @@ run_submit                                API; only for a newly accepted Run
 │  │  └─ por.manager_tool (report_agent) → SDK Runner
 │  └─ deliver_report
 ├─ por.events                             native durable event relay
-└─ por.finalize                           native terminal confirmation and retry
+└─ por.lifecycle                          terminal confirmation, cancellation and retry
 ```
 
 `run_submit` measures intake. `por.run` measures execution. Independent evidence calls can overlap within Manager's SDK turn.
 Within each invocation OpenInference creates SDK trace/Agent/LLM/Tool spans.
-`sdk_invocation` also covers exit settlement and failures after Runner exits.
+`sdk_invocation` also covers exceptional callback cleanup after Runner exits.
 Rolling compaction has a separate business span. Usage uses the physical model and tool ledgers.
 Context/compaction tokens are estimates, not provider usage.
 
@@ -81,7 +81,7 @@ while DBOS and model receipts retain the accounting state.
 Use the native Langfuse Tracing view with query
 `metadata.attributes.por.span_layer:business` and save it in My Views. Add
 `metadata.run_id:RUN_ID` for one research. The business classification retains
-native Run/plan/role/Finalizer and the SDK Agent/Generation/Tool path; every
+native Run/plan/role/Lifecycle and the SDK Agent/Generation/Tool path. Every
 framework span remains exported and accessible by clearing the view. Historical
 observations without the label require the full view. No hierarchy is reparented.
 See [native views and reliability evidence](../audits/observability-reliability.md).
@@ -170,7 +170,7 @@ observations without exception strings.
 `run_id` is **not** an OTel `trace_id`. Langfuse session ID and trace metadata
 `run_id` group segments even if tracing was toggled or an old workflow lacked a
 parent. A telemetry-only lookup reads the accepted retry generation and omits
-the value when the read fails. The Finalizer verifies the original native
+the value when the read fails. Lifecycle verifies the original native
 failure before using a retry grant.
 
 API enqueue uses DBOSClient `otel_context`; workflows use `PropagateOtelContext`

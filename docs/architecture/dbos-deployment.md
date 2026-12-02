@@ -1,6 +1,6 @@
 # DBOS 部署、数据库和恢复
 
-当前应用版本为 `por-manager-v8`，由 `workflow/dbos_config.py:VERSION` 固定，并同时用于入队与 Executor 配置。SDK Runtime 版本为 `sdk-manager-v7`。新环境使用 `--initialize-only`，旧环境先盘点并排空。 [执行架构](agent-loop.md) · [第 04 轮审计](../audits/harness-simplification-round04.md)
+当前应用版本为 `por-manager-v9`，由 `workflow/dbos_config.py:VERSION` 固定，并同时用于入队与 Executor 配置。SDK Runtime 版本为 `sdk-manager-v8`。新环境使用 `--initialize-only`，旧环境先盘点并排空。 [执行架构](agent-loop.md)
 
 ## Local setup
 
@@ -43,7 +43,7 @@ PostgreSQL/DBOS。Web 准入可接受本次 Run 的 RAG 开关，模型、预算
 | --- | --- |
 | `por-business` | 根 `por.run` 和同 ID 人工 rewind。采用全局及 owner 分区并发。 |
 | `por-control` | 单写 `por.events`。 |
-| `por-finalize` | 每个 Run 的 `por.finalize`，每次授权恢复再创建一个代次实例。 |
+| `por-lifecycle` | 每个 Run 的 `por.lifecycle`，每次授权恢复再创建一个代次实例。 |
 | `por-recovery` | 原生运维队列。应用授权的根 rewind 使用 `por-business`。 |
 
 锁定的 DBOS 3.3.0 版本中，`recv_async` 在 Workflow 上持久等待时仍保留 Business 席位。规划、澄清、审批、研究和报告统一受这个席位约束。事件交付和取消使用独立队列。升级前用真实等待规模校核容量和交互时限。
@@ -66,7 +66,7 @@ PostgreSQL/DBOS。Web 准入可接受本次 Run 的 RAG 开关，模型、预算
 | --- | --- | --- |
 | `por_domain.requests` | `id` 主键，`owner`、`request_key` 唯一组合，`session` 索引，`value`、`cancel_requested` | 接纳身份与审计。`value` 保存请求、指纹、冻结配置与初始 State、版本、创建时间与时限。取消字段记录用户意图。 |
 | `por_domain.policy` | `id=1`、`value` | 共享并发、容量和期限设置，启动及首次取得 RunClient 时校验。 |
-| `por_domain.retries` | `(run_id, key)` 主键，`version`、`generation`，`(run_id, generation)` 唯一 | `version` 绑定用户看到的状态游标并对应一个携带原生目标的 Finalizer。应用结果由 DBOS `retry_applied` Event 记录。 |
+| `por_domain.retries` | `(run_id, key)` 主键，`version`、`generation`，`(run_id, generation)` 唯一 | `version` 绑定用户看到的状态游标并对应一个携带原生目标的 Lifecycle。应用结果由 DBOS `retry_applied` Event 记录。 |
 | `por_domain.run_budget` | `run_id` 主键及请求外键，`model_calls`、`tool_calls`、`search_calls`、`input_tokens`、`output_tokens`、`total_tokens`、`cache_read_tokens`、`cache_creation_tokens`、`reasoning_tokens`、`models_with_usage`、`updated_at` | 当前 Run 的预算汇总。新 Run 在同一事务写入请求、零值预算行及三个原生入队记录。 `models_with_usage` 计数完整用量结算，等于 `model_calls` 时用量完整。 |
 | `por_domain.model_attempts` | `(run_id, id)` 主键，`stage_id`、`status`、可空 `usage` | 每次物理准入生成新的 ID。状态从 `admitted` 结算为 `returned`、`failed` 或 `cancelled`，用量缺失以 `usage_complete=false` 标记。历史行的状态可为空。 |
 | `por_domain.tool_calls` | `(run_id, id)` 主键，`name`、`search`、`internal`、`status` | 一次经准入的工具调用一条明细，状态从 `admitted` 结算为 `returned`、`failed` 或 `cancelled`。内部记忆调用有明细。Manager 的专业 Agent Tool 由原生 Step 记录。 |
@@ -77,7 +77,7 @@ PostgreSQL/DBOS。Web 准入可接受本次 Run 的 RAG 开关，模型、预算
 | PostgreSQL `por_dbos` | DBOS 维护原生 Workflow 状态、队列、输入输出、Step 结果、消息、Events 与 Streams。`workflow_status`、`operation_outputs` 等表由库管理。应用执行写入使用原生 API，运维按 API 查询和恢复。 |
 | PostgreSQL `por_archive_native_recovery` | 已迁移的 RunFacts 安装保留历史产物和计费用量。`web/run_data.py:legacy_projection` 只读历史结果和用量下限。 |
 
-v8 沿用既有业务表及复合主键。v5 至 v8 的用量均直接读取 `run_budget`。更早版本按原有只读路径汇总明细或归档用量。
+v9 沿用既有业务表及复合主键。v5 至 v9 的用量来自 `run_budget`。更早版本按原有只读路径汇总明细或归档用量。
 
 ## 历史查询与数据保留
 
@@ -85,24 +85,25 @@ v8 沿用既有业务表及复合主键。v5 至 v8 的用量均直接读取 `ru
 
 `GET /api/history/{run_id}` 使用与 `GET /api/runs/{run_id}` 相同的响应。已交付终态可读取冻结请求、原生报告及阶段输出、账本用量与错误。研究过程继续通过 `/api/runs/{run_id}/event-page` 或 `/events` 读取原生 Stream。列表和详情均为只读查询。 [工作台查询协议](agent-execution-studio.md)
 
-仓库的 Executor、Compose、CI 和运维脚本没有为持久数据库配置 DBOS 历史清理。部署时核对外部维护任务和 Conductor 的保留策略。所需历史窗口内须保留根 `por.run`、历史版本的业务子 Workflow 及其输出和 Events、`por.events` 的 Stream 和交付 Event、`por.finalize` 的重试回执，以及关联业务表。备份与恢复应覆盖同一时间点的 `por_dbos` 和 `por_domain`。已经清除原生记录、只剩旧表副本的 Run 无法通过新接口查询。 [DBOS 系统表](https://docs.dbos.dev/explanations/system-tables) · [Conductor 数据保留](https://docs.dbos.dev/faq#when-should-i-use-the-dbos-conductor)
+仓库的 Executor、Compose、CI 和运维脚本没有为持久数据库配置 DBOS 历史清理。部署时核对外部维护任务和 Conductor 的保留策略。所需历史窗口内须保留根 `por.run`、历史版本的业务子 Workflow 及其输出和 Events、`por.events` 的 Stream 和交付 Event、`por.lifecycle` 的终态与重试回执、旧 `por.finalize` 的只读回执，以及关联业务表。备份与恢复应覆盖同一时间点的 `por_dbos` 和 `por_domain`。已经清除原生记录、只剩旧表副本的 Run 无法通过新接口查询。 [DBOS 系统表](https://docs.dbos.dev/explanations/system-tables) · [Conductor 数据保留](https://docs.dbos.dev/faq#when-should-i-use-the-dbos-conductor)
 
 ## 应用版本切换
 
-`por-manager-v8` 只执行同版 Journal。v8 为所有人工交互使用统一的原生消息标识，同一次提交在 v7 与 v8 会得到不同的消息标识。切换前用匹配的 API、CLI 和 Executor 排空旧版 Run，包含等待审批、澄清和已提交的 AI 修改。终态历史通过 Run API 读取旧版原生结果、Stream 和保留的业务用量。 [人工交互协议](research-brief.md#persistent-human-interaction)
+`por-manager-v9` 只执行同版 Journal。v9 使用新的 Lifecycle Workflow 名、队列、Workflow ID、消息主题和执行边界。切换前用匹配的 API、CLI 和 Executor 排空旧版 Run，包含等待审批、澄清、已提交的 AI 修改和旧取消、重试回执的处理。终态历史通过 Run API 读取旧版原生结果、Stream 和保留的业务用量。 [人工交互协议](research-brief.md#persistent-human-interaction)
 
 1. 停止旧版新 Run 准入。保留匹配版本的 API / Executor，处理排队、运行、人工等待及已接受的重试与取消。
-2. 用 `--migration-check` 盘点旧版根 Workflow、子 Workflow、Finalizer 与 relay。已交付失败且明确放弃重试的旧 Run，可以用匹配发行版取消它的闲置 relay，保留已提交的 Stream。确认旧进程退出并备份同一时间点的 `por_dbos` 和 `por_domain`。
-3. 尚有 `por_domain.units` 的 RunFacts 安装先用支持 `--migrate-domain` 的旧发行版完成原归档流程。用 v8 执行 `--initialize-only` 校验旧 Journal 状态。v5 至 v7 安装沿用现有表与记录，早期安装在同一事务内补齐预算汇总和模型状态列，并清理适用的退役字段。新装直接建立现行 schema。 [旧版归档流程](../audits/dbos-domain-simplification.md)
+2. 用 `--migration-check` 盘点旧版根 Workflow、子 Workflow、`por.finalize` 与 relay。已交付失败且明确放弃重试的旧 Run，可以用匹配发行版取消它的闲置 relay，保留已提交的 Stream。确认旧进程退出并备份同一时间点的 `por_dbos` 和 `por_domain`。
+3. 尚有 `por_domain.units` 的 RunFacts 安装先用支持 `--migrate-domain` 的旧发行版完成原归档流程。用 v9 执行 `--initialize-only` 校验旧 Journal 状态。v5 至 v8 安装沿用现有表与记录，早期安装在同一事务内补齐预算汇总和模型状态列，并清理适用的退役字段。新装直接建立现行 schema。 [旧版归档流程](../audits/dbos-domain-simplification.md)
 4. 用同一新版本启动 Executor 和 API，核对就绪后开放新 Run。已交付的旧 Run 保持只读。需要再次研究时提交新请求及新键。
-5. 回滚时先停止 v8 准入。v8 接纳的任务由对应发行版和数据库完成。恢复旧服务时使用切换前成对备份的数据库及匹配发行版。
+5. 回滚时先停止 v9 准入。v9 接纳的任务由对应发行版和数据库完成。恢复旧服务时使用切换前成对备份的数据库及匹配发行版。
 
 ## 故障恢复和用户重试
 
 - 进程中断由 DBOS 依据同版 Journal 接手。已提交的 Manager 输入窗口及压缩状态、模型回复和专业工具结果直接重放。未提交的专业工具重新从任务开始执行整个子 Agent，重新发起的物理调用分别计入本 Run 预算。已准入但未结算的模型次数保留，统计将用量标为不完整。
-- 用户从失败 Run 的当前状态提交新键。Finalizer 核对原完成时间，从根的失败位置 rewind，并沿用 owner 分区。Journal 前缀保留，切点后的工作重新执行。重试沿用原 `run_budget`。准入检查已知失败资源及确定会重跑的模型 Step。
+- 用户从已交付失败终态的当前状态提交新键。RunClient 在同一个事务内写入授权并入队新代次 Lifecycle。Lifecycle 检查原完成时间，从根的失败位置 rewind，并沿用 owner 分区和原 `run_budget`。Journal 前缀保留，切点后的工作重新执行。准入检查已知失败资源及确定会重跑的模型 Step。
 - 短时数据库故障会让控制与准入失败。API 可以在存储恢复后用原请求键查询确认。SSE 从最后完整游标再连接。切换期间的旧请求可凭原 Run ID 或已有提交键查询。
-- 取消经 Finalizer 送达原生 Workflow。Harness 关闭新准入，在有界等待内收尾已拥有的工具和账本写入。清理超时将未确认状态传到根，根省去退出确认。Finalizer 使用现有 60 秒宽限期等待负责 Executor 的退出信号。无法确认时终态可以为 `interrupted`。
+- RunClient 在同一事务写入 `requests.cancel_requested` 和 Lifecycle 邮箱的 `cancel` 命令。排队及人工等待走原生取消，Lifecycle 唤醒人工等待中的根邮箱，使其检查原生取消并退出。执行中的 Run 先协作取消，已准入调用自然收尾，随后在调用或业务边界退出。协作退出为原生 `SUCCESS` 且结果带取消标记，业务终态为 `cancelled`。报告交付提交在先时，后到的取消意图不会覆盖正常结果。协作等待超过 60 秒后发出原生取消，随后进入有界退出确认。
+- 根退出后向当前代次发送 `finished`。Lifecycle 接收消息，空闲时每 30 秒通过原生状态兜底。已启动的原生 `CANCELLED` 还需对应 Executor 的退出确认。Lifecycle 检查所有 `admitted` 调用并读取预算。超过确认期限发布 `interrupted` 和已知用量。调用已结算和模型 Usage 完整性分别记录。终态预算和状态由同一代次的 `outcome` Event 与终态 Stream 使用。
 - 人工 rewind 切点和已消耗预算可用 `por inspect` 核对。`por status` 提供 `retry_safe` 和 `retry_reason`。同一请求键只引用原授权代次。
 
 ## 人工验收

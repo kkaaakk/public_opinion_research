@@ -127,7 +127,7 @@ def test_native_hierarchy_parallel_roles_usage_and_read_only_replay(
     result = wait_delivered(case, run)
     # Terminal delivery can be visible before the relay and Finalizer finish
     # exporting their spans. Wait for both native workflows before counting.
-    delivery_ids = [run["run_id"] + suffix for suffix in (":events", ":finalize")]
+    delivery_ids = [run["run_id"] + suffix for suffix in (":events", ":lifecycle")]
     case.wait(
         run,
         lambda _: all(

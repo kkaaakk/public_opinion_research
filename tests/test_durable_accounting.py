@@ -186,11 +186,11 @@ def test_new_run_creates_one_empty_budget_in_the_enqueue_transaction(monkeypatch
     assert created and not repeated and retry == result
     assert writes == [
         (operation, result["id"])
-        for operation in ("request", "budget", "por.events", "por.run", "por.finalize")
+        for operation in ("request", "budget", "por.events", "por.run", "por.lifecycle")
     ]
 
 
-@pytest.mark.parametrize("version", ["por-manager-v5", "por-manager-v6", "por-manager-v7"])
+@pytest.mark.parametrize("version", ["por-manager-v5", "por-manager-v6", "por-manager-v7", "por-manager-v8"])
 def test_terminal_projection_uses_the_versioned_budget_row(
     budget_db, monkeypatch, version
 ):
@@ -217,7 +217,6 @@ def test_terminal_projection_uses_the_versioned_budget_row(
     store = object.__new__(durable.RunClient)
     store.engine = budget_db
     store.client = SimpleNamespace(get_event=lambda _id, key, timeout: events.get(key))
-    store._retry_receipt = lambda *_args: {"generation": 0}
     monkeypatch.setattr(durable, "retry_generation", lambda *_args: 0)
     request = {
         "id": "run",

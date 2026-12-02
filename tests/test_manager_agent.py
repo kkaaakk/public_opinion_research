@@ -131,6 +131,7 @@ def domain_facts(journal, monkeypatch):
     """Replace PostgreSQL-only ledgers. The SDK and native relay run as installed."""
     request = _request()
     models, tools, publications = {}, {}, []
+    pending_tools = set()
     lock = threading.Lock()
     stored = {}
 
@@ -143,6 +144,7 @@ def domain_facts(journal, monkeypatch):
 
     def begin(scope, workflow, executor):
         with lock:
+            execution.require_no_cancellation(request)
             usage = current_usage(None, scope.run_id, lock=False)
             budget.BudgetManager.require_available(scope.config, usage, budget.MODEL_LIMITS)
             call = uuid4().hex
@@ -151,15 +153,26 @@ def domain_facts(journal, monkeypatch):
 
     def admit(scope, workflow, executor, name, *, search, internal):
         call = uuid4().hex
-        if internal:
-            assert name == "get_research_result" and not search
-            return call
         with lock:
-            usage = current_usage(None, scope.run_id)
-            fields = budget.TOOL_LIMITS if search else ("tool_calls",)
-            budget.BudgetManager.require_available(scope.config, usage, fields)
-            tools[call] = search
+            execution.require_no_cancellation(request)
+            if internal:
+                assert name == "get_research_result" and not search
+            else:
+                usage = current_usage(None, scope.run_id)
+                fields = budget.TOOL_LIMITS if search else ("tool_calls",)
+                budget.BudgetManager.require_available(scope.config, usage, fields)
+                tools[call] = search
+            pending_tools.add(call)
             return call
+
+    def settle_tool(_run, call, _status):
+        with lock:
+            pending_tools.discard(call)
+        return True
+
+    def has_unsettled_calls(_db, _run):
+        with lock:
+            return bool(pending_tools) or any(receipt is None for receipt in models.values())
 
     def commit(scope, status, *, report=None, error=None):
         def publish():
@@ -191,6 +204,7 @@ def domain_facts(journal, monkeypatch):
 
     monkeypatch.setattr(dbos_workflow, "read_request", read_request)
     monkeypatch.setattr(durable, "read_request", read_request)
+    monkeypatch.setattr(execution, "read_request", read_request)
     monkeypatch.setattr(durable, "retry_generation", lambda db, run: 0)
     monkeypatch.setattr(durable, "db_time", lambda db: time.time())
     monkeypatch.setattr(durable, "get_run_client", durable.RunClient)
@@ -204,7 +218,9 @@ def domain_facts(journal, monkeypatch):
         lambda run, call, status, receipt: models.update({call: receipt}),
     )
     monkeypatch.setattr(budget.BudgetManager, "admit_tool", admit)
-    monkeypatch.setattr(budget.BudgetManager, "settle_tool", lambda *args: True)
+    monkeypatch.setattr(budget.BudgetManager, "admit_agent", lambda *_: execution.require_no_cancellation(request))
+    monkeypatch.setattr(budget.BudgetManager, "settle_tool", settle_tool)
+    monkeypatch.setattr(budget.BudgetManager, "has_unsettled_calls", has_unsettled_calls)
     monkeypatch.setattr(budget.BudgetManager, "get_usage", current_usage)
     return request, models, tools, publications
 
@@ -312,8 +328,8 @@ async def _event(client, run, name):
 async def _start(run):
     with SetWorkflowID(run + ":events"):
         await DBOS.start_workflow_async(dbos_workflow.events_workflow, run)
-    with SetWorkflowID(run + ":finalize"):
-        await DBOS.start_workflow_async(dbos_workflow.finalize_workflow, run)
+    with SetWorkflowID(run + ":lifecycle"):
+        await DBOS.start_workflow_async(dbos_workflow.lifecycle_workflow, run)
     with SetWorkflowID(run):
         return await DBOS.start_workflow_async(dbos_workflow.run_workflow, run)
 
@@ -827,10 +843,7 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
         assert left_source.result_ref != right_source.result_ref
         assert "Public evidence for left" in left_source.model_output
         assert "Public evidence for right" in right_source.model_output
-        assert (
-            left.harness.last_settlement.succeeded
-            and right.harness.last_settlement.succeeded
-        )
+        assert left_source.status == right_source.status == "succeeded"
         snapshot = durable.RunClient().get(run, "alice")
         assert snapshot["usage"]["model_calls"] == len(models)
         assert snapshot["usage"]["tool_calls"] == len(tools) == 4
@@ -880,7 +893,7 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
         assert not [
             wf
             for wf in journal.list_workflows(workflow_id_prefix=run)
-            if wf.name not in {"por.run", "por.events", "por.finalize"}
+            if wf.name not in {"por.run", "por.events", "por.lifecycle"}
         ]
 
     asyncio.run(scenario())
@@ -1019,11 +1032,9 @@ def test_native_delivery_fails_closed(journal, domain_facts, monkeypatch, case):
     asyncio.run(scenario())
 
 
-def _specialist(search, *, timeout=1, script=None, coordination=False):
+def _specialist(search, *, script=None, coordination=False):
     config = Configuration(budget_enabled=False)
-    parent = SDKContextHarness(
-        role="manager", task_id="manager", settlement_timeout=timeout
-    )
+    parent = SDKContextHarness(role="manager", task_id="manager")
 
     async def infer(call):
         assert [item.name for item in call["tools"]] == [search.name]
@@ -1055,8 +1066,7 @@ def _specialist(search, *, timeout=1, script=None, coordination=False):
     return parent, declaration
 
 
-@pytest.mark.parametrize("expires", [False, True], ids=["drained", "unresolved"])
-def test_cancelled_specialist_settles_and_restores_parent_context(budget_db, expires):
+def test_cancelled_specialist_joins_its_tool_and_restores_parent_context(budget_db):
     async def scenario():
         started, release = asyncio.Event(), asyncio.Event()
         child = None
@@ -1069,7 +1079,7 @@ def test_cancelled_specialist_settles_and_restores_parent_context(budget_db, exp
             await release.wait()
             return "Settled evidence"
 
-        parent, declaration = _specialist(search, timeout=0.05 if expires else 1)
+        parent, declaration = _specialist(search)
         original = parent.context
         context = ToolContext(
             context=original,
@@ -1091,20 +1101,14 @@ def test_cancelled_specialist_settles_and_restores_parent_context(budget_db, exp
                         await asyncio.sleep(0)
                 owner.cancel()
                 assert not owner.done()
-                if expires:
-                    with pytest.raises(asyncio.CancelledError):
-                        await asyncio.wait_for(owner, timeout=2)
-                    assert child.last_settlement.in_flight_call_ids == ("inner",)
-                    assert child.results["inner"].status == "running"
+                assert child.results["inner"].status == "running"
             finally:
                 release.set()
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(owner, timeout=2)
             assert context.context is original and not parent.results
-            assert child.last_settlement.succeeded is not expires
-            assert child.last_settlement.reason == "cancelled"
-            assert scope.unsettled is expires
-            assert await child.tool_executor.drain(timeout=1) == ()
+            assert child.results["inner"].status == "succeeded"
+            assert [row["status"] for row in budget_db.receipts("tool_calls")] == ["returned"]
         finally:
             stage_context.reset(token)
 
@@ -1258,7 +1262,8 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
 
     def save(run, role, ref, value):
         if ref.startswith("RESEARCH_"):
-            assert children[-1].last_settlement.succeeded
+            assert children[-1].results["same-inner"].status == "succeeded"
+            assert len(admissions) == len(outcomes)
         memory.setdefault((run, role, ref), value)
 
     monkeypatch.setattr(tool_executor, "DBOS", SimpleNamespace(
@@ -1267,7 +1272,9 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
     monkeypatch.setattr(sdk_context, "DBOS", tool_executor.DBOS)
     monkeypatch.setattr(agent_memory, "_save", save)
     monkeypatch.setattr(budget.BudgetManager, "admit_tool", admit)
+    monkeypatch.setattr(budget.BudgetManager, "admit_agent", lambda *_: None)
     monkeypatch.setattr(budget.BudgetManager, "settle_tool", finish)
+    monkeypatch.setattr(execution, "read_request", lambda *_: {"cancel_requested": False})
     monkeypatch.setattr(StageContext, "observe", observe)
 
     @business_tool(domain="web_search")
@@ -1340,22 +1347,27 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
     assert outcomes == [(call_id, "returned") for call_id, _ in admissions]
 
 
-def test_finalizer_drains_active_specialist_before_cancelled_sse(
+def test_lifecycle_allows_active_specialists_to_finish_calls_before_cancelled_sse(
     journal, domain_facts, monkeypatch
 ):
-    request, _, _, _ = domain_facts
+    request, models, tools, _ = domain_facts
     request["data"]["config"]["configurable"]["enabled_business_agents"] = [
         "public_signal"
     ]
 
     async def scenario():
         started, release = asyncio.Event(), asyncio.Event()
+        completed = []
+        entered = []
 
-        @business_tool(domain="web_search", drain_on_cancel=True)
+        @business_tool(domain="web_search")
         async def web_search(context: ToolContext):
-            started.set()
+            entered.append(context.context.harness.task_id)
+            if len(entered) == 2:
+                started.set()
             await release.wait()
-            return "Evidence received before local settlement"
+            completed.append(context.context.harness.task_id)
+            return "Evidence received before cooperative exit"
 
         async def catalog(_config):
             return [web_search]
@@ -1367,7 +1379,9 @@ def test_finalizer_drains_active_specialist_before_cancelled_sse(
                     {"action": "ready", "questions": [], "brief_md": BRIEF}
                 )
             if prompt.startswith(manager.MANAGER_PROMPT):
-                return [_call("public_signal", "public", {"task": "investigate"})]
+                return [
+                    _call("public_signal", name, {"task": name}) for name in ("left", "right")
+                ]
             return [_call("web_search", "in-flight")]
 
         monkeypatch.setattr(tools_manager, "get_all_tools", catalog)
@@ -1386,29 +1400,32 @@ def test_finalizer_drains_active_specialist_before_cancelled_sse(
         )
         try:
             await asyncio.wait_for(started.wait(), 10)
-            async with asyncio.timeout(6):
+            request["cancel_requested"] = True
+            for _ in range(2):
+                await journal.send_async(
+                    run + ":lifecycle", "cancel", topic="lifecycle", idempotency_key="same-cancel"
+                )
+            async with asyncio.timeout(5):
                 while not any(
-                    event.get("tool_call_id") == "in-flight"
-                    for event in durable.RunClient().read_events(run, "alice", 0)
+                    step["function_name"] == "por.completion_facts"
+                    for step in await journal.list_workflow_steps_async(run + ":lifecycle")
                 ):
                     await asyncio.sleep(0.05)
-            request["cancel_requested"] = True
-            await journal.send_async(run + ":finalize", "cancel", topic="finalize")
-            async with asyncio.timeout(7):
-                while (await handle.get_status()).status != "CANCELLED":
-                    await asyncio.sleep(0.05)
+            assert (await handle.get_status()).status == "PENDING"
             live = await journal.get_event_async(run + ":events", "delivery", 0)
             assert live and not live.get("terminal")
+            assert not completed
         finally:
             release.set()
+        assert await handle.get_result() == {"cancelled": True}
         await _delivered(journal, run)
         frames = durable.RunClient().read_events(run, "alice", 0)
         assert frames[-1]["type"] == "done" and frames[-1]["status"] == "cancelled"
         assert sum(event["type"] == "done" for event in frames) == 1
-        assert any(
-            event.get("stage") == "settlement" and event.get("role") == "public_signal"
-            for event in frames[:-1]
-        )
+        assert sorted(completed) == sorted(entered) == ["left", "right"]
+        assert len(models) == 4 and len(tools) == 2
+        assert all(receipt is not None for receipt in models.values())
+        assert not any(event["type"] == "report" for event in frames)
 
     asyncio.run(scenario())
 
@@ -1556,9 +1573,9 @@ def test_root_retry_reexecutes_failed_specialist_and_bills_each_actor_call(
         model_count = len(model_bills)
 
         generation = 1
-        with SetWorkflowID(run + ":finalize:1"):
+        with SetWorkflowID(run + ":lifecycle:1"):
             await DBOS.start_workflow_async(
-                dbos_workflow.finalize_workflow, run, 1, target
+                dbos_workflow.lifecycle_workflow, run, 1, target
             )
         delivery = await _delivered(journal, run, generation=1)
         assert delivery["offset"] > failed["offset"]

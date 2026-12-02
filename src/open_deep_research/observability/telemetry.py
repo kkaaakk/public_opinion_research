@@ -113,7 +113,7 @@ _BUSINESS_SPANS = frozenset(
         "por.events",
         "por.manager_catalog",
         "por.manager_tool",
-        "por.finalize",
+        "por.lifecycle",
         "sdk_invocation",
         "rolling_compaction",
         "research_review",

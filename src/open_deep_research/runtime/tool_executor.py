@@ -20,9 +20,10 @@ from langchain_core.runnables import RunnableConfig
 from open_deep_research.budget import BudgetManager, is_search_tool
 from open_deep_research.mcp.domain_filter import get_tool_domain
 from open_deep_research.runtime.agent_memory import save_memory, tool_result_reference
-from open_deep_research.runtime.sdk_context import SpecialistSettlement
+from open_deep_research.runtime.sdk_context import SpecialistResult
 from open_deep_research.tools import tool_result_text
 from open_deep_research.workflow.execution import (
+    RunCancellationRequested,
     finish_owned,
     is_cancellation,
     is_execution_control_failure,
@@ -200,15 +201,13 @@ class ToolExecutor:
             completion.set_result(output)
         return output
 
-    async def drain(self, timeout: float) -> tuple[str, ...]:
-        """Wait for owned calls and return the IDs still live at the deadline."""
-        in_flight = {
-            future: call_id for call_id, future in self._tool_calls.items() if not future.done()
-        }
-        if not in_flight:
-            return ()
-        _, live = await asyncio.wait(in_flight, timeout=timeout)
-        return tuple(call_id for future, call_id in in_flight.items() if future in live)
+    async def wait_for_active_calls(self) -> None:
+        """Join callbacks the SDK left running on its exceptional exit."""
+        active = [future for future in self._tool_calls.values() if not future.done()]
+        if active:
+            _, cancellation = await finish_owned(asyncio.gather(*active, return_exceptions=True))
+            if cancellation is not None:
+                raise cancellation
 
     async def _step(self, harness: SDKContextHarness, record: ObservedToolResult, execute) -> str:
         """Execute or replay the call under the ``por.manager_tool`` Step.
@@ -250,13 +249,18 @@ class ToolExecutor:
         scope = stage_context.get()
         internal = False
         cancelled_while_running = None
-        failure = None
         try:
             declaration = self._authorize(record.tool_name)
             internal = declaration.internal
             if internal and over_internal_limit:
                 raise _ToolRejected("Too many memory tool calls in this Agent invocation.")
-            if scope is not None and (not self.coordination or internal):
+            if scope is not None and self.coordination and not internal:
+                _, cancellation = await owned_io(
+                    BudgetManager.admit_agent, scope, DBOS.workflow_id, DBOS.executor_id
+                )
+                if cancellation is not None:
+                    raise cancellation
+            elif scope is not None:
                 call_id, cancellation = await owned_io(
                     BudgetManager.admit_tool,
                     scope,
@@ -284,7 +288,7 @@ class ToolExecutor:
                 output, cancelled_while_running = await finish_owned(asyncio.ensure_future(invoked))
             else:
                 output = await invoked
-            if isinstance(output, SpecialistSettlement):
+            if isinstance(output, SpecialistResult):
                 record.artifact = output.artifact
                 output = output.model_output
             else:
@@ -301,6 +305,13 @@ class ToolExecutor:
             # remain model-visible so it can correct arguments or retry.
             control_failure = is_execution_control_failure(exc)
             control = persisted_control_error(exc) if control_failure else None
+            if isinstance(control, RunCancellationRequested):
+                # Raising from a FunctionTool would cancel already admitted
+                # siblings. The next model admission or business boundary stops the Run.
+                record.error_type = type(control).__name__
+                record.status = "cancelled"
+                record.model_output = "Run cancellation requested."
+                return record.model_output
             record.error_type = (
                 "CancelledError"
                 if isinstance(exc, (asyncio.CancelledError, dbos_error.DBOSWorkflowCancelledError))
@@ -314,9 +325,8 @@ class ToolExecutor:
             if control_failure or not isinstance(exc, Exception) or (
                 self.coordination and not isinstance(exc, _ToolRejected) and not invalid_memory_input
             ):
-                failure = control if self.coordination and control is not None else exc
-                if failure is not exc:
-                    raise failure from None
+                if self.coordination and control is not None and control is not exc:
+                    raise control from None
                 raise
             output = (
                 f"Error executing tool: invalid {record.tool_name} arguments. Use the declared argument schema."
@@ -328,18 +338,11 @@ class ToolExecutor:
             record.status = "succeeded"
             record.model_output = output
             if cancelled_while_running is not None:
-                failure = cancelled_while_running
                 raise cancelled_while_running
             return output
         finally:
             if call_id is not None:
-                try:
-                    await self._settle_call(scope.run_id, call_id, record.status)
-                except BaseException as exc:
-                    if failure is None:
-                        raise
-                    if hasattr(failure, "add_note"):
-                        failure.add_note(f"Tool receipt settlement interrupted: {type(exc).__name__}")
+                await self._settle_call(scope.run_id, call_id, record.status)
 
     async def _externalize(self, harness, record, output: str) -> str:
         if harness.run_id is None or harness.config is None:

@@ -25,7 +25,7 @@ def test_only_three_workflows_are_registered():
     assert workflows == {
         "por.run",
         "por.events",
-        "por.finalize",
+        "por.lifecycle",
     }
     assert not any(
         isinstance(node, ast.AsyncFunctionDef) and node.name == "business_step"

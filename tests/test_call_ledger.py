@@ -56,7 +56,7 @@ def test_live_execution_requires_current_run_generation_and_executor(monkeypatch
     with pytest.raises(dbos_error.DBOSWorkflowCancelledError, match="Workflow is cancelled"):
         check(db, "run", "run", "executor", 2)
     request["cancel_requested"] = True
-    with pytest.raises(dbos_error.DBOSWorkflowCancelledError, match="Cancellation requested"):
+    with pytest.raises(execution.RunCancellationRequested, match="Cancellation requested"):
         check(db, "run", "run", "executor", 2)
 
 

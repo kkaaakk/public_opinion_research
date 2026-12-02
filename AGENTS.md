@@ -2,7 +2,7 @@
 
 ## Current architecture and migration boundary
 
-The FastAPI and CLI Run API enqueue `por.run`, `por.events` and `por.finalize`.
+The FastAPI and CLI Run API enqueue `por.run`, `por.events` and `por.lifecycle`.
 `por.run` owns image intake, Plan and native clarification/approval. An approved
 Brief enters the Manager Agent via official DBOSRunner 0.3.0. Public Signal,
 Internal Knowledge and Report are native SDK Agent Tools on OpenAI Agents SDK
@@ -12,13 +12,14 @@ The root validates and delivers the approved report. Read [the migration audit](
 [the execution architecture](docs/architecture/agent-loop.md) and
 [deployment](docs/architecture/dbos-deployment.md) before changing those boundaries.
 
-The application version is `por-manager-v8` and SDK Runtime is `sdk-manager-v7`.
-Older journals, including v5 through v7, require their matching release to drain
+The application version is `por-manager-v9` and SDK Runtime is `sdk-manager-v8`.
+Older journals, including v5 through v8, require their matching release to drain
 or recover. Existing historical records remain available through read-only
-projections. The DBOS journal and native status own execution. Only the durable
-Finalizer may apply an authorized rewind, once per failure generation. Business
-persistence records request and retry authorization. BudgetManager owns current
-Run totals in `por_domain.run_budget` and physical call receipts.
+projections. The DBOS journal and native status own execution. Lifecycle handles
+terminal confirmation, cancellation and authorized rewind, once per failure
+generation. Business persistence records cancellation intent and retry
+authorization. BudgetManager owns current Run totals in `por_domain.run_budget`
+and physical call receipts.
 
 `@business_tool` declares the SDK FunctionTool and trusted domain.
 `ToolManager` discovers and binds the catalog. `ToolExecutor` owns permission, tool invocation, observation and
@@ -27,7 +28,7 @@ writes valuable or oversized tool results to Run-scoped `agent_memory` before
 returning the full small result or a preview with its reference to the SDK.
 DBOS journals the parent result. A committed Manager Tool replays its result.
 An uncommitted tool runs the whole child SDK Runner again and counts each actual
-attempt. The child has independent Context and bounded cleanup. Apify Actor
+attempt. The child has independent Context. Apify Actor
 status and dataset reads are normal SDK tools. The single specialist invocation
 is the recovery unit.
 
@@ -38,10 +39,10 @@ parent Step commits. The Manager accepts checked artifacts from committed Steps
 and builds the visibility index for the two paged memory tools. L2 protects readable
 references that would disappear from covered history, summary or research progress.
 The input filter checkpoints changed Manager windows and compaction state in
-`por.agent_context`. Harness exit closes admission and waits for in-flight tools
-through cancellation. An unconfirmed child exit propagates to the owning stage.
-BudgetManager shares one Run balance across all roles and the root handles the pre-approval
-transcript. Unknown
+`por.agent_context`. Each model and tool settles its own receipt. A cancellation
+request blocks new calls under the request row lock and lets admitted calls
+return. Harness joins callbacks the SDK may leave running after an exceptional
+exit. The root handles the pre-approval transcript. Unknown
 model aliases use the configurable 32,768-token application window. RAG owns
 its indexing and retrieval. Runtime selectors validate and discard the former
 `python`/`dbos` and `openai_agents` aliases, with retired engines rejected.

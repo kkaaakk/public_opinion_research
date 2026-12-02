@@ -124,6 +124,7 @@ def budget_db(monkeypatch):
     monkeypatch.setattr(sdk_runtime, "native_client", lambda: native)
     monkeypatch.setattr(dbos_config, "domain_engine", lambda: store)
     monkeypatch.setattr(execution, "require_live_execution", lambda *_args: None)
+    monkeypatch.setattr(execution, "read_request", lambda *_args: {"cancel_requested": False})
     monkeypatch.setattr(execution.StageContext, "observe", _ignore_observation)
     try:
         yield store

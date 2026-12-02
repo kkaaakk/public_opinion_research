@@ -118,9 +118,10 @@ async def producer():
             await gate("budget")
             with domain_engine().connect() as db:
                 usage = BudgetManager.get_usage(db, scope.run_id)
+                settled = not BudgetManager.has_unsettled_calls(db, scope.run_id)
             return {
                 "model_calls": usage["model_calls"],
-                "settled": runtime.harness.last_settlement.succeeded,
+                "settled": settled,
             }
         finally:
             stage_context.reset(token)

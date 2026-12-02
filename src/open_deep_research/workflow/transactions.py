@@ -20,12 +20,14 @@ from open_deep_research.web.run_data import (
     RunJSON,
     digest,
     publish_event,
+    read_request,
 )
 from open_deep_research.workflow.dbos_config import (
     SYSTEM_SCHEMA,
     domain_engine,
     settings,
 )
+from open_deep_research.workflow.execution import require_no_cancellation
 
 # Stage events are inserted with a deterministic message identity.
 ISOLATION = "READ COMMITTED"
@@ -90,6 +92,9 @@ def _commit_stage(scope, status, report, error):
             raise ValueError("A failed stage transaction requires an error")
         stage_event(db, scope, "step_failed", error_kind=error["kind"], error=error)
     else:
+        if report is not None:
+            # The delivery transaction and RunClient.cancel use the same lock.
+            require_no_cancellation(read_request(scope.run_id, db=db, lock=True))
         stage_event(db, scope, "step_completed")
         if report is not None:
             stage_event(db, scope, "report", content=report)
