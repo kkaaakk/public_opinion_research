@@ -1,0 +1,2145 @@
+{
+  "schema_version": 1,
+  "compression": {
+    "groups": {
+      "A": {
+        "statuses": {
+          "pass": 3
+        },
+        "accepted_samples": 3,
+        "delivered": 3,
+        "observed_facts_for_all_delivered": {
+          "research_facts_cited": {
+            "n": 3,
+            "min": 8,
+            "median": 8,
+            "max": 8,
+            "mean": 8,
+            "sum": 24
+          },
+          "report_facts_cited": {
+            "n": 3,
+            "min": 8,
+            "median": 8,
+            "max": 8,
+            "mean": 8,
+            "sum": 24
+          }
+        },
+        "l2_observed_failed_candidates": 0,
+        "primary_usage": {
+          "input_tokens": {
+            "n": 3,
+            "min": 110430,
+            "median": 116104,
+            "max": 116126,
+            "mean": 114220,
+            "sum": 342660
+          },
+          "output_tokens": {
+            "n": 3,
+            "min": 4472,
+            "median": 4735,
+            "max": 4925,
+            "mean": 4710.6667,
+            "sum": 14132
+          },
+          "total_tokens": {
+            "n": 3,
+            "min": 114902,
+            "median": 120861,
+            "max": 121029,
+            "mean": 118930.6667,
+            "sum": 356792
+          },
+          "model_calls": {
+            "n": 3,
+            "min": 11,
+            "median": 12,
+            "max": 12,
+            "mean": 11.6667,
+            "sum": 35
+          }
+        },
+        "summary_usage": {
+          "input_tokens": {
+            "n": 3,
+            "min": 0,
+            "median": 0,
+            "max": 0,
+            "mean": 0,
+            "sum": 0
+          },
+          "output_tokens": {
+            "n": 3,
+            "min": 0,
+            "median": 0,
+            "max": 0,
+            "mean": 0,
+            "sum": 0
+          },
+          "total_tokens": {
+            "n": 3,
+            "min": 0,
+            "median": 0,
+            "max": 0,
+            "mean": 0,
+            "sum": 0
+          },
+          "model_calls": {
+            "n": 3,
+            "min": 0,
+            "median": 0,
+            "max": 0,
+            "mean": 0,
+            "sum": 0
+          }
+        },
+        "peak_input_tokens": {
+          "n": 3,
+          "min": 19951,
+          "median": 19952,
+          "max": 19953,
+          "mean": 19952,
+          "sum": 59856
+        },
+        "l1_previews": {
+          "n": 3,
+          "min": 0,
+          "median": 0,
+          "max": 0,
+          "mean": 0,
+          "sum": 0
+        },
+        "l2_completed": {
+          "n": 3,
+          "min": 0,
+          "median": 0,
+          "max": 0,
+          "mean": 0,
+          "sum": 0
+        },
+        "original_reads": {
+          "n": 3,
+          "min": 0,
+          "median": 0,
+          "max": 0,
+          "mean": 0,
+          "sum": 0
+        },
+        "research_facts_cited": {
+          "n": 3,
+          "min": 8,
+          "median": 8,
+          "max": 8,
+          "mean": 8,
+          "sum": 24
+        },
+        "report_facts_cited": {
+          "n": 3,
+          "min": 8,
+          "median": 8,
+          "max": 8,
+          "mean": 8,
+          "sum": 24
+        },
+        "research_stage_s": {
+          "n": 3,
+          "min": 25.7333,
+          "median": 27.433,
+          "max": 28.1211,
+          "mean": 27.0958,
+          "sum": 81.2874
+        },
+        "approval_to_delivery_s": {
+          "n": 3,
+          "min": 26.781,
+          "median": 28.594,
+          "max": 29.032,
+          "mean": 28.1357,
+          "sum": 84.407
+        }
+      },
+      "B": {
+        "statuses": {
+          "pass": 3
+        },
+        "accepted_samples": 3,
+        "delivered": 3,
+        "observed_facts_for_all_delivered": {
+          "research_facts_cited": {
+            "n": 3,
+            "min": 8,
+            "median": 8,
+            "max": 8,
+            "mean": 8,
+            "sum": 24
+          },
+          "report_facts_cited": {
+            "n": 3,
+            "min": 8,
+            "median": 8,
+            "max": 8,
+            "mean": 8,
+            "sum": 24
+          }
+        },
+        "l2_observed_failed_candidates": 0,
+        "primary_usage": {
+          "input_tokens": {
+            "n": 3,
+            "min": 60133,
+            "median": 65627,
+            "max": 66163,
+            "mean": 63974.3333,
+            "sum": 191923
+          },
+          "output_tokens": {
+            "n": 3,
+            "min": 4818,
+            "median": 4859,
+            "max": 5413,
+            "mean": 5030,
+            "sum": 15090
+          },
+          "total_tokens": {
+            "n": 3,
+            "min": 64992,
+            "median": 70445,
+            "max": 71576,
+            "mean": 69004.3333,
+            "sum": 207013
+          },
+          "model_calls": {
+            "n": 3,
+            "min": 12,
+            "median": 13,
+            "max": 13,
+            "mean": 12.6667,
+            "sum": 38
+          }
+        },
+        "summary_usage": {
+          "input_tokens": {
+            "n": 3,
+            "min": 0,
+            "median": 0,
+            "max": 0,
+            "mean": 0,
+            "sum": 0
+          },
+          "output_tokens": {
+            "n": 3,
+            "min": 0,
+            "median": 0,
+            "max": 0,
+            "mean": 0,
+            "sum": 0
+          },
+          "total_tokens": {
+            "n": 3,
+            "min": 0,
+            "median": 0,
+            "max": 0,
+            "mean": 0,
+            "sum": 0
+          },
+          "model_calls": {
+            "n": 3,
+            "min": 0,
+            "median": 0,
+            "max": 0,
+            "mean": 0,
+            "sum": 0
+          }
+        },
+        "peak_input_tokens": {
+          "n": 3,
+          "min": 8961,
+          "median": 8988,
+          "max": 8991,
+          "mean": 8980,
+          "sum": 26940
+        },
+        "l1_previews": {
+          "n": 3,
+          "min": 8,
+          "median": 8,
+          "max": 8,
+          "mean": 8,
+          "sum": 24
+        },
+        "l2_completed": {
+          "n": 3,
+          "min": 0,
+          "median": 0,
+          "max": 0,
+          "mean": 0,
+          "sum": 0
+        },
+        "original_reads": {
+          "n": 3,
+          "min": 2,
+          "median": 2,
+          "max": 2,
+          "mean": 2,
+          "sum": 6
+        },
+        "research_facts_cited": {
+          "n": 3,
+          "min": 8,
+          "median": 8,
+          "max": 8,
+          "mean": 8,
+          "sum": 24
+        },
+        "report_facts_cited": {
+          "n": 3,
+          "min": 8,
+          "median": 8,
+          "max": 8,
+          "mean": 8,
+          "sum": 24
+        },
+        "research_stage_s": {
+          "n": 3,
+          "min": 27.749,
+          "median": 28.2481,
+          "max": 30.5421,
+          "mean": 28.8464,
+          "sum": 86.5392
+        },
+        "approval_to_delivery_s": {
+          "n": 3,
+          "min": 28.969,
+          "median": 29.282,
+          "max": 31.719,
+          "mean": 29.99,
+          "sum": 89.97
+        }
+      },
+      "C": {
+        "statuses": {
+          "pass": 3
+        },
+        "accepted_samples": 3,
+        "delivered": 3,
+        "observed_facts_for_all_delivered": {
+          "research_facts_cited": {
+            "n": 3,
+            "min": 8,
+            "median": 8,
+            "max": 8,
+            "mean": 8,
+            "sum": 24
+          },
+          "report_facts_cited": {
+            "n": 3,
+            "min": 7,
+            "median": 8,
+            "max": 8,
+            "mean": 7.6667,
+            "sum": 23
+          }
+        },
+        "l2_observed_failed_candidates": 0,
+        "primary_usage": {
+          "input_tokens": {
+            "n": 3,
+            "min": 62291,
+            "median": 67119,
+            "max": 67799,
+            "mean": 65736.3333,
+            "sum": 197209
+          },
+          "output_tokens": {
+            "n": 3,
+            "min": 6460,
+            "median": 7312,
+            "max": 7406,
+            "mean": 7059.3333,
+            "sum": 21178
+          },
+          "total_tokens": {
+            "n": 3,
+            "min": 69697,
+            "median": 73579,
+            "max": 75111,
+            "mean": 72795.6667,
+            "sum": 218387
+          },
+          "model_calls": {
+            "n": 3,
+            "min": 14,
+            "median": 15,
+            "max": 15,
+            "mean": 14.6667,
+            "sum": 44
+          }
+        },
+        "summary_usage": {
+          "input_tokens": {
+            "n": 3,
+            "min": 9440,
+            "median": 9613,
+            "max": 9705,
+            "mean": 9586,
+            "sum": 28758
+          },
+          "output_tokens": {
+            "n": 3,
+            "min": 1598,
+            "median": 2411,
+            "max": 2567,
+            "mean": 2192,
+            "sum": 6576
+          },
+          "total_tokens": {
+            "n": 3,
+            "min": 11038,
+            "median": 12024,
+            "max": 12272,
+            "mean": 11778,
+            "sum": 35334
+          },
+          "model_calls": {
+            "n": 3,
+            "min": 2,
+            "median": 2,
+            "max": 2,
+            "mean": 2,
+            "sum": 6
+          }
+        },
+        "peak_input_tokens": {
+          "n": 3,
+          "min": 5925,
+          "median": 6242,
+          "max": 6244,
+          "mean": 6137,
+          "sum": 18411
+        },
+        "l1_previews": {
+          "n": 3,
+          "min": 8,
+          "median": 8,
+          "max": 8,
+          "mean": 8,
+          "sum": 24
+        },
+        "l2_completed": {
+          "n": 3,
+          "min": 2,
+          "median": 2,
+          "max": 2,
+          "mean": 2,
+          "sum": 6
+        },
+        "original_reads": {
+          "n": 3,
+          "min": 2,
+          "median": 2,
+          "max": 2,
+          "mean": 2,
+          "sum": 6
+        },
+        "research_facts_cited": {
+          "n": 3,
+          "min": 8,
+          "median": 8,
+          "max": 8,
+          "mean": 8,
+          "sum": 24
+        },
+        "report_facts_cited": {
+          "n": 3,
+          "min": 7,
+          "median": 8,
+          "max": 8,
+          "mean": 7.6667,
+          "sum": 23
+        },
+        "research_stage_s": {
+          "n": 3,
+          "min": 41.7637,
+          "median": 44.3169,
+          "max": 44.605,
+          "mean": 43.5619,
+          "sum": 130.6856
+        },
+        "approval_to_delivery_s": {
+          "n": 3,
+          "min": 42.766,
+          "median": 45.375,
+          "max": 45.641,
+          "mean": 44.594,
+          "sum": 133.782
+        }
+      }
+    },
+    "comparisons_using_group_mean": {
+      "A_to_B": {
+        "lower_is_improvement_pct": {
+          "input_tokens": 43.9903,
+          "output_tokens": -6.7789,
+          "total_tokens": 41.9794,
+          "peak_input_tokens": 54.992
+        },
+        "matching_minimum_sample_count_met": true
+      },
+      "B_to_C": {
+        "lower_is_improvement_pct": {
+          "input_tokens": -2.7542,
+          "output_tokens": -40.3446,
+          "total_tokens": -5.4943,
+          "peak_input_tokens": 31.6592
+        },
+        "matching_minimum_sample_count_met": true
+      },
+      "A_to_C": {
+        "lower_is_improvement_pct": {
+          "input_tokens": 42.4476,
+          "output_tokens": -49.8585,
+          "total_tokens": 38.7915,
+          "peak_input_tokens": 69.2412
+        },
+        "matching_minimum_sample_count_met": true
+      }
+    }
+  },
+  "recovery": {
+    "statuses_with_control": {
+      "pass": 28
+    },
+    "boundaries_attempted": 9,
+    "planned_crash_samples": 27,
+    "verified_process_kills": 27,
+    "successful_recoveries": 27,
+    "verified_crash_recovery_pct": 100.0,
+    "latency_s": {
+      "restart_ready_s": {
+        "n": 27,
+        "min": 15.125,
+        "median": 18.469,
+        "max": 22.062,
+        "mean": 18.4919,
+        "sum": 499.28
+      },
+      "restart_to_progress_s": {
+        "n": 27,
+        "min": 17.422,
+        "median": 19.297,
+        "max": 22.891,
+        "mean": 19.4722,
+        "sum": 525.749
+      },
+      "restart_to_terminal_s": {
+        "n": 27,
+        "min": 17.5,
+        "median": 21.719,
+        "max": 26.203,
+        "mean": 21.9329,
+        "sum": 592.188
+      }
+    },
+    "committed_specialist_steps_reused": 27,
+    "specialists_in_already_completed_roots": 6,
+    "committed_specialists_reexecuted": 0,
+    "legitimate_specialist_reruns": 3,
+    "legitimate_manager_model_reruns": 3,
+    "duplicate_deliveries": 0,
+    "reported_terminal_inconsistencies": 0,
+    "reported_budget_inconsistencies": 0,
+    "groups": {
+      "A": {
+        "statuses": {
+          "pass": 3
+        },
+        "restart_to_progress_s": {
+          "n": 3,
+          "min": 18.312,
+          "median": 22.734,
+          "max": 22.891,
+          "mean": 21.3123,
+          "sum": 63.937
+        },
+        "restart_to_terminal_s": {
+          "n": 3,
+          "min": 21.625,
+          "median": 26.063,
+          "max": 26.203,
+          "mean": 24.6303,
+          "sum": 73.891
+        },
+        "new_model_calls": {
+          "n": 3,
+          "min": 10,
+          "median": 10,
+          "max": 10,
+          "mean": 10,
+          "sum": 30
+        },
+        "new_tool_receipts": {
+          "n": 3,
+          "min": 3,
+          "median": 3,
+          "max": 3,
+          "mean": 3,
+          "sum": 9
+        },
+        "new_business_tool_calls": {
+          "n": 3,
+          "min": 2,
+          "median": 2,
+          "max": 2,
+          "mean": 2,
+          "sum": 6
+        },
+        "samples": [
+          {
+            "sample": "A-1",
+            "status": "pass",
+            "milestone": "brief_ready",
+            "restart_to_progress_s": 18.312,
+            "restart_to_terminal_s": 21.625,
+            "new_model_calls": 10,
+            "new_tool_receipts": 3,
+            "new_business_tool_calls": 2
+          },
+          {
+            "sample": "A-2",
+            "status": "pass",
+            "milestone": "brief_ready",
+            "restart_to_progress_s": 22.734,
+            "restart_to_terminal_s": 26.063,
+            "new_model_calls": 10,
+            "new_tool_receipts": 3,
+            "new_business_tool_calls": 2
+          },
+          {
+            "sample": "A-3",
+            "status": "pass",
+            "milestone": "brief_ready",
+            "restart_to_progress_s": 22.891,
+            "restart_to_terminal_s": 26.203,
+            "new_model_calls": 10,
+            "new_tool_receipts": 3,
+            "new_business_tool_calls": 2
+          }
+        ]
+      },
+      "B1": {
+        "statuses": {
+          "pass": 3
+        },
+        "restart_to_progress_s": {
+          "n": 3,
+          "min": 17.5,
+          "median": 19.281,
+          "max": 19.297,
+          "mean": 18.6927,
+          "sum": 56.078
+        },
+        "restart_to_terminal_s": {
+          "n": 3,
+          "min": 20.657,
+          "median": 22.312,
+          "max": 22.328,
+          "mean": 21.7657,
+          "sum": 65.297
+        },
+        "new_model_calls": {
+          "n": 3,
+          "min": 10,
+          "median": 10,
+          "max": 10,
+          "mean": 10,
+          "sum": 30
+        },
+        "new_tool_receipts": {
+          "n": 3,
+          "min": 3,
+          "median": 3,
+          "max": 3,
+          "mean": 3,
+          "sum": 9
+        },
+        "new_business_tool_calls": {
+          "n": 3,
+          "min": 2,
+          "median": 2,
+          "max": 2,
+          "mean": 2,
+          "sum": 6
+        },
+        "samples": [
+          {
+            "sample": "B1-1",
+            "status": "pass",
+            "milestone": "brief_ready",
+            "restart_to_progress_s": 17.5,
+            "restart_to_terminal_s": 20.657,
+            "new_model_calls": 10,
+            "new_tool_receipts": 3,
+            "new_business_tool_calls": 2
+          },
+          {
+            "sample": "B1-2",
+            "status": "pass",
+            "milestone": "brief_ready",
+            "restart_to_progress_s": 19.297,
+            "restart_to_terminal_s": 22.312,
+            "new_model_calls": 10,
+            "new_tool_receipts": 3,
+            "new_business_tool_calls": 2
+          },
+          {
+            "sample": "B1-3",
+            "status": "pass",
+            "milestone": "brief_ready",
+            "restart_to_progress_s": 19.281,
+            "restart_to_terminal_s": 22.328,
+            "new_model_calls": 10,
+            "new_tool_receipts": 3,
+            "new_business_tool_calls": 2
+          }
+        ]
+      },
+      "B2": {
+        "statuses": {
+          "pass": 3
+        },
+        "restart_to_progress_s": {
+          "n": 3,
+          "min": 17.875,
+          "median": 18.484,
+          "max": 18.484,
+          "mean": 18.281,
+          "sum": 54.843
+        },
+        "restart_to_terminal_s": {
+          "n": 3,
+          "min": 20.594,
+          "median": 21.203,
+          "max": 21.234,
+          "mean": 21.0103,
+          "sum": 63.031
+        },
+        "new_model_calls": {
+          "n": 3,
+          "min": 9,
+          "median": 9,
+          "max": 9,
+          "mean": 9,
+          "sum": 27
+        },
+        "new_tool_receipts": {
+          "n": 3,
+          "min": 3,
+          "median": 3,
+          "max": 3,
+          "mean": 3,
+          "sum": 9
+        },
+        "new_business_tool_calls": {
+          "n": 3,
+          "min": 2,
+          "median": 2,
+          "max": 2,
+          "mean": 2,
+          "sum": 6
+        },
+        "samples": [
+          {
+            "sample": "B2-1",
+            "status": "pass",
+            "milestone": "new_manager_model_step",
+            "restart_to_progress_s": 17.875,
+            "restart_to_terminal_s": 20.594,
+            "new_model_calls": 9,
+            "new_tool_receipts": 3,
+            "new_business_tool_calls": 2
+          },
+          {
+            "sample": "B2-2",
+            "status": "pass",
+            "milestone": "new_manager_model_step",
+            "restart_to_progress_s": 18.484,
+            "restart_to_terminal_s": 21.203,
+            "new_model_calls": 9,
+            "new_tool_receipts": 3,
+            "new_business_tool_calls": 2
+          },
+          {
+            "sample": "B2-3",
+            "status": "pass",
+            "milestone": "new_manager_model_step",
+            "restart_to_progress_s": 18.484,
+            "restart_to_terminal_s": 21.234,
+            "new_model_calls": 9,
+            "new_tool_receipts": 3,
+            "new_business_tool_calls": 2
+          }
+        ]
+      },
+      "C": {
+        "statuses": {
+          "pass": 3
+        },
+        "restart_to_progress_s": {
+          "n": 3,
+          "min": 17.468,
+          "median": 17.937,
+          "max": 18.031,
+          "mean": 17.812,
+          "sum": 53.436
+        },
+        "restart_to_terminal_s": {
+          "n": 3,
+          "min": 20.297,
+          "median": 20.719,
+          "max": 20.797,
+          "mean": 20.6043,
+          "sum": 61.813
+        },
+        "new_model_calls": {
+          "n": 3,
+          "min": 6,
+          "median": 6,
+          "max": 6,
+          "mean": 6,
+          "sum": 18
+        },
+        "new_tool_receipts": {
+          "n": 3,
+          "min": 2,
+          "median": 2,
+          "max": 2,
+          "mean": 2,
+          "sum": 6
+        },
+        "new_business_tool_calls": {
+          "n": 3,
+          "min": 1,
+          "median": 1,
+          "max": 1,
+          "mean": 1,
+          "sum": 3
+        },
+        "samples": [
+          {
+            "sample": "C-1",
+            "status": "pass",
+            "milestone": "public_signal_step_committed",
+            "restart_to_progress_s": 17.468,
+            "restart_to_terminal_s": 20.297,
+            "new_model_calls": 6,
+            "new_tool_receipts": 2,
+            "new_business_tool_calls": 1
+          },
+          {
+            "sample": "C-2",
+            "status": "pass",
+            "milestone": "public_signal_step_committed",
+            "restart_to_progress_s": 18.031,
+            "restart_to_terminal_s": 20.797,
+            "new_model_calls": 6,
+            "new_tool_receipts": 2,
+            "new_business_tool_calls": 1
+          },
+          {
+            "sample": "C-3",
+            "status": "pass",
+            "milestone": "public_signal_step_committed",
+            "restart_to_progress_s": 17.937,
+            "restart_to_terminal_s": 20.719,
+            "new_model_calls": 6,
+            "new_tool_receipts": 2,
+            "new_business_tool_calls": 1
+          }
+        ]
+      },
+      "D": {
+        "statuses": {
+          "pass": 3
+        },
+        "restart_to_progress_s": {
+          "n": 3,
+          "min": 17.719,
+          "median": 17.781,
+          "max": 17.891,
+          "mean": 17.797,
+          "sum": 53.391
+        },
+        "restart_to_terminal_s": {
+          "n": 3,
+          "min": 20.25,
+          "median": 20.313,
+          "max": 20.86,
+          "mean": 20.4743,
+          "sum": 61.423
+        },
+        "new_model_calls": {
+          "n": 3,
+          "min": 4,
+          "median": 4,
+          "max": 4,
+          "mean": 4,
+          "sum": 12
+        },
+        "new_tool_receipts": {
+          "n": 3,
+          "min": 1,
+          "median": 1,
+          "max": 1,
+          "mean": 1,
+          "sum": 3
+        },
+        "new_business_tool_calls": {
+          "n": 3,
+          "min": 0,
+          "median": 0,
+          "max": 0,
+          "mean": 0,
+          "sum": 0
+        },
+        "samples": [
+          {
+            "sample": "D-1",
+            "status": "pass",
+            "milestone": "new_manager_model_step",
+            "restart_to_progress_s": 17.891,
+            "restart_to_terminal_s": 20.86,
+            "new_model_calls": 4,
+            "new_tool_receipts": 1,
+            "new_business_tool_calls": 0
+          },
+          {
+            "sample": "D-2",
+            "status": "pass",
+            "milestone": "new_manager_model_step",
+            "restart_to_progress_s": 17.781,
+            "restart_to_terminal_s": 20.25,
+            "new_model_calls": 4,
+            "new_tool_receipts": 1,
+            "new_business_tool_calls": 0
+          },
+          {
+            "sample": "D-3",
+            "status": "pass",
+            "milestone": "new_manager_model_step",
+            "restart_to_progress_s": 17.719,
+            "restart_to_terminal_s": 20.313,
+            "new_model_calls": 4,
+            "new_tool_receipts": 1,
+            "new_business_tool_calls": 0
+          }
+        ]
+      },
+      "E": {
+        "statuses": {
+          "pass": 3
+        },
+        "restart_to_progress_s": {
+          "n": 3,
+          "min": 19.672,
+          "median": 19.672,
+          "max": 20.422,
+          "mean": 19.922,
+          "sum": 59.766
+        },
+        "restart_to_terminal_s": {
+          "n": 3,
+          "min": 22.359,
+          "median": 22.39,
+          "max": 23.094,
+          "mean": 22.6143,
+          "sum": 67.843
+        },
+        "new_model_calls": {
+          "n": 3,
+          "min": 4,
+          "median": 4,
+          "max": 4,
+          "mean": 4,
+          "sum": 12
+        },
+        "new_tool_receipts": {
+          "n": 3,
+          "min": 1,
+          "median": 1,
+          "max": 1,
+          "mean": 1,
+          "sum": 3
+        },
+        "new_business_tool_calls": {
+          "n": 3,
+          "min": 0,
+          "median": 0,
+          "max": 0,
+          "mean": 0,
+          "sum": 0
+        },
+        "samples": [
+          {
+            "sample": "E-1",
+            "status": "pass",
+            "milestone": "new_manager_model_step",
+            "restart_to_progress_s": 20.422,
+            "restart_to_terminal_s": 23.094,
+            "new_model_calls": 4,
+            "new_tool_receipts": 1,
+            "new_business_tool_calls": 0
+          },
+          {
+            "sample": "E-2",
+            "status": "pass",
+            "milestone": "new_manager_model_step",
+            "restart_to_progress_s": 19.672,
+            "restart_to_terminal_s": 22.359,
+            "new_model_calls": 4,
+            "new_tool_receipts": 1,
+            "new_business_tool_calls": 0
+          },
+          {
+            "sample": "E-3",
+            "status": "pass",
+            "milestone": "new_manager_model_step",
+            "restart_to_progress_s": 19.672,
+            "restart_to_terminal_s": 22.39,
+            "new_model_calls": 4,
+            "new_tool_receipts": 1,
+            "new_business_tool_calls": 0
+          }
+        ]
+      },
+      "F1": {
+        "statuses": {
+          "pass": 3
+        },
+        "restart_to_progress_s": {
+          "n": 3,
+          "min": 20.297,
+          "median": 20.406,
+          "max": 20.547,
+          "mean": 20.4167,
+          "sum": 61.25
+        },
+        "restart_to_terminal_s": {
+          "n": 3,
+          "min": 22.547,
+          "median": 23.187,
+          "max": 23.265,
+          "mean": 22.9997,
+          "sum": 68.999
+        },
+        "new_model_calls": {
+          "n": 3,
+          "min": 0,
+          "median": 0,
+          "max": 0,
+          "mean": 0,
+          "sum": 0
+        },
+        "new_tool_receipts": {
+          "n": 3,
+          "min": 0,
+          "median": 0,
+          "max": 0,
+          "mean": 0,
+          "sum": 0
+        },
+        "new_business_tool_calls": {
+          "n": 3,
+          "min": 0,
+          "median": 0,
+          "max": 0,
+          "mean": 0,
+          "sum": 0
+        },
+        "samples": [
+          {
+            "sample": "F1-1",
+            "status": "pass",
+            "milestone": "native_report_event",
+            "restart_to_progress_s": 20.547,
+            "restart_to_terminal_s": 22.547,
+            "new_model_calls": 0,
+            "new_tool_receipts": 0,
+            "new_business_tool_calls": 0
+          },
+          {
+            "sample": "F1-2",
+            "status": "pass",
+            "milestone": "native_report_event",
+            "restart_to_progress_s": 20.406,
+            "restart_to_terminal_s": 23.265,
+            "new_model_calls": 0,
+            "new_tool_receipts": 0,
+            "new_business_tool_calls": 0
+          },
+          {
+            "sample": "F1-3",
+            "status": "pass",
+            "milestone": "native_report_event",
+            "restart_to_progress_s": 20.297,
+            "restart_to_terminal_s": 23.187,
+            "new_model_calls": 0,
+            "new_tool_receipts": 0,
+            "new_business_tool_calls": 0
+          }
+        ]
+      },
+      "F2": {
+        "statuses": {
+          "pass": 3
+        },
+        "restart_to_progress_s": {
+          "n": 3,
+          "min": 19.954,
+          "median": 21.141,
+          "max": 21.312,
+          "mean": 20.8023,
+          "sum": 62.407
+        },
+        "restart_to_terminal_s": {
+          "n": 3,
+          "min": 22.125,
+          "median": 23.422,
+          "max": 23.438,
+          "mean": 22.995,
+          "sum": 68.985
+        },
+        "new_model_calls": {
+          "n": 3,
+          "min": 0,
+          "median": 0,
+          "max": 0,
+          "mean": 0,
+          "sum": 0
+        },
+        "new_tool_receipts": {
+          "n": 3,
+          "min": 0,
+          "median": 0,
+          "max": 0,
+          "mean": 0,
+          "sum": 0
+        },
+        "new_business_tool_calls": {
+          "n": 3,
+          "min": 0,
+          "median": 0,
+          "max": 0,
+          "mean": 0,
+          "sum": 0
+        },
+        "samples": [
+          {
+            "sample": "F2-1",
+            "status": "pass",
+            "milestone": "native_report_event",
+            "restart_to_progress_s": 19.954,
+            "restart_to_terminal_s": 22.125,
+            "new_model_calls": 0,
+            "new_tool_receipts": 0,
+            "new_business_tool_calls": 0
+          },
+          {
+            "sample": "F2-2",
+            "status": "pass",
+            "milestone": "native_report_event",
+            "restart_to_progress_s": 21.312,
+            "restart_to_terminal_s": 23.422,
+            "new_model_calls": 0,
+            "new_tool_receipts": 0,
+            "new_business_tool_calls": 0
+          },
+          {
+            "sample": "F2-3",
+            "status": "pass",
+            "milestone": "native_report_event",
+            "restart_to_progress_s": 21.141,
+            "restart_to_terminal_s": 23.438,
+            "new_model_calls": 0,
+            "new_tool_receipts": 0,
+            "new_business_tool_calls": 0
+          }
+        ]
+      },
+      "F3": {
+        "statuses": {
+          "pass": 3
+        },
+        "restart_to_progress_s": {
+          "n": 3,
+          "min": 17.422,
+          "median": 21.594,
+          "max": 21.625,
+          "mean": 20.2137,
+          "sum": 60.641
+        },
+        "restart_to_terminal_s": {
+          "n": 3,
+          "min": 17.5,
+          "median": 21.687,
+          "max": 21.719,
+          "mean": 20.302,
+          "sum": 60.906
+        },
+        "new_model_calls": {
+          "n": 3,
+          "min": 0,
+          "median": 0,
+          "max": 0,
+          "mean": 0,
+          "sum": 0
+        },
+        "new_tool_receipts": {
+          "n": 3,
+          "min": 0,
+          "median": 0,
+          "max": 0,
+          "mean": 0,
+          "sum": 0
+        },
+        "new_business_tool_calls": {
+          "n": 3,
+          "min": 0,
+          "median": 0,
+          "max": 0,
+          "mean": 0,
+          "sum": 0
+        },
+        "samples": [
+          {
+            "sample": "F3-1",
+            "status": "pass",
+            "milestone": "terminal_delivered",
+            "restart_to_progress_s": 17.422,
+            "restart_to_terminal_s": 17.5,
+            "new_model_calls": 0,
+            "new_tool_receipts": 0,
+            "new_business_tool_calls": 0
+          },
+          {
+            "sample": "F3-2",
+            "status": "pass",
+            "milestone": "terminal_delivered",
+            "restart_to_progress_s": 21.625,
+            "restart_to_terminal_s": 21.719,
+            "new_model_calls": 0,
+            "new_tool_receipts": 0,
+            "new_business_tool_calls": 0
+          },
+          {
+            "sample": "F3-3",
+            "status": "pass",
+            "milestone": "terminal_delivered",
+            "restart_to_progress_s": 21.594,
+            "restart_to_terminal_s": 21.687,
+            "new_model_calls": 0,
+            "new_tool_receipts": 0,
+            "new_business_tool_calls": 0
+          }
+        ]
+      }
+    }
+  },
+  "budget": {
+    "statuses": {
+      "pass": 12,
+      "fail": 21
+    },
+    "request_count": 1506,
+    "decisions": {
+      "admitted": 129,
+      "rejected": 258,
+      "error": 1119
+    },
+    "duplicate_settlements": 258,
+    "hard_limit_violations": 0,
+    "database_errors": 1119,
+    "reconciled_samples": 33,
+    "duplicate_settlement_change_samples": 0,
+    "groups": {
+      "model-10": {
+        "statuses": {
+          "pass": 3
+        },
+        "decisions": {
+          "admitted": 12,
+          "rejected": 18
+        },
+        "admission_ms_across_samples": {
+          "p50": {
+            "n": 3,
+            "min": 68.414,
+            "median": 84.972,
+            "max": 102.933,
+            "mean": 85.4397,
+            "sum": 256.319
+          },
+          "p95": {
+            "n": 3,
+            "min": 98.157,
+            "median": 115.067,
+            "max": 136.264,
+            "mean": 116.496,
+            "sum": 349.488
+          },
+          "p99": {
+            "n": 3,
+            "min": 101.555,
+            "median": 117.659,
+            "max": 138.375,
+            "mean": 119.1963,
+            "sum": 357.589
+          }
+        },
+        "max_simultaneous_waiting_pg_backends": 9,
+        "admission_errors_by_cause": {}
+      },
+      "tool-10": {
+        "statuses": {
+          "pass": 3
+        },
+        "decisions": {
+          "rejected": 18,
+          "admitted": 12
+        },
+        "admission_ms_across_samples": {
+          "p50": {
+            "n": 3,
+            "min": 64.801,
+            "median": 76.263,
+            "max": 80.679,
+            "mean": 73.9143,
+            "sum": 221.743
+          },
+          "p95": {
+            "n": 3,
+            "min": 90.028,
+            "median": 111.692,
+            "max": 115.195,
+            "mean": 105.6383,
+            "sum": 316.915
+          },
+          "p99": {
+            "n": 3,
+            "min": 92.052,
+            "median": 115.223,
+            "max": 120.357,
+            "mean": 109.2107,
+            "sum": 327.632
+          }
+        },
+        "max_simultaneous_waiting_pg_backends": 9,
+        "admission_errors_by_cause": {}
+      },
+      "search-10": {
+        "statuses": {
+          "pass": 3
+        },
+        "decisions": {
+          "rejected": 21,
+          "admitted": 9
+        },
+        "admission_ms_across_samples": {
+          "p50": {
+            "n": 3,
+            "min": 57.6,
+            "median": 70.482,
+            "max": 87.118,
+            "mean": 71.7333,
+            "sum": 215.2
+          },
+          "p95": {
+            "n": 3,
+            "min": 84.299,
+            "median": 101.143,
+            "max": 125.088,
+            "mean": 103.51,
+            "sum": 310.53
+          },
+          "p99": {
+            "n": 3,
+            "min": 88.087,
+            "median": 102.622,
+            "max": 128.591,
+            "mean": 106.4333,
+            "sum": 319.3
+          }
+        },
+        "max_simultaneous_waiting_pg_backends": 9,
+        "admission_errors_by_cause": {}
+      },
+      "model-50": {
+        "statuses": {
+          "fail": 3
+        },
+        "decisions": {
+          "error": 108,
+          "admitted": 12,
+          "rejected": 30
+        },
+        "admission_ms_across_samples": {
+          "p50": {
+            "n": 3,
+            "min": 3004.42,
+            "median": 3006.609,
+            "max": 3007.631,
+            "mean": 3006.22,
+            "sum": 9018.66
+          },
+          "p95": {
+            "n": 3,
+            "min": 3102.046,
+            "median": 3119.713,
+            "max": 3125.361,
+            "mean": 3115.7067,
+            "sum": 9347.12
+          },
+          "p99": {
+            "n": 3,
+            "min": 3112.081,
+            "median": 3130.996,
+            "max": 3144.899,
+            "mean": 3129.3253,
+            "sum": 9387.976
+          }
+        },
+        "max_simultaneous_waiting_pg_backends": 14,
+        "admission_errors_by_cause": {
+          "ExecutionControlError → TimeoutError": 108
+        }
+      },
+      "tool-50": {
+        "statuses": {
+          "fail": 3
+        },
+        "decisions": {
+          "admitted": 12,
+          "error": 108,
+          "rejected": 30
+        },
+        "admission_ms_across_samples": {
+          "p50": {
+            "n": 3,
+            "min": 3006.483,
+            "median": 3012.685,
+            "max": 3013.32,
+            "mean": 3010.8293,
+            "sum": 9032.488
+          },
+          "p95": {
+            "n": 3,
+            "min": 3113.341,
+            "median": 3122.478,
+            "max": 3128.821,
+            "mean": 3121.5467,
+            "sum": 9364.64
+          },
+          "p99": {
+            "n": 3,
+            "min": 3123.197,
+            "median": 3135.731,
+            "max": 3140.311,
+            "mean": 3133.0797,
+            "sum": 9399.239
+          }
+        },
+        "max_simultaneous_waiting_pg_backends": 14,
+        "admission_errors_by_cause": {
+          "ExecutionControlError → TimeoutError": 108
+        }
+      },
+      "search-50": {
+        "statuses": {
+          "fail": 3
+        },
+        "decisions": {
+          "admitted": 9,
+          "rejected": 33,
+          "error": 108
+        },
+        "admission_ms_across_samples": {
+          "p50": {
+            "n": 3,
+            "min": 3006.827,
+            "median": 3013.262,
+            "max": 3013.889,
+            "mean": 3011.326,
+            "sum": 9033.978
+          },
+          "p95": {
+            "n": 3,
+            "min": 3112.63,
+            "median": 3115.404,
+            "max": 3128.256,
+            "mean": 3118.7633,
+            "sum": 9356.29
+          },
+          "p99": {
+            "n": 3,
+            "min": 3126.274,
+            "median": 3127.686,
+            "max": 3150.254,
+            "mean": 3134.738,
+            "sum": 9404.214
+          }
+        },
+        "max_simultaneous_waiting_pg_backends": 14,
+        "admission_errors_by_cause": {
+          "ExecutionControlError → TimeoutError": 108
+        }
+      },
+      "model-100": {
+        "statuses": {
+          "fail": 3
+        },
+        "decisions": {
+          "admitted": 12,
+          "error": 258,
+          "rejected": 30
+        },
+        "admission_ms_across_samples": {
+          "p50": {
+            "n": 3,
+            "min": 3003.559,
+            "median": 3009.308,
+            "max": 3016.207,
+            "mean": 3009.6913,
+            "sum": 9029.074
+          },
+          "p95": {
+            "n": 3,
+            "min": 3095.791,
+            "median": 3100.83,
+            "max": 3112.892,
+            "mean": 3103.171,
+            "sum": 9309.513
+          },
+          "p99": {
+            "n": 3,
+            "min": 3125.188,
+            "median": 3132.886,
+            "max": 3141.059,
+            "mean": 3133.0443,
+            "sum": 9399.133
+          }
+        },
+        "max_simultaneous_waiting_pg_backends": 14,
+        "admission_errors_by_cause": {
+          "ExecutionControlError → TimeoutError": 258
+        }
+      },
+      "tool-100": {
+        "statuses": {
+          "fail": 3
+        },
+        "decisions": {
+          "admitted": 12,
+          "error": 258,
+          "rejected": 30
+        },
+        "admission_ms_across_samples": {
+          "p50": {
+            "n": 3,
+            "min": 3007.279,
+            "median": 3012.41,
+            "max": 3016.926,
+            "mean": 3012.205,
+            "sum": 9036.615
+          },
+          "p95": {
+            "n": 3,
+            "min": 3089.649,
+            "median": 3097.417,
+            "max": 3109.291,
+            "mean": 3098.7857,
+            "sum": 9296.357
+          },
+          "p99": {
+            "n": 3,
+            "min": 3122.587,
+            "median": 3127.003,
+            "max": 3136.596,
+            "mean": 3128.7287,
+            "sum": 9386.186
+          }
+        },
+        "max_simultaneous_waiting_pg_backends": 14,
+        "admission_errors_by_cause": {
+          "ExecutionControlError → TimeoutError": 258
+        }
+      },
+      "search-100": {
+        "statuses": {
+          "fail": 3
+        },
+        "decisions": {
+          "rejected": 33,
+          "admitted": 9,
+          "error": 258
+        },
+        "admission_ms_across_samples": {
+          "p50": {
+            "n": 3,
+            "min": 3011.269,
+            "median": 3012.55,
+            "max": 3014.66,
+            "mean": 3012.8263,
+            "sum": 9038.479
+          },
+          "p95": {
+            "n": 3,
+            "min": 3090.753,
+            "median": 3092.243,
+            "max": 3101.886,
+            "mean": 3094.9607,
+            "sum": 9284.882
+          },
+          "p99": {
+            "n": 3,
+            "min": 3116.826,
+            "median": 3124.21,
+            "max": 3140.649,
+            "mean": 3127.2283,
+            "sum": 9381.685
+          }
+        },
+        "max_simultaneous_waiting_pg_backends": 14,
+        "admission_errors_by_cause": {
+          "ExecutionControlError → TimeoutError": 258
+        }
+      },
+      "run-isolation": {
+        "statuses": {
+          "fail": 3
+        },
+        "decisions": {
+          "admitted": 24,
+          "error": 21,
+          "rejected": 15
+        },
+        "admission_ms_across_samples": {
+          "p50": {
+            "n": 3,
+            "min": 3032.369,
+            "median": 3042.408,
+            "max": 3049.277,
+            "mean": 3041.3513,
+            "sum": 9124.054
+          },
+          "p95": {
+            "n": 3,
+            "min": 3068.862,
+            "median": 3072.834,
+            "max": 3083.629,
+            "mean": 3075.1083,
+            "sum": 9225.325
+          },
+          "p99": {
+            "n": 3,
+            "min": 3070.413,
+            "median": 3076.321,
+            "max": 3093.739,
+            "mean": 3080.1577,
+            "sum": 9240.473
+          }
+        },
+        "max_simultaneous_waiting_pg_backends": 13,
+        "admission_errors_by_cause": {
+          "ExecutionControlError → TimeoutError": 21
+        }
+      },
+      "soft-token": {
+        "statuses": {
+          "pass": 3
+        },
+        "decisions": {
+          "admitted": 6
+        },
+        "admission_ms_across_samples": {
+          "p50": {
+            "n": 3,
+            "min": 14.82,
+            "median": 15.399,
+            "max": 17.617,
+            "mean": 15.9453,
+            "sum": 47.836
+          },
+          "p95": {
+            "n": 3,
+            "min": 18.483,
+            "median": 19.598,
+            "max": 22.496,
+            "mean": 20.1923,
+            "sum": 60.577
+          },
+          "p99": {
+            "n": 3,
+            "min": 18.809,
+            "median": 19.972,
+            "max": 22.93,
+            "mean": 20.5703,
+            "sum": 61.711
+          }
+        },
+        "max_simultaneous_waiting_pg_backends": 0,
+        "admission_errors_by_cause": {}
+      }
+    }
+  },
+  "budget_diagnostic": {
+    "statuses": {
+      "pass": 15
+    },
+    "request_count": 966,
+    "decisions": {
+      "admitted": 63,
+      "rejected": 903
+    },
+    "duplicate_settlements": 126,
+    "hard_limit_violations": 0,
+    "database_errors": 0,
+    "reconciled_samples": 15,
+    "duplicate_settlement_change_samples": 0,
+    "groups": {
+      "model-100": {
+        "statuses": {
+          "pass": 3
+        },
+        "decisions": {
+          "admitted": 12,
+          "rejected": 288
+        },
+        "admission_ms_across_samples": {
+          "p50": {
+            "n": 3,
+            "min": 66.648,
+            "median": 69.237,
+            "max": 76.107,
+            "mean": 70.664,
+            "sum": 211.992
+          },
+          "p95": {
+            "n": 3,
+            "min": 86.294,
+            "median": 95.972,
+            "max": 98.422,
+            "mean": 93.5627,
+            "sum": 280.688
+          },
+          "p99": {
+            "n": 3,
+            "min": 112.503,
+            "median": 115.793,
+            "max": 116.543,
+            "mean": 114.9463,
+            "sum": 344.839
+          }
+        },
+        "max_simultaneous_waiting_pg_backends": 9,
+        "admission_errors_by_cause": {}
+      },
+      "tool-100": {
+        "statuses": {
+          "pass": 3
+        },
+        "decisions": {
+          "rejected": 288,
+          "admitted": 12
+        },
+        "admission_ms_across_samples": {
+          "p50": {
+            "n": 3,
+            "min": 68.91,
+            "median": 70.18,
+            "max": 73.38,
+            "mean": 70.8233,
+            "sum": 212.47
+          },
+          "p95": {
+            "n": 3,
+            "min": 82.136,
+            "median": 83.684,
+            "max": 86.185,
+            "mean": 84.0017,
+            "sum": 252.005
+          },
+          "p99": {
+            "n": 3,
+            "min": 96.95,
+            "median": 104.033,
+            "max": 113.278,
+            "mean": 104.7537,
+            "sum": 314.261
+          }
+        },
+        "max_simultaneous_waiting_pg_backends": 9,
+        "admission_errors_by_cause": {}
+      },
+      "search-100": {
+        "statuses": {
+          "pass": 3
+        },
+        "decisions": {
+          "rejected": 291,
+          "admitted": 9
+        },
+        "admission_ms_across_samples": {
+          "p50": {
+            "n": 3,
+            "min": 67.711,
+            "median": 72.59,
+            "max": 74.095,
+            "mean": 71.4653,
+            "sum": 214.396
+          },
+          "p95": {
+            "n": 3,
+            "min": 81.064,
+            "median": 81.712,
+            "max": 83.187,
+            "mean": 81.9877,
+            "sum": 245.963
+          },
+          "p99": {
+            "n": 3,
+            "min": 91.518,
+            "median": 93.857,
+            "max": 103.374,
+            "mean": 96.2497,
+            "sum": 288.749
+          }
+        },
+        "max_simultaneous_waiting_pg_backends": 9,
+        "admission_errors_by_cause": {}
+      },
+      "run-isolation": {
+        "statuses": {
+          "pass": 3
+        },
+        "decisions": {
+          "rejected": 36,
+          "admitted": 24
+        },
+        "admission_ms_across_samples": {
+          "p50": {
+            "n": 3,
+            "min": 47.454,
+            "median": 48.735,
+            "max": 51.709,
+            "mean": 49.2993,
+            "sum": 147.898
+          },
+          "p95": {
+            "n": 3,
+            "min": 73.876,
+            "median": 75.205,
+            "max": 80.622,
+            "mean": 76.5677,
+            "sum": 229.703
+          },
+          "p99": {
+            "n": 3,
+            "min": 75.313,
+            "median": 78.762,
+            "max": 83.944,
+            "mean": 79.3397,
+            "sum": 238.019
+          }
+        },
+        "max_simultaneous_waiting_pg_backends": 8,
+        "admission_errors_by_cause": {}
+      },
+      "soft-token": {
+        "statuses": {
+          "pass": 3
+        },
+        "decisions": {
+          "admitted": 6
+        },
+        "admission_ms_across_samples": {
+          "p50": {
+            "n": 3,
+            "min": 16.794,
+            "median": 17.793,
+            "max": 21.694,
+            "mean": 18.7603,
+            "sum": 56.281
+          },
+          "p95": {
+            "n": 3,
+            "min": 21.197,
+            "median": 22.553,
+            "max": 28.361,
+            "mean": 24.037,
+            "sum": 72.111
+          },
+          "p99": {
+            "n": 3,
+            "min": 21.588,
+            "median": 22.976,
+            "max": 28.954,
+            "mean": 24.506,
+            "sum": 73.518
+          }
+        },
+        "max_simultaneous_waiting_pg_backends": 0,
+        "admission_errors_by_cause": {}
+      }
+    }
+  },
+  "parallel": {
+    "groups": {
+      "serial": {
+        "statuses": {
+          "pass": 5
+        },
+        "accepted_samples": 5,
+        "usage": {
+          "input_tokens": {
+            "n": 5,
+            "min": 21001,
+            "median": 21011,
+            "max": 21032,
+            "mean": 21013.6,
+            "sum": 105068
+          },
+          "output_tokens": {
+            "n": 5,
+            "min": 3389,
+            "median": 3733,
+            "max": 4188,
+            "mean": 3799.8,
+            "sum": 18999
+          },
+          "total_tokens": {
+            "n": 5,
+            "min": 24400,
+            "median": 24743,
+            "max": 25202,
+            "mean": 24813.4,
+            "sum": 124067
+          },
+          "model_calls": {
+            "n": 5,
+            "min": 8,
+            "median": 8,
+            "max": 8,
+            "mean": 8,
+            "sum": 40
+          },
+          "tool_calls": {
+            "n": 5,
+            "min": 6,
+            "median": 6,
+            "max": 6,
+            "mean": 6,
+            "sum": 30
+          }
+        },
+        "roles": {
+          "public_signal": {
+            "n": 5,
+            "min": 10.3861,
+            "median": 12.5632,
+            "max": 13.2397,
+            "mean": 11.8945,
+            "sum": 59.4726
+          },
+          "internal_knowledge": {
+            "n": 5,
+            "min": 11.9431,
+            "median": 12.6612,
+            "max": 13.6086,
+            "mean": 12.7194,
+            "sum": 63.5972
+          }
+        },
+        "research_stage_s": {
+          "n": 5,
+          "min": 22.3862,
+          "median": 24.8132,
+          "max": 26.5307,
+          "mean": 24.6826,
+          "sum": 123.413
+        },
+        "overlap_s": {
+          "n": 5,
+          "min": 0,
+          "median": 0,
+          "max": 0,
+          "mean": 0,
+          "sum": 0
+        }
+      },
+      "parallel": {
+        "statuses": {
+          "pass": 5
+        },
+        "accepted_samples": 5,
+        "usage": {
+          "input_tokens": {
+            "n": 5,
+            "min": 20992,
+            "median": 21007,
+            "max": 21015,
+            "mean": 21006,
+            "sum": 105030
+          },
+          "output_tokens": {
+            "n": 5,
+            "min": 3373,
+            "median": 3388,
+            "max": 3963,
+            "mean": 3507,
+            "sum": 17535
+          },
+          "total_tokens": {
+            "n": 5,
+            "min": 24376,
+            "median": 24395,
+            "max": 24978,
+            "mean": 24513,
+            "sum": 122565
+          },
+          "model_calls": {
+            "n": 5,
+            "min": 8,
+            "median": 8,
+            "max": 8,
+            "mean": 8,
+            "sum": 40
+          },
+          "tool_calls": {
+            "n": 5,
+            "min": 6,
+            "median": 6,
+            "max": 6,
+            "mean": 6,
+            "sum": 30
+          }
+        },
+        "roles": {
+          "public_signal": {
+            "n": 5,
+            "min": 10.8368,
+            "median": 11.4578,
+            "max": 12.1058,
+            "mean": 11.4487,
+            "sum": 57.2433
+          },
+          "internal_knowledge": {
+            "n": 5,
+            "min": 10.4898,
+            "median": 11.0906,
+            "max": 12.1207,
+            "mean": 11.241,
+            "sum": 56.2049
+          }
+        },
+        "research_stage_s": {
+          "n": 5,
+          "min": 10.9905,
+          "median": 11.6014,
+          "max": 12.1638,
+          "mean": 11.6996,
+          "sum": 58.4982
+        },
+        "overlap_s": {
+          "n": 5,
+          "min": 10.4788,
+          "median": 11.0907,
+          "max": 11.4493,
+          "mean": 11.0265,
+          "sum": 55.1326
+        }
+      }
+    },
+    "median_improvement_pct": 53.245,
+    "median_speedup": 2.1388,
+    "paired_improvement_pct": {
+      "1": 58.5744,
+      "2": 52.3061,
+      "3": 45.6638,
+      "4": 52.0802,
+      "5": 53.2874
+    }
+  },
+  "sample_counts_by_cohort": {
+    "01-compression/formal": {
+      "pass": 9
+    },
+    "01-compression/pilot": {
+      "pass": 1,
+      "fail": 2
+    },
+    "02-dbos-recovery/formal": {
+      "pass": 28
+    },
+    "02-dbos-recovery/pilot": {
+      "pass": 7
+    },
+    "03-budget/diagnostic": {
+      "pass": 15
+    },
+    "03-budget/pilot": {
+      "pass": 4,
+      "fail": 1
+    },
+    "03-budget/formal": {
+      "pass": 12,
+      "fail": 21
+    },
+    "04-parallel/pilot": {
+      "pass": 2
+    },
+    "04-parallel/formal": {
+      "pass": 10
+    }
+  },
+  "usage_and_list_price_estimates_including_pilots": {
+    "01-compression": {
+      "deepseek:deepseek-flash": {
+        "calls": 185,
+        "unknown_usage_or_price": 0,
+        "cached_input_tokens": 366464,
+        "input_tokens": 1024801,
+        "output_tokens": 79456,
+        "total_tokens": 1104257,
+        "estimated": 0.147524,
+        "currency": "USD"
+      },
+      "volcengine:doubao-seed-2-0-mini-260428": {
+        "calls": 19,
+        "unknown_usage_or_price": 0,
+        "cached_input_tokens": 14560,
+        "input_tokens": 87986,
+        "output_tokens": 18501,
+        "total_tokens": 106487,
+        "estimated": 0.05227,
+        "currency": "CNY"
+      }
+    },
+    "04-parallel": {
+      "deepseek:deepseek-flash": {
+        "calls": 96,
+        "unknown_usage_or_price": 0,
+        "cached_input_tokens": 206336,
+        "input_tokens": 252121,
+        "output_tokens": 43888,
+        "total_tokens": 296009,
+        "estimated": 0.03382,
+        "currency": "USD"
+      }
+    }
+  },
+  "pricing_sources": [
+    "https://api-docs.deepseek.com/quick_start/pricing/",
+    "https://console.volcengine.com/ark/region%3Acn-beijing/docs/model-pricing"
+  ]
+}

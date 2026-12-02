@@ -1,0 +1,31 @@
+{
+  "research_model": "deepseek:deepseek-flash",
+  "final_report_model": "deepseek:deepseek-flash",
+  "rolling_compaction_model": "volcengine:doubao-seed-2-0-mini-260428",
+  "summarization_model": "volcengine:doubao-seed-2-0-mini-260428",
+  "research_model_max_tokens": 2200,
+  "final_report_model_max_tokens": 2400,
+  "rolling_compaction_model_max_tokens": 900,
+  "max_structured_output_retries": 1,
+  "context_capacity_tokens": 32768,
+  "budget_enabled": true,
+  "max_model_calls": 38,
+  "max_tool_calls": 16,
+  "max_search_calls": 16,
+  "max_input_tokens": 300000,
+  "max_output_tokens": 35000,
+  "manager_max_turns": 11,
+  "specialist_max_turns": 16,
+  "workflow_step_timeout_seconds": 175,
+  "tracing_enabled": false,
+  "allow_clarification": false,
+  "rag_enabled": false,
+  "search_api": "none",
+  "memory": {
+    "tool_result_max_chars": 2400,
+    "tool_result_preview_chars": 1200,
+    "compression_enabled": true,
+    "compact_threshold": 0.16,
+    "recent_model_turns": 1
+  }
+}

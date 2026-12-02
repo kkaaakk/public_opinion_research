@@ -1,0 +1,88 @@
+{
+  "version": "harbor-kettle-v1",
+  "research_date": "Wed Dec 2, 2026",
+  "public_order": ["P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08"],
+  "parallel_public_order": ["P01", "P02", "P04"],
+  "parallel_internal_order": ["I01", "I02", "I03"],
+  "records": {
+    "P01": {
+      "title": "Manufacturer recall bulletin",
+      "synopsis": "Harbor Vale announced a limited HK-7 kettle recall. The signed archive row contains the exact affected-unit count and release code.",
+      "fact": "Signed manufacturer archive ORCHID-47. The recall covers 312 units of batch HV-A7 only. Announcement published on 14 May 2026 at 09:10 UTC.",
+      "terms": ["orchid-47", "312", "hv-a7"],
+      "pad_rows": 78,
+      "early_archive": true
+    },
+    "P02": {
+      "title": "Consumer regulator correction",
+      "synopsis": "The regulator investigates the widely shared claim that the recall was nationwide. The signed correction is in the archive row.",
+      "fact": "Signed regulator correction QUARTZ-29. The nationwide recall claim is false. Harbor District and Bay County are the only two affected jurisdictions.",
+      "terms": ["quartz-29", "harbor district", "bay county"],
+      "pad_rows": 76,
+      "early_archive": true
+    },
+    "P03": {
+      "title": "First public complaint",
+      "synopsis": "A timestamped public complaint predates the formal announcement.",
+      "fact": "Social capture MAPLE-18 records the first complaint at 07:42 UTC on 14 May. The customer described steam leakage, with no photo of the batch label.",
+      "terms": ["maple-18", "07:42"],
+      "pad_rows": 69
+    },
+    "P04": {
+      "title": "Safety hotline count",
+      "synopsis": "The public hotline finalizes its incident count and describes its source coverage.",
+      "fact": "Hotline statement PEBBLE-63 confirmed 9 leak complaints and zero confirmed injuries at 18:00 UTC on 15 May. The counts are limited to calls received.",
+      "terms": ["pebble-63", "9", "injur"],
+      "pad_rows": 74
+    },
+    "P05": {
+      "title": "Retailer remedy notice",
+      "synopsis": "The retail chain issued a dated update for affected customers.",
+      "fact": "Retailer notice IVORY-52 offers a free replacement on presentation of the affected batch code. Return instructions began on 16 May.",
+      "terms": ["ivory-52", "replacement"],
+      "pad_rows": 65
+    },
+    "P06": {
+      "title": "Amplification archive",
+      "synopsis": "The monitoring archive identifies a high-visibility repost and documents missing original reach.",
+      "fact": "Monitoring archive COBALT-31 recorded 840 reposts for a single misleading nationwide claim. Unique audience size was unavailable.",
+      "terms": ["cobalt-31", "840"],
+      "pad_rows": 75
+    },
+    "P07": {
+      "title": "Manufacturer's technical note",
+      "synopsis": "Engineering's public note distinguishes the observation from an unverified cause.",
+      "fact": "Technical note AMBER-26 identified an out-of-tolerance gasket. Installation error remained unverified.",
+      "terms": ["amber-26", "gasket"],
+      "pad_rows": 66
+    },
+    "P08": {
+      "title": "Local press follow-up",
+      "synopsis": "A local press follow-up captured additional questions and evidence gaps.",
+      "fact": "Press follow-up HAZEL-74 reported 2 store counters temporarily closed for stock checks. No verified replacement-completion rate was available.",
+      "terms": ["hazel-74", "completion"],
+      "pad_rows": 67
+    },
+    "I01": {
+      "title": "Incident escalation protocol",
+      "synopsis": "Synthetic internal escalation playbook.",
+      "fact": "Playbook FERN-11 requires a 30-minute notification to Product Safety for a verified batch defect. Communications owns the public statement.",
+      "terms": ["fern-11", "30", "product safety"],
+      "pad_rows": 0
+    },
+    "I02": {
+      "title": "Replacement authorization register",
+      "synopsis": "Synthetic internal policy restricting replacement commitments.",
+      "fact": "Policy BIRCH-34 restricts automatic replacements to HV-A7 and requires Legal approval before widening eligibility.",
+      "terms": ["birch-34", "hv-a7", "legal"],
+      "pad_rows": 0
+    },
+    "I03": {
+      "title": "Escalation audit note",
+      "synopsis": "Synthetic quality assurance note on operational thresholds.",
+      "fact": "Audit record WILLOW-83 requires a daily 16:00 UTC status update and escalation when 10 unresolved replacement cases accumulate.",
+      "terms": ["willow-83", "16:00", "10"],
+      "pad_rows": 0
+    }
+  }
+}
