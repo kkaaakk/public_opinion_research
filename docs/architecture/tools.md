@@ -184,12 +184,12 @@ SDK 原生 MCP 声明提供服务方 Schema、协议状态和结构化结果。`
 
 ## 6. 业务 Agent 中的工具执行
 
-1. `ToolExecutor.invoke` 复检领域，通过 BudgetManager 原子登记实际工具调用，再调用 SDK 声明。SDK 校验 Python 工具参数、填充默认值并运行原函数。MCP 回调校验服务方 Schema 后发起 SDK 请求。
-2. Executor 根据完整结果判断取证状态并执行 L1，再记录状态和模型可见结果。同一 SDK 调用 ID 在一次调用中复用结果。普通工具错误返回 SDK，数据库、预算和取消等执行控制异常继续传播。
+1. `ToolManager.bind` 按当前 `ToolContext` 绑定 `ToolExecutor.invoke`。Manager 调用经过 `por.manager_tool`。实际执行时，`_perform` 复检领域、通过 BudgetManager 原子准入，再调用 SDK 声明。SDK 校验 Python 工具参数、填充默认值并运行原函数。MCP 回调校验服务方 Schema 后发起 SDK 请求。
+2. Executor 根据完整结果判断取证状态并执行 L1，运行时保留模型可见全文或预览、引用和状态。同一 SDK 调用 ID 通过 Future 共享实际执行结果。普通工具错误返回 SDK，数据库、预算和取消等执行控制异常继续传播。
 3. Manager 的 `Agent.as_tool()` 回调在 `por.manager_tool` 内启动独立的专业 Harness 和 Executor。SDK Runner 管理专业 Agent 的推理、并行工具调用和结构化成果。
-4. 专业调用把完整成果写入 `agent_memory`，随后由父 Step 提交完整成果和模型可见回执。DBOS 重放后 Manager 通过同一接收逻辑重建已接受引用。Step 未提交时，整个专业 Agent 从第一轮重跑，新的物理调用分别准入。 [恢复边界](dbos-deployment.md#故障恢复和用户重试)
+4. 专业调用校验 SDK 最终输出并生成两字段 `SpecialistSettlement`。确认退出后把完整成果写入 `agent_memory`，随后由父 Step 提交成果和模型可见回执。DBOS 重放后 Manager 通过同一接收逻辑重建已接受引用。Step 未提交时，整个专业 Agent 从第一轮重跑，新的物理调用分别准入。 [恢复边界](dbos-deployment.md#故障恢复和用户重试)
 
-Context Harness 在退出时关闭新准入，在宽限内等待已启动调用。已宣布但尚未执行的 SDK 调用结为取消。DBOS Finalizer 等待负责 Executor 的退出信号再交付取消终态。
+Harness 在退出时关闭新准入，使用 `finish_owned` 保护有界等待。已宣布但尚未执行的 SDK 调用结为取消。超时时，Executor 返回仍在途的调用 ID，供子调用向父级和根报告未确认退出。此状态包括工具体已结束但仍在提交账本或 Step 的调用。 [取消与终态](dbos-deployment.md#故障恢复和用户重试)
 
 ### L1 工具原文与成果查询
 
@@ -200,7 +200,7 @@ Context Harness 在退出时关闭新准入，在宽限内等待已启动调用�
 | `get_tool_result` | `result_ref`、`offset`、`limit`。默认每页 6,000 字符，最多 12,000。 | 当前调用成功保存的结果，或已接受成果公开且调用者有权查看的证据引用。 |
 | `get_research_result` | 成果 ID、`section=full/markdown`、`offset`。每页最多 12,000 字符，返回 `next_offset` 和 `total_chars`。 | Manager 接受的本 Run 成果，经角色授权后从 `agent_memory` 读取。 |
 
-两项查询沿用内部工具的明细记录和调用次数上限，免占业务工具和搜索额度。分页内容直接作为查询结果返回，原来的存储引用保持有效。
+两项查询与 L2 共用 Harness 的引用可见规则。查询保留内部工具的明细记录及单次 Agent 的 32 次上限，免占业务工具和搜索额度。分页内容直接作为查询结果返回，原来的存储引用保持有效。
 
 ## 7. 业务工具与搜索准入
 
@@ -208,19 +208,17 @@ BudgetManager 在事务内依次锁定 Run 请求和预算行。已准入的业�
 
 ## 8. 工具提示词
 
-当前入口是 [`build_dynamic_tool_prompt(tools, configurable)`](https://github.com/kkaaakk/public_opinion_research/blob/534c74a6ccab829fcca0bc8947df3a949665f8c4/src/open_deep_research/tools/registry.py#L258)，根据本次实际绑定的工具列表按领域生成名称与简短说明。
+当前入口 `build_dynamic_tool_prompt(tools, configurable)` 根据本次实际绑定的工具列表按领域生成名称与简短说明。 [工具注册表](../../src/open_deep_research/tools/registry.py)
 
 业务角色调用链：
 
-1. [`_business_agent_tools`](https://github.com/kkaaakk/public_opinion_research/blob/534c74a6ccab829fcca0bc8947df3a949665f8c4/src/open_deep_research/runtime/business_agent.py#L194) 委托 `ToolManager.discover()` 根据配置装配工具，再按角色的 `allowed_domains` 过滤，未知或未分类领域默认拒绝。
-2. [`_role_tool_prompt`](https://github.com/kkaaakk/public_opinion_research/blob/534c74a6ccab829fcca0bc8947df3a949665f8c4/src/open_deep_research/runtime/business_agent.py#L173) 把过滤后的同一工具列表传给 `build_dynamic_tool_prompt`，补充角色领域及实际工具名称白名单。
-3. [`PublicOpinionAgentSpec.format_system_prompt`](https://github.com/kkaaakk/public_opinion_research/blob/534c74a6ccab829fcca0bc8947df3a949665f8c4/src/open_deep_research/public_opinion_agents/base.py#L28) 将生成的 `retrieval_tool_prompt` 注入角色系统提示词。
+1. `discover_role_tools` 委托 `ToolManager.discover()` 根据配置装配工具，再按角色的 `allowed_domains` 过滤，未知或未分类领域默认拒绝。 [角色工具装配](../../src/open_deep_research/runtime/business_agent.py)
+2. `_role_tool_prompt` 把筛选后的同一工具列表传给 `build_dynamic_tool_prompt`，补充角色领域及实际工具名称白名单。 [角色工具提示词](../../src/open_deep_research/runtime/business_agent.py)
+3. `PublicOpinionAgentSpec.format_system_prompt` 将生成的 `retrieval_tool_prompt` 注入角色系统提示词。 [角色规范](../../src/open_deep_research/public_opinion_agents/base.py)
 
 动态说明要求模型根据已检索证据判断是否继续检索，并在证据足够时用普通最终回复结束；只有实际列表包含 `rag_search` 时，才加入基于 SOURCE 引用作出本地知识或记忆声明的约束。允许 RAG 的角色若没有取得 `rag_search`，`_role_tool_prompt` 会说明内部资料或审批依据缺失时应明确标记，避免编造。
 
-第五轮删除了已弃用且无调用方的静态 helper `get_research_tool_prompt(configurable)`：四角色运行链只使用上述动态入口，静态模板会与实际绑定工具集合脱节。`retrieval_mode` 控制前置工具装配，提示词最终以角色过滤后的实际工具集合为准。
-
-现有契约验证可参见 [角色工具隔离测试](https://github.com/kkaaakk/public_opinion_research/blob/534c74a6ccab829fcca0bc8947df3a949665f8c4/tests/test_public_opinion_tool_permissions.py#L53)、[角色 prompt 契约测试](https://github.com/kkaaakk/public_opinion_research/blob/534c74a6ccab829fcca0bc8947df3a949665f8c4/tests/test_public_opinion_agents.py#L59) 和 [无 RAG 图消费测试](https://github.com/kkaaakk/public_opinion_research/blob/534c74a6ccab829fcca0bc8947df3a949665f8c4/tests/test_graph_consumer_without_rag.py#L27)；后者验证缺失 RAG 提示及实际工具白名单进入模型上下文。
+`retrieval_mode` 控制前置工具装配，两位取证角色的提示词使用实际绑定的工具列表。 [角色工具隔离测试](../../tests/test_public_opinion_tool_permissions.py) · [角色提示词契约测试](../../tests/test_public_opinion_agents.py)
 
 ## 9. 扩展新工具
 

@@ -537,8 +537,8 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
         left_source = left.harness.results["shared-inner-id"]
         right_source = right.harness.results["shared-inner-id"]
         assert left_source.result_ref != right_source.result_ref
-        assert "Public evidence for left" in left_source.observation
-        assert "Public evidence for right" in right_source.observation
+        assert "Public evidence for left" in left_source.model_output
+        assert "Public evidence for right" in right_source.model_output
         assert (
             left.harness.last_settlement.succeeded
             and right.harness.last_settlement.succeeded
@@ -767,7 +767,8 @@ def _specialist(search, *, timeout=1, script=None, coordination=False):
     return parent, declaration
 
 
-def test_cancelled_specialist_settles_and_restores_parent_context():
+@pytest.mark.parametrize("expires", [False, True], ids=["drained", "unresolved"])
+def test_cancelled_specialist_settles_and_restores_parent_context(budget_db, expires):
     async def scenario():
         started, release = asyncio.Event(), asyncio.Event()
         child = None
@@ -780,7 +781,7 @@ def test_cancelled_specialist_settles_and_restores_parent_context():
             await release.wait()
             return "Settled evidence"
 
-        parent, declaration = _specialist(search)
+        parent, declaration = _specialist(search, timeout=0.05 if expires else 1)
         original = parent.context
         context = ToolContext(
             context=original,
@@ -788,27 +789,100 @@ def test_cancelled_specialist_settles_and_restores_parent_context():
             tool_call_id="outer",
             tool_arguments='{"task":"assignment"}',
         )
-        owner = asyncio.create_task(
-            declaration.sdk_tool.on_invoke_tool(context, context.tool_arguments)
-        )
+        scope = StageContext("run", "manager", "manager_research", 0, Configuration())
+        token = stage_context.set(scope)
         try:
-            await asyncio.wait_for(started.wait(), timeout=2)
-            owner.cancel()
-            async with asyncio.timeout(2):
-                while not child.closing:
-                    await asyncio.sleep(0)
-            owner.cancel()
-            assert not owner.done()
+            owner = asyncio.create_task(
+                declaration.sdk_tool.on_invoke_tool(context, context.tool_arguments)
+            )
+            try:
+                await asyncio.wait_for(started.wait(), timeout=2)
+                owner.cancel()
+                async with asyncio.timeout(2):
+                    while not child.closing:
+                        await asyncio.sleep(0)
+                owner.cancel()
+                assert not owner.done()
+                if expires:
+                    with pytest.raises(asyncio.CancelledError):
+                        await asyncio.wait_for(owner, timeout=2)
+                    assert child.last_settlement.in_flight_call_ids == ("inner",)
+                    assert child.results["inner"].status == "running"
+            finally:
+                release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(owner, timeout=2)
+            assert context.context is original and not parent.results
+            assert child.last_settlement.succeeded is not expires
+            assert child.last_settlement.reason == "cancelled"
+            assert scope.unsettled is expires
+            assert await child.tool_executor.drain(timeout=1) == ()
         finally:
-            release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(owner, timeout=2)
-        assert context.context is original and not parent.results
-        assert (
-            child.last_settlement.succeeded
-            and child.last_settlement.reason == "cancelled"
-        )
-        assert await child.tool_executor.drain(timeout=0.1)
+            stage_context.reset(token)
+
+    asyncio.run(scenario())
+
+
+def test_parallel_specialist_calls_keep_independent_contexts(monkeypatch, budget_db):
+    async def scenario():
+        entered, release = asyncio.Event(), asyncio.Event()
+        children = {}
+
+        @business_tool(domain="web_search")
+        async def search(context: ToolContext):
+            child = context.context.harness
+            children[child.task_id] = (child, stage_context.get())
+            if len(children) == 2:
+                entered.set()
+            await release.wait()
+            return child.task_id
+
+        async def infer(call):
+            if outputs := _outputs(call["input"]):
+                return _evidence(outputs["same-inner"])
+            return [_call(search.name, "same-inner")]
+
+        async def step(_options, execute):
+            return await execute()
+
+        monkeypatch.setattr(tool_executor.DBOS, "run_step_async", step)
+        parent, declaration = _specialist(search, script=infer, coordination=True)
+        original = parent.context
+        (bound,) = tools_manager.ToolManager.bind([declaration])
+        contexts = [
+            ToolContext(
+                context=original, tool_name=declaration.name, tool_call_id=call_id,
+                tool_arguments='{"task":"assignment"}',
+            )
+            for call_id in ("left", "right")
+        ]
+        scope = StageContext("run", "manager", "manager_research", 0, Configuration())
+        token = stage_context.set(scope)
+        try:
+            async with parent.invocation():
+                tasks = [
+                    asyncio.create_task(bound.on_invoke_tool(ctx, ctx.tool_arguments))
+                    for ctx in contexts
+                ]
+                try:
+                    await asyncio.wait_for(entered.wait(), timeout=2)
+                finally:
+                    release.set()
+                    await asyncio.gather(*tasks)
+            left, left_scope = children["left"]
+            right, right_scope = children["right"]
+            assert left is not right and left.tool_executor is not right.tool_executor
+            assert left_scope.stage_id != right_scope.stage_id
+            assert left_scope.owner_task is not right_scope.owner_task
+            assert stage_context.get() is scope
+            assert all(ctx.context is original for ctx in contexts)
+            assert left.results["same-inner"].model_output == "left"
+            assert right.results["same-inner"].model_output == "right"
+            assert parent.results["left"].artifact["result"]["findings"] == ["Verified: left"]
+            assert parent.results["right"].artifact["result"]["findings"] == ["Verified: right"]
+            assert budget_db.usage()["tool_calls"] == 2
+        finally:
+            stage_context.reset(token)
 
     asyncio.run(scenario())
 
@@ -862,7 +936,7 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
 ):
     from types import SimpleNamespace
 
-    bodies, models, admissions, outcomes = [], [], [], []
+    bodies, models, admissions, outcomes, children = [], [], [], [], []
     memory = {}
     checkpoint = None
     commit = False
@@ -874,6 +948,9 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
         if checkpoint is not None:
             return serializer.deserialize(checkpoint)
         result = await invoke()
+        artifact = result["artifact"]
+        assert memory["run", "public_signal", artifact["id"]] == artifact
+        assert "args" not in result and "observation" not in result
         if not commit:
             raise ExecutionControlError("Journal commit lost")
         checkpoint = serializer.serialize(result)
@@ -891,11 +968,16 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
     async def observe(*_args, **_kwargs):
         pass
 
+    def save(run, role, ref, value):
+        if ref.startswith("RESEARCH_"):
+            assert children[-1].last_settlement.succeeded
+        memory.setdefault((run, role, ref), value)
+
     monkeypatch.setattr(tool_executor, "DBOS", SimpleNamespace(
         workflow_id="run", step_id=7, executor_id="worker", run_step_async=run_step,
     ))
     monkeypatch.setattr(sdk_context, "DBOS", tool_executor.DBOS)
-    monkeypatch.setattr(agent_memory, "_save", lambda run, role, ref, value: memory.setdefault((run, role, ref), value))
+    monkeypatch.setattr(agent_memory, "_save", save)
     monkeypatch.setattr(budget.BudgetManager, "admit_tool", admit)
     monkeypatch.setattr(budget.BudgetManager, "settle_tool", finish)
     monkeypatch.setattr(StageContext, "observe", observe)
@@ -903,6 +985,7 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
     @business_tool(domain="web_search")
     async def search(context: ToolContext):
         bodies.append(context.tool_call_id)
+        children.append(context.context.harness)
         return "Cited evidence"
 
     async def infer(call):
@@ -917,8 +1000,9 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
 
     async def dispatch():
         parent, declaration = _specialist(search, script=infer, coordination=True)
+        original = parent.context
         context = ToolContext(
-            context=parent.context,
+            context=original,
             tool_name=declaration.name,
             tool_call_id="outer",
             tool_arguments='{"task":"assignment"}',
@@ -929,7 +1013,14 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
         try:
             sdk_tool = tools_manager.ToolManager.bind([declaration])[0]
             result = await sdk_tool.on_invoke_tool(context, context.tool_arguments)
+            state = RunState(ApprovedBrief(BRIEF, "brief-version"))
+            research = manager._ManagerResearch(state, {})
+            monkeypatch.setattr(manager, "publish_manager_result", lambda _: None)
+            await research._accept(parent)
+            artifact = state.research_results["outer"]
+            assert parent.accepted_artifacts[artifact.id] == ("public_signal", tuple(artifact.tool_refs))
         finally:
+            assert context.context is original
             stage_context.reset(token)
         return result, parent.results["outer"], len(admissions)
 
@@ -944,8 +1035,8 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
         second, second_record, second_budget = await dispatch()
         replay, replay_record, replay_budget = await dispatch()
         assert second == replay
-        assert second_record.observation == replay_record.observation
-        artifact = replay_record.observation
+        assert second_record.artifact == replay_record.artifact
+        artifact = replay_record.artifact
         [tool_ref] = artifact["tool_refs"]
         assert {artifact["id"], tool_ref}.isdisjoint(lost)
         assert len(memory) == 4
@@ -956,6 +1047,7 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
     asyncio.run(scenario())
     assert models == [False, True, False, True]
     assert bodies == ["same-inner", "same-inner"]
+    assert len({child.sdk_run_id for child in children}) == 2
     assert len(admissions) == 2 and admissions[0][0] != admissions[1][0]
     assert outcomes == [(call_id, "returned") for call_id, _ in admissions]
 
@@ -1042,8 +1134,7 @@ def test_accept_rejects_stale_report_from_parallel_evidence_batch(monkeypatch):
 
     def record(call_id, role, turn, artifact):
         return ObservedToolResult(
-            "manager", call_id, role, "{}", {}, turn,
-            status="succeeded", observation=artifact,
+            call_id, role, "{}", turn, status="succeeded", artifact=artifact,
         )
 
     def research_record(call_id, turn):

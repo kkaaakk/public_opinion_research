@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import builtins
 import logging
-from contextlib import asynccontextmanager
+from collections.abc import Callable
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any
@@ -28,9 +29,7 @@ from open_deep_research.workflow.dbos_config import (
     native_client,
 )
 
-# The SDK may finish already owned I/O and evidence after its Workflow is
-# cancelled. That cleanup cannot submit more native commands.
-owned_cleanup: ContextVar[bool] = ContextVar("owned_cleanup", default=False)
+_agent_closing: ContextVar[Callable[[], bool] | None] = ContextVar("agent_closing", default=None)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -38,12 +37,28 @@ class ExecutionControlError(RuntimeError):
     """Abort SDK execution when the application cannot continue safely."""
 
 
+@contextmanager
+def agent_execution(is_closing: Callable[[], bool]):
+    """Keep the live admission check visible to SDK tasks and owned threads."""
+    parent = _agent_closing.get()
+    token = _agent_closing.set(is_closing if parent is None else lambda: is_closing() or parent())
+    try:
+        yield
+    finally:
+        _agent_closing.reset(token)
+
+
+def agent_is_closing() -> bool:
+    closing = _agent_closing.get()
+    return closing is not None and closing()
+
+
 def native_step_available() -> bool:
     """A Step inside another Step cannot create an independent checkpoint."""
     return (
         DBOS.workflow_id is not None
         and DBOS.step_id is None
-        and not owned_cleanup.get()
+        and not agent_is_closing()
     )
 
 

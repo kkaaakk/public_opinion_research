@@ -127,7 +127,7 @@ def test_tool_executor_saves_business_or_large_results_once(memory_db, domain, s
             return
         visible = json.loads(output)
         ref = visible["result_ref"]
-        assert harness.results["lookup"].observation == output
+        assert harness.results["lookup"].model_output == output
         if size == 500:
             assert visible["offloaded"] and visible["preview"] == original[:30]
             assert visible["source_urls"] == ["https://example.test/source"]

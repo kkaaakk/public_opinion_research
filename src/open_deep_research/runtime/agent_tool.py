@@ -3,8 +3,9 @@
 import asyncio
 from collections.abc import Callable
 from dataclasses import replace
+from uuid import uuid4
 
-from agents import Agent, RunConfig
+from agents import Agent, RunConfig, RunResult
 from agents.exceptions import MaxTurnsExceeded, ModelBehaviorError
 from agents.tool_context import ToolContext
 from langchain_core.runnables import RunnableConfig
@@ -36,16 +37,6 @@ from open_deep_research.workflow.execution import (
 )
 
 
-async def _final_output(result) -> str:
-    """Extract only a completed Agent's native final output."""
-    output = result.final_output
-    if isinstance(output, ResearchResult) and output.report.strip():
-        return output.model_dump_json()
-    if isinstance(output, str) and output.strip():
-        return output.strip()
-    raise ModelOutputError("Specialist did not produce a final result")
-
-
 def specialist_tool(
     agent: Agent[AgentContext],
     *,
@@ -63,7 +54,7 @@ def specialist_tool(
     catalog = {tool.name: tool for tool in declarations}
     is_report = role == "report_agent"
 
-    def native_tool(assignment_text="", *, extract=_final_output):
+    def native_tool(assignment_text="", *, extract=None):
         return agent.as_tool(
             role,
             description,
@@ -98,11 +89,10 @@ def specialist_tool(
             config=config,
             runtime_config=runtime_config,
             settlement_timeout=parent.harness.settlement_timeout,
-            attempt_id=executor.attempt_id,
+            attempt_id=uuid4().hex,
         )
         harness.tool_executor = executor
         harness.accepted_artifacts = parent.harness.accepted_artifacts.copy()
-        context.context = replace(parent, harness=harness)
         scope = stage_context.get()
         child_scope = (
             scope.for_tool(role if is_report else role + "_agent", context.tool_call_id)
@@ -113,25 +103,28 @@ def specialist_tool(
             child_scope.max_model_output_tokens = output_limit
             child_scope.owner_task = asyncio.current_task()
         token = stage_context.set(child_scope)
-        artifact = None
+        settlement = None
 
-        async def extract(result):
-            nonlocal artifact
-            complete = await _final_output(result)
-            artifact, receipt = _artifact_receipt(
+        async def extract(result: RunResult) -> str:
+            nonlocal settlement
+            settlement = _artifact_receipt(
                 role, parent.harness.task_id, context.tool_call_id, review, params,
-                complete, harness,
+                result.final_output, harness,
             )
-            return receipt
+            return settlement.model_output
+
         try:
+            context.context = harness.context
             async with stage_timeout(config.workflow_step_timeout_seconds):
                 async with harness.invocation():
                     native = native_tool(instruction, extract=extract)
-                    output = await native.on_invoke_tool(context, arguments)
-                if artifact is None or not isinstance(output, str):
+                    await native.on_invoke_tool(context, arguments)
+                if settlement is None:
                     raise _ToolRejected(f"{role} did not complete.")
                 if harness.run_id is not None:
+                    artifact = settlement.artifact
                     await save_memory(harness.run_id, role, artifact["id"], artifact)
+            return settlement
         except (ModelOutputError, ModelBehaviorError, MaxTurnsExceeded) as exc:
             if persisted_control_error(exc) is not None or (
                 child_scope is not None and child_scope.unsettled
@@ -146,20 +139,21 @@ def specialist_tool(
             stage_context.reset(token)
             context.context = parent
 
-        return SpecialistSettlement(artifact, output)
-
     return register_tool(
         replace(native_tool(), on_invoke_tool=invoke), domain="core"
     )
 
 
-def _artifact_receipt(role, task_id, call_id, review, params, output, harness):
+def _artifact_receipt(role, task_id, call_id, review, params, output, harness) -> SpecialistSettlement:
     from open_deep_research.tools import tool_result_text
     from open_deep_research.tools.memory import RESULT_PAGE_CHARS
 
     if role == "report_agent":
         from open_deep_research.workflow.reporting import validate_report
 
+        if not isinstance(output, str) or not output.strip():
+            raise ModelOutputError("Specialist did not produce a final report")
+        output = output.strip()
         try:
             validate_report(output)
         except ModelOutputError as exc:
@@ -170,31 +164,34 @@ def _artifact_receipt(role, task_id, call_id, review, params, output, harness):
             markdown=output,
             review=review,
         )
-        return report.model_dump(mode="json"), tool_result_text({
+        receipt = tool_result_text({
             "result_id": report.id,
             "research_version": review.research_version,
             "summary": next((line.lstrip("# ").strip()[:300] for line in output.splitlines() if line.strip()), ""),
             "total_chars": len(output),
             "page_chars": RESULT_PAGE_CHARS,
         })
+        return SpecialistSettlement(report.model_dump(mode="json"), receipt)
 
+    if not isinstance(output, ResearchResult) or not output.report.strip():
+        raise ModelOutputError("Specialist did not produce a final research result")
     evidence_calls = [
         item for item in harness.results.values() if item.status == "succeeded" and item.evidence
     ]
     tool_refs = sorted(item.result_ref for item in evidence_calls if item.result_ref is not None)
-    result = ResearchResult.model_validate_json(output)
     artifact = ResearchArtifact(
-        id=stable_id("RESEARCH", task_id, call_id, result.model_dump_json(), bool(evidence_calls), tool_refs),
+        id=stable_id("RESEARCH", task_id, call_id, output.model_dump_json(), bool(evidence_calls), tool_refs),
         role=role,
         task=params.task.strip(),
-        result=result,
+        result=output,
         evidence_collected=bool(evidence_calls),
         tool_refs=tool_refs,
     )
-    return artifact.model_dump(mode="json"), tool_result_text({
+    receipt = tool_result_text({
         "result_id": artifact.id,
-        "summary": [finding[:360] for finding in result.findings[:6]],
+        "summary": [finding[:360] for finding in output.findings[:6]],
         "evidence_collected": artifact.evidence_collected,
         "evidence_tool_calls": len(evidence_calls),
-        "coverage_gaps": [gap[:300] for gap in result.evidence_gaps[:6]],
+        "coverage_gaps": [gap[:300] for gap in output.evidence_gaps[:6]],
     })
+    return SpecialistSettlement(artifact.model_dump(mode="json"), receipt)

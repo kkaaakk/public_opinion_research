@@ -13,6 +13,7 @@ from open_deep_research.workflow.dbos_config import domain_engine
 from open_deep_research.workflow.execution import ExecutionControlError, owned_io
 
 _REF = re.compile(r"TOOL_[0-9a-f]{64}|(?:RESEARCH|REPORT)_[0-9a-f]{20}")
+_REF_IN_TEXT = re.compile(rf"(?<![A-Za-z0-9_])(?:{_REF.pattern})(?![A-Za-z0-9_])")
 _SELECT = text(
     "SELECT value FROM por_domain.agent_memory "
     "WHERE run_id=:run AND role=:role AND ref=:ref"
@@ -21,6 +22,10 @@ _SELECT = text(
 
 def tool_result_reference(run_id: str, role: str, result: dict) -> str:
     return "TOOL_" + digest((run_id, role, result))
+
+
+def references_in(text: str) -> set[str]:
+    return set(_REF_IN_TEXT.findall(text))
 
 
 def _load(run_id: str, role: str, ref: str) -> dict | None:

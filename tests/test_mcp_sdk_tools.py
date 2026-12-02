@@ -148,8 +148,8 @@ def test_sdk_stdio_discovery_declaration_and_real_call(tmp_path, budget_db):
     assert runtime.harness.results["mcp-call"].status == "succeeded"
     # FastMCP returns both text content and structuredContent; the existing
     # executor contract keeps both instead of silently dropping structured data.
-    assert "echo:brand" in str(runtime.harness.results["mcp-call"].observation)
-    assert "echo:brand" in str(next(iter(runtime.harness.results.values())).observation)
+    assert "echo:brand" in str(runtime.harness.results["mcp-call"].model_output)
+    assert "echo:brand" in str(next(iter(runtime.harness.results.values())).model_output)
     assert result.budget["tool_calls"] == 1
 
 
@@ -191,7 +191,7 @@ def test_streamable_http_discovery_and_real_call():
         asyncio.run(runtime.run("task"))
 
         assert runtime.harness.results["mcp-call"].status == "succeeded"
-        assert "http:brand" in str(next(iter(runtime.harness.results.values())).observation)
+        assert "http:brand" in str(next(iter(runtime.harness.results.values())).model_output)
     finally:
         uv_server.should_exit = True
         thread.join(timeout=5)
@@ -287,11 +287,11 @@ def test_invalid_mcp_arguments_never_reach_the_remote_server(
     enum_result = runtime.harness.results["enum"]
     missing_result = runtime.harness.results["missing"]
     assert enum_result.status == "failed"
-    assert "action" in str(enum_result.observation)
-    assert "general" in str(enum_result.observation)
+    assert "action" in str(enum_result.model_output)
+    assert "general" in str(enum_result.model_output)
     assert missing_result.status == "failed"
-    assert "query" in str(missing_result.observation)
-    assert "required" in str(missing_result.observation)
+    assert "query" in str(missing_result.model_output)
+    assert "required" in str(missing_result.model_output)
     # The corrected call runs after the model receives the validation error.
     assert runtime.harness.results["valid"].status == "succeeded"
     assert counter.read_text(encoding="utf-8").splitlines() == ["ok"]
@@ -363,7 +363,7 @@ def test_mcp_error_and_disconnect_are_recorded_as_failed(tmp_path):
     asyncio.run(runtime.run("task"))
     assert runtime.harness.results["failed"].status == "failed"
     assert "synthetic mcp failure" in str(
-        runtime.harness.results["failed"].observation
+        runtime.harness.results["failed"].model_output
     )
 
     broken = mcp_tools.MCPServerSpec(
@@ -441,7 +441,7 @@ def test_mcp_timeout_is_recorded_as_failed(tmp_path):
     )
     asyncio.run(runtime.run("task"))
     assert runtime.harness.results["timeout"].status == "failed"
-    assert "Timed out" in str(runtime.harness.results["timeout"].observation)
+    assert "Timed out" in str(runtime.harness.results["timeout"].model_output)
 
 
 def test_mcp_result_mapping_rejects_multimodal_and_marks_errors():

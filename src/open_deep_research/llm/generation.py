@@ -72,20 +72,23 @@ async def metered_model_response(
 ) -> tuple[ModelResponse, ProviderCompletion]:
     """Admit and settle a physical request within its owning execution boundary."""
     from open_deep_research.workflow.execution import (
+        agent_is_closing,
         is_cancellation,
         is_execution_control_failure,
         owned_io,
         stage_context,
     )
 
+    if agent_is_closing():
+        raise asyncio.CancelledError()
     scope = stage_context.get()
     if scope is not None:
         call_id, cancellation = await owned_io(
             BudgetManager.admit_model, scope, DBOS.workflow_id, DBOS.executor_id
         )
-        if cancellation is not None:
+        if cancellation is not None or agent_is_closing():
             await BudgetManager.settle_model(scope.run_id, call_id, "cancelled", model_usage(None))
-            raise cancellation
+            raise cancellation or asyncio.CancelledError()
 
     with observe_provider_completion() as completion:
         status = "returned"

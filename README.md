@@ -6,7 +6,7 @@
 
 FastAPI 和 `por run` / `por smoke` 通过同一 RunClient 和 DBOSClient 提交任务。`por.run` 在 owner 分区内执行图片理解、Plan、澄清及 Brief 审批。获批后，Manager 经 DBOSRunner 调度公开舆情和内部知识取证，自行复核证据并让 Report Agent 起草或修改报告。三个专业 Agent 使用 SDK 原生 Runner。根验证 Manager 的结构化审核结果，再交付终稿。
 
-`por.events` 交付原生 Stream，`por.finalize` 处理取消、清算和授权恢复。PostgreSQL 保存 journal、请求和账本。应用版本为 `por-manager-v2`。早期 journal 由匹配版本排空，历史报告按 Run ID 保留。 [执行架构](docs/architecture/agent-loop.md) · [部署和恢复](docs/architecture/dbos-deployment.md) · [迁移审计](docs/audits/manager-agent-finalization.md)
+`por.events` 交付原生 Stream，`por.finalize` 处理取消、清算和授权恢复。PostgreSQL 保存 Journal、请求和账本。应用版本为 `por-manager-v7`，SDK Runtime 为 `sdk-manager-v7`。旧版 Journal 由匹配发行版排空，历史报告按 Run ID 保留。 [执行架构](docs/architecture/agent-loop.md) · [部署和恢复](docs/architecture/dbos-deployment.md) · [第 04 轮审计](docs/audits/harness-simplification-round04.md)
 
 ## 🆕 扩展功能
 
@@ -205,7 +205,7 @@ rag_query_rewrite_enabled: true
 
 ### Run 内记忆
 
-每次专业调用都有自己的 SDK 历史。补研使用当前任务、获批 Brief 和已接受成果引用。Manager 收到成果摘要及引用，可分页查阅完整正文。L1 在工具返回前保存原文，L2 在模型调用前滚动生成摘要和研究进度。 [记忆与执行架构](docs/architecture/agent-loop.md#run-内记忆与上下文)
+每次专业调用都有自己的 SDK 历史。补研使用当前任务、获批 Brief 和已接受成果引用。Manager 收到成果摘要及引用，可分页查阅完整正文。L1 在工具返回前保存原文。L2 滚动生成摘要和研究进度，并保护旧历史、摘要或进度中出现的可读引用。 [记忆与执行架构](docs/architecture/agent-loop.md#run-内记忆与上下文)
 
 | 配置 | 默认值与作用 |
 | --- | --- |

@@ -8,7 +8,7 @@ from agents import Agent, ModelSettings, RunResult
 from agents.exceptions import ModelBehaviorError
 from agents.retry import ModelRetrySettings
 from dbos import DBOS
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
 
 from open_deep_research.configuration import Configuration
 from open_deep_research.llm.generation import ModelOutputError
@@ -102,7 +102,8 @@ class _ManagerResearch:
         self.config = config
         self.options = Configuration.from_runnable_config(config)
         self.enabled = frozenset(self.options.enabled_business_agents or ())
-        self._accepted_calls: set[str] = set()
+        # Also track rejected report candidates so later turns never reconsider them.
+        self._processed_calls: set[str] = set()
 
     def _research_assignment(self, role, request: ResearchAssignment):
         if not request.task.strip():
@@ -142,7 +143,7 @@ class _ManagerResearch:
                 for call in harness.results.values()
                 if call.status == "succeeded"
                 and call.tool_name in self.enabled | {REPORT_AGENT}
-                and call.tool_call_id not in self._accepted_calls
+                and call.tool_call_id not in self._processed_calls
             ),
             key=lambda call: (
                 call.model_turn,
@@ -152,19 +153,19 @@ class _ManagerResearch:
         )
         scope = stage_scope()
         publications = []
-        report_turns = set()
+        accepted_report_turn = None
         for call in results:
             identity = call.tool_call_id
-            self._accepted_calls.add(identity)
+            self._processed_calls.add(identity)
             if call.tool_name == REPORT_AGENT:
-                report = ReportArtifact.model_validate(call.observation)
+                report = ReportArtifact.model_validate(call.artifact)
                 if (
-                    call.model_turn in report_turns
+                    call.model_turn == accepted_report_turn
                     or not report.review.conclusion.research_complete
                     or report.review.research_version != self.state.research_version
                 ):
                     continue
-                report_turns.add(call.model_turn)
+                accepted_report_turn = call.model_turn
                 harness.accepted_artifacts[report.id] = (REPORT_AGENT, ())
                 self.state.review = report.review
                 self.state.report = report
@@ -190,7 +191,7 @@ class _ManagerResearch:
                     )
                 )
             else:
-                artifact = ResearchArtifact.model_validate(call.observation)
+                artifact = ResearchArtifact.model_validate(call.artifact)
                 if artifact.role != call.tool_name:
                     raise ExecutionControlError(
                         "Committed evidence does not match its specialist"
@@ -222,10 +223,7 @@ class _ManagerResearch:
                 raise ModelOutputError(
                     "Manager did not finish with a structured review decision"
                 )
-            try:
-                approval = ManagerResult.model_validate(final.final_output.model_dump())
-            except ValidationError as exc:
-                raise ModelOutputError("Invalid final Manager decision") from exc
+            approval = final.final_output
             report = require_approved_report(self.state, approval)
             if not _read_candidate(harness, report):
                 raise ModelOutputError("Manager did not read every page of the candidate report")
@@ -367,9 +365,12 @@ class _ManagerResearch:
 def _read_candidate(harness, report):
     intervals = []
     for call in harness.results.values():
-        if call.tool_name != "get_research_result" or call.status != "succeeded":
+        if (
+            call.tool_name != "get_research_result" or call.status != "succeeded"
+            or call.model_output is None
+        ):
             continue
-        page = json.loads(call.observation)
+        page = json.loads(call.model_output)
         if page["result_id"] == report.id and page["section"] == "markdown":
             start, content = page["offset"], page["content"]
             end = start + len(content)
