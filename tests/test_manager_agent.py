@@ -211,6 +211,7 @@ def domain_facts(journal, monkeypatch):
     monkeypatch.setattr(durable, "validate_request", lambda req: None)
     monkeypatch.setattr(dbos_workflow, "_interaction_now", time.time)
     monkeypatch.setattr(dbos_workflow, "run_generation", lambda run: 0)
+    monkeypatch.setattr(transactions, "retry_generation", lambda db, run: dbos_workflow.run_generation(run))
     monkeypatch.setattr(dbos_workflow, "commit_stage", commit)
     monkeypatch.setattr(budget.BudgetManager, "admit_model", begin)
     monkeypatch.setattr(

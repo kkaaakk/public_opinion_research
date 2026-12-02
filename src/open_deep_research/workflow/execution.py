@@ -47,7 +47,22 @@ def require_no_cancellation(request):
 
 
 async def check_cancellation(run_id):
-    require_no_cancellation(await asyncio.to_thread(read_request, run_id))
+    def check():
+        request = read_request(run_id)
+        if not request["cancel_requested"]:
+            return
+        from open_deep_research.workflow.transactions import report_delivery_committed
+
+        # Replay can revisit a live cancellation check in the committed prefix.
+        with domain_engine().connect() as db:
+            if not report_delivery_committed(db, run_id):
+                require_no_cancellation(request)
+
+    await asyncio.to_thread(check)
+
+
+def stage_execution_id(stage_id, generation):
+    return digest((stage_id, generation))
 
 
 @contextmanager
@@ -254,7 +269,7 @@ class StageContext:
 
     @property
     def execution_id(self):
-        return digest((self.stage_id, self.generation))
+        return stage_execution_id(self.stage_id, self.generation)
 
     def observation_id(self, kind, payload):
         """Name one observation by the business facts it reports.

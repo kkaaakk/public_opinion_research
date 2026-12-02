@@ -863,6 +863,7 @@ def test_cancel_racing_report_delivery_follows_the_commit_order(native_case, mon
     from threading import Event
 
     from open_deep_research.budget import BudgetManager
+    from open_deep_research.web.run_data import lifecycle_id
     from open_deep_research.workflow import dbos_workflow, manager
 
     reached, release = Event(), Event()
@@ -899,15 +900,29 @@ def test_cancel_racing_report_delivery_follows_the_commit_order(native_case, mon
         monkeypatch.setattr(manager, "sdk_model", gated_provider)
     else:
         monkeypatch.setattr(dbos_workflow, "publish_stage", gated_publish)
+        monkeypatch.setattr(dbos_workflow, "LIFECYCLE_IDLE_SECONDS", 1)
+        monkeypatch.setattr(dbos_workflow, "SETTLEMENT_GRACE_SECONDS", 1)
+
+    def lifecycle_inspections(run_id):
+        return sum(
+            step["function_name"] == "por.completion_facts"
+            for step in case.client.client.list_workflow_steps(lifecycle_id(run_id), load_output=False)
+        )
+
     run = case.create()
     try:
         case.wait(run, lambda _: reached.is_set())
         run_id = run["run_id"]
         before = case.client.get(run_id, "alice")["usage"]
+        inspections = lifecycle_inspections(run_id) if boundary == "report-committed" else 0
         pending = case.client.cancel(run_id, "alice")
         assert pending["status"] == "cancelling" and pending["native_status"] == "PENDING"
         assert pending["settlement"] == "pending" and not pending["events_complete"]
         case.client.cancel(run_id, "alice")
+        if boundary == "report-committed":
+            # Keep the report publisher blocked across the forced-cancel grace period.
+            case.wait(run, lambda _: lifecycle_inspections(run_id) >= inspections + 3, timeout=12)
+            assert case.client.native(run_id).status == "PENDING"
     finally:
         release.set()
     result = case.wait(run, lambda r: r["events_complete"])

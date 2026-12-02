@@ -37,10 +37,12 @@ socket.socket.connect = local_connect
 import pytest
 from dbos import DBOS
 from manager_sdk_support import install_sdk
+from sqlalchemy import event
 
 from open_deep_research.budget import BudgetManager
 from open_deep_research.configuration import Configuration
 from open_deep_research.web.executor import launch
+from open_deep_research.workflow import transactions
 from open_deep_research.workflow.execution import (
     ExecutionControlError,
     StageContext,
@@ -78,6 +80,32 @@ def install(directory, scenario):
         on_plan=record_plan if plan_mode != "normal" else None,
         on_revision=record_revision if scenario.startswith("revision-") else None,
     )
+    if scenario in {"report-crash-before-commit", "report-crash-after-commit"}:
+        original = transactions._commit_stage
+
+        def crash_at_report_boundary(_session=None):
+            (directory / "report-boundary").write_text(str(DBOS.step_id), encoding="utf-8")
+            deadline = time.monotonic() + 45
+            while not (directory / "crash-executor").exists():
+                if time.monotonic() >= deadline:
+                    raise AssertionError("Report crash fixture was not released")
+                time.sleep(0.05)
+            os._exit(73)
+
+        def commit(scope, status, report, error):
+            if report is not None and scenario == "report-crash-before-commit":
+                crash_at_report_boundary()
+            result = original(scope, status, report, error)
+            if report is not None and scenario == "report-crash-after-commit":
+                # This runs after the database commits, before the Datasource
+                # returns and DBOS can record the outer Step acknowledgement.
+                event.listen(
+                    transactions.business_datasource().sql_session(),
+                    "after_commit", crash_at_report_boundary, once=True,
+                )
+            return result
+
+        patch.setattr(transactions, "_commit_stage", commit)
     return patch
 
 

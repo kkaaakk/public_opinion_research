@@ -15,23 +15,29 @@ from __future__ import annotations
 from functools import lru_cache
 
 from dbos import SQLAlchemyDatasource
+from sqlalchemy import text
 
 from open_deep_research.web.run_data import (
     RunJSON,
     digest,
     publish_event,
     read_request,
+    retry_generation,
 )
 from open_deep_research.workflow.dbos_config import (
     SYSTEM_SCHEMA,
     domain_engine,
     settings,
 )
-from open_deep_research.workflow.execution import require_no_cancellation
+from open_deep_research.workflow.execution import (
+    require_no_cancellation,
+    stage_execution_id,
+)
 
 # Stage events are inserted with a deterministic message identity.
 ISOLATION = "READ COMMITTED"
 STAGES = ("running", "completed", "failed")
+REPORT_STAGE = "deliver_report"
 
 
 @lru_cache(maxsize=1)
@@ -60,6 +66,23 @@ def prepare():
     return business_datasource()
 
 
+def _stage_event_key(execution_id, kind, role=None):
+    return digest((execution_id, kind, role))
+
+
+def report_delivery_committed(db, run_id):
+    """Read the report message committed atomically with the delivery checkpoint."""
+    execution_id = stage_execution_id(f"{run_id}:{REPORT_STAGE}", retry_generation(db, run_id))
+    # DBOS 3.3 has no public message lookup by idempotency key. Consumption
+    # retains the notification, whose primary key is scoped to the relay.
+    message_id = f"{_stage_event_key(execution_id, 'report')}::{run_id}:events"
+    table = "notifications" if db.dialect.name == "sqlite" else f"{SYSTEM_SCHEMA}.notifications"
+    return bool(db.scalar(
+        text(f"SELECT 1 FROM {table} WHERE message_uuid=:id"),
+        {"id": message_id},
+    ))
+
+
 def stage_event(db, scope, kind, *, event_key=None, **payload):
     """Publish one business event inside the caller's transaction."""
     publish_event(
@@ -70,8 +93,8 @@ def stage_event(db, scope, kind, *, event_key=None, **payload):
         unit_id=scope.stage_id,
         execution_id=scope.execution_id,
         generation=scope.generation,
-        idempotency_key=digest(
-            (event_key or scope.execution_id, kind, payload.get("role"))
+        idempotency_key=_stage_event_key(
+            event_key or scope.execution_id, kind, payload.get("role")
         ),
         **payload,
     )

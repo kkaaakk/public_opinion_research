@@ -56,7 +56,12 @@ from open_deep_research.workflow.execution import (
     stage_context,
     stage_timeout,
 )
-from open_deep_research.workflow.transactions import commit_stage, stage_event
+from open_deep_research.workflow.transactions import (
+    REPORT_STAGE,
+    commit_stage,
+    report_delivery_committed,
+    stage_event,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -428,7 +433,7 @@ async def run_workflow(run_id):
             decision = await run_manager(run_id, state, config)
             await publish_stage(stage_scope())
 
-        async with observe_stage(run_id, "deliver_report", config):
+        async with observe_stage(run_id, REPORT_STAGE, config):
             candidate = require_approved_report(state, decision)
             report = await DBOS.run_step_async(
                 {"name": "por.render_report"}, render_report, run_id, candidate.markdown, config
@@ -558,18 +563,21 @@ async def completion_facts(run_id):
         store = get_run_client()
         request = read_request(run_id)
         native = store.native(run_id)
+        cancel_requested = request["cancel_requested"]
         with domain_engine().connect() as db:
             pending = native.status in NATIVE_TERMINAL and BudgetManager.has_unsettled_calls(db, run_id)
+            if cancel_requested and native.status in ACTIVE:
+                cancel_requested = not report_delivery_committed(db, run_id)
         return {
             "status": native.status,
             "executor": native.executor_id,
             # DBOS 3.3 clears dequeued_at on cancellation but retains the
             # attempt count, which dequeue increments in the claim transaction.
             "started": native.recovery_attempts != 0,
-            "cancel_requested": request["cancel_requested"],
+            "cancel_requested": cancel_requested,
             "phase": (
                 store.client.get_event(run_id, "phase", 0)
-                if request["cancel_requested"] and native.status == "PENDING" else None
+                if cancel_requested and native.status == "PENDING" else None
             ),
             "pending": pending,
         }
