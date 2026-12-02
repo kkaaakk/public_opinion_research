@@ -28,15 +28,6 @@ def page(content: str, offset: int, limit: int) -> dict:
     }
 
 
-def _can_read(reader: str, producer: str) -> bool:
-    return (
-        reader == "manager"
-        or reader == producer
-        or (reader == "report_agent" and producer in {"public_signal", "internal_knowledge"})
-        or (reader == "internal_knowledge" and producer == "public_signal")
-    )
-
-
 @business_tool(
     domain="core",
     internal=True,
@@ -52,11 +43,14 @@ async def get_research_result(
     offset: Offset = 0,
 ) -> dict:
     harness = context.context.harness
-    entry = harness.accepted_artifacts.get(result_id)
     unavailable = "Result is unavailable for this Run and role."
-    if harness.run_id is None or entry is None or not _can_read(harness.role, entry[0]):
+    if harness.run_id is None or not result_id.startswith(("RESEARCH_", "REPORT_")):
         raise _ToolRejected(unavailable)
-    artifact = await load_memory(harness.run_id, entry[0], result_id)
+    source = harness.memory_source(result_id)
+    if source is None:
+        raise _ToolRejected(unavailable)
+    producer, _ = source
+    artifact = await load_memory(harness.run_id, producer, result_id)
     if artifact is None or artifact["id"] != result_id:
         raise _ToolRejected(unavailable)
     if section == "markdown":
@@ -88,21 +82,15 @@ async def get_tool_result(
     unavailable = "Tool result is unavailable for this Run and role."
     if harness.run_id is None or not result_ref.startswith("TOOL_"):
         raise _ToolRejected(unavailable)
-    own_call = next((
-        call for call in harness.results.values()
-        if call.status == "succeeded" and call.result_ref == result_ref
-    ), None)
-    producer = harness.role if own_call else next((
-        role for role, refs in harness.accepted_artifacts.values()
-        if result_ref in refs and _can_read(harness.role, role)
-    ), None)
-    if producer is None:
+    source = harness.memory_source(result_ref)
+    if source is None:
         raise _ToolRejected(unavailable)
+    producer, invocation_id = source
     stored = await load_memory(harness.run_id, producer, result_ref)
     if (
         stored is None
         or tool_result_reference(harness.run_id, producer, stored) != result_ref
-        or (own_call and stored["invocation_id"] != harness.sdk_run_id)
+        or (invocation_id is not None and stored["invocation_id"] != invocation_id)
     ):
         raise _ToolRejected(unavailable)
     return {

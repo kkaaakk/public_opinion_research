@@ -93,14 +93,14 @@ class BudgetManager:
         from open_deep_research.workflow.dbos_config import domain_engine
         from open_deep_research.workflow.execution import (
             ExecutionControlError,
-            owned_cleanup,
+            agent_is_closing,
             require_live_execution,
         )
 
         if scope.owner_task is not None and scope.owner_task.cancelling():
             raise asyncio.CancelledError()
-        if owned_cleanup.get():
-            raise ExecutionControlError("No new calls during cancellation cleanup")
+        if agent_is_closing():
+            raise asyncio.CancelledError()
         try:
             with domain_engine().begin() as db:
                 # Live execution, cancellation and retry share this request lock.

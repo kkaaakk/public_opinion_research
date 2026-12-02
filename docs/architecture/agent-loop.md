@@ -1,6 +1,6 @@
 # 业务执行与 Agent Loop
 
-应用版本为 `por-manager-v6`，SDK Runtime 为 `sdk-manager-v6`。锁定依赖为 DBOS 3.3.0、官方 DBOSRunner 0.3.0 和 OpenAI Agents SDK 0.24.0。 [部署与恢复](dbos-deployment.md) · [第 03 轮审计](../audits/harness-simplification-round03.md)
+应用版本为 `por-manager-v7`，SDK Runtime 为 `sdk-manager-v7`。锁定依赖为 DBOS 3.3.0、官方 DBOSRunner 0.3.0 和 OpenAI Agents SDK 0.24.0。 [部署与恢复](dbos-deployment.md) · [第 04 轮审计](../audits/harness-simplification-round04.md)
 
 ## 执行架构
 
@@ -57,11 +57,19 @@ SDK 正常退出后 Manager 再接收一次结果，从 `RunResult.final_output`
 | --- | --- |
 | SDK 原生执行历史 | Runner 管理单次 Agent Run 的交互及工具配对。 |
 | L1 工具结果外部化 | ToolExecutor 在返回 SDK 前把有证据价值或超过单次长度阈值的成功结果原文保存到 `agent_memory`。小结果返回全文和引用，大结果返回预览和引用。 |
-| L2 模型输入压缩 | `call_model_input_filter` 在构建模型输入时保留任务、近期完整轮次和待完成调用。占用达到阈值后，摘要模型合并较早的完整轮次，一次生成自由文本摘要和研究进度。通过容量和减量校验后同步采用两者。 |
+| L2 模型输入压缩 | `call_model_input_filter` 在构建模型输入时保留任务、近期完整轮次和待完成调用。占用达到阈值后，摘要模型合并较早的完整轮次，一次生成自由文本摘要和研究进度。缺失的可读引用补回后，校验摘要输出上限和模型输入窗口。采用能缩小窗口且满足两个上限的候选。 |
 
 L2 的游标绑定 SDK 输入前缀，模型看到压缩视图，Runner 保留原生历史。Manager 的动态指令和当前候选回执保留最新审核目标。专业角色的压缩状态随单次调用结束释放。
 
-`agent_memory` 也保存每次有效专业调用的完整成果。`get_research_result` 按 ID 分页查已接受的成果，`get_tool_result` 分页查本次调用保存的原文或已接受成果公开的证据引用。Manager 读取本 Run 的已接受成果。Report 可查两类研究成果，Internal Knowledge 可查自身及 Public Signal，Public Signal 可查自身。 [原文与成果查询](tools.md#l1-工具原文与成果查询)
+`agent_memory` 也保存每次有效专业调用的完整成果。`get_research_result` 按 ID 分页查已接受的成果，`get_tool_result` 分页查本次调用成功保存的原文或已接受成果公开的工具引用。Manager 读取本 Run 的全部已接受成果。各专业角色可读本角色已接受成果，Report 还可读两类研究成果，Internal Knowledge 还可读 Public Signal。L2 复用同一可见规则，只补回本次覆盖的历史、旧摘要或旧进度中出现过的引用。空间不足时沿用有效摘要与游标，并在输入无法容纳时抛出 `SDKContextLimitExceeded`。 [原文与成果查询](tools.md#l1-工具原文与成果查询)
+
+## Agent 退出与状态
+
+每个专业工具从 SDK 的 `ToolContext` 安装该次调用独有的 `AgentContext` 和 Harness，退出时恢复父级上下文。`StageContext` 负责 Run、阶段和代次、配置、审批期限、负责取消的任务、输出限制及未确认退出状态。已接受成果正文属于 `RunState` 的业务判断和 `agent_memory` 的查询存储。
+
+SDK Hooks 记录原生 Agent、模型和工具生命周期。模型完成响应提供完整轮次边界，模型开始轮次用于确定性接收成果。SDK 工具结束事件报告执行器记录的状态，SDK 用量只用于展示。
+
+Harness 退出时关闭当前调用的新准入。子调用和已进入线程的工具也能看到当前调用及其父级的关闭状态。受保护的等待允许既有工具及账本写入完成。仅被 SDK 宣布的调用记为取消。超时保留在途调用 ID，子调用把未确认退出传回父级阶段，根据此决定是否向 Finalizer 发送退出确认。专业成果只有在退出确认后才写入 `agent_memory` 并返回给父 Step。 [取消与终态](dbos-deployment.md#故障恢复和用户重试)
 
 ## 持久化和恢复
 

@@ -12,8 +12,8 @@ The root validates and delivers the approved report. Read [the migration audit](
 [the execution architecture](docs/architecture/agent-loop.md) and
 [deployment](docs/architecture/dbos-deployment.md) before changing those boundaries.
 
-The application version is `por-manager-v6` and SDK Runtime is `sdk-manager-v6`.
-Older journals, including `por-manager-v5`, require their matching release to drain
+The application version is `por-manager-v7` and SDK Runtime is `sdk-manager-v7`.
+Older journals, including v5 and v6, require their matching release to drain
 or recover. Existing historical records remain available through read-only
 projections. The DBOS journal and native status own execution. Only the durable
 Finalizer may apply an authorized rewind, once per failure generation. Business
@@ -35,9 +35,11 @@ RunState carries the approved Brief, evidence by SDK call ID, the versioned
 Review, current report and final approval. Each specialist invocation starts a
 fresh native SDK Run. It saves its full artifact in `agent_memory` before the
 parent Step commits. The Manager accepts checked artifacts from committed Steps
-and builds the visibility index for the two paged memory tools. Rolling summaries
-and research progress live in the invocation's model input view. The context hook
-checkpoints changed Manager windows and compaction state in `por.agent_context`.
+and builds the visibility index for the two paged memory tools. L2 protects readable
+references that would disappear from covered history, summary or research progress.
+The input filter checkpoints changed Manager windows and compaction state in
+`por.agent_context`. Harness exit closes admission and waits for in-flight tools
+through cancellation. An unconfirmed child exit propagates to the owning stage.
 BudgetManager shares one Run balance across all roles and the root handles the pre-approval
 transcript. Unknown
 model aliases use the configurable 32,768-token application window. RAG owns

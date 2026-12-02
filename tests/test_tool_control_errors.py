@@ -27,23 +27,23 @@ def _model(tool):
     )
 
 
-def _run(tool):
-    runtime = _runtime("public_signal", tools=[tool], model=_model(tool))
+def _run(tool, *, budget_db=None):
+    runtime = _runtime("public_signal", tools=[tool], model=_model(tool), budget_db=budget_db)
     return runtime, asyncio.run(runtime.run("collect evidence"))
 
 
-def test_ordinary_tool_failure_returns_a_tool_result():
+def test_ordinary_tool_failure_returns_a_tool_result(budget_db):
     async def fail(query, limit=3):
         raise RuntimeError("search provider unavailable")
 
     tool = _tool("public_signal", coroutine=fail)
-    runtime, result = _run(tool)
+    runtime, result = _run(tool, budget_db=budget_db)
 
     assert len(runtime.model.calls) == 2
     assert "continued after tool" in result.report
     assert runtime.harness.results["call-1"].status == "failed"
     assert "search provider unavailable" in str(
-        runtime.harness.results["call-1"].observation
+        runtime.harness.results["call-1"].model_output
     )
     assert result.budget["tool_calls"] == 1
 
@@ -78,7 +78,7 @@ def test_implicit_cancellation_context_stays_a_tool_error():
     assert len(runtime.model.calls) == 2
     assert "continued after tool" in result.report
     assert runtime.harness.results["call-1"].status == "failed"
-    assert "timed out" in str(runtime.harness.results["call-1"].observation)
+    assert "timed out" in str(runtime.harness.results["call-1"].model_output)
 
 
 def test_explicitly_wrapped_cancellation_propagates():

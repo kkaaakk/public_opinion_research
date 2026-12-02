@@ -13,6 +13,7 @@ from open_deep_research.budget import BudgetExceeded
 from open_deep_research.configuration import Configuration
 from open_deep_research.llm.context import (
     UNKNOWN_MODEL_CONTEXT_CAPACITY,
+    estimate_text_tokens,
     get_model_token_limit,
     resolve_context_capacity,
 )
@@ -134,8 +135,9 @@ def test_compaction_summarizes_older_turns_and_keeps_recent_raw(monkeypatch):
     )
     ref = "TOOL_" + "a1" * 32
     data.input[3]["output"] += " " + ref
+    harness.run_id = "run"
     harness.results["call-0"] = ObservedToolResult(
-        harness.sdk_run_id, "call-0", "search", "{}", {}, 1,
+        "call-0", "search", "{}", 1,
         status="succeeded", evidence=True, result_ref=ref,
     )
 
@@ -161,6 +163,93 @@ def test_compaction_summarizes_older_turns_and_keeps_recent_raw(monkeypatch):
     assert harness.history_summary["progress"] == "sources checked; verify the next date"
     assert any("verify the next date" in text for text in texts)
     assert json.dumps(data.input) == before
+
+
+@pytest.mark.parametrize("role", ["manager", "public_signal", "internal_knowledge", "report_agent"])
+def test_compaction_preserves_only_visible_references_from_the_slice_and_prior_progress(
+    monkeypatch, role
+):
+    harness, data = _input(unit_count=4, capacity=4300)
+    harness.run_id, harness.role = "run", role
+    own, public_tool, internal_tool, unseen, forged, failed, embedded = (
+        "TOOL_" + digit * 64 for digit in "abcdef0"
+    )
+    public, internal = ("RESEARCH_" + digit * 20 for digit in "ab")
+    report = "REPORT_" + "c" * 20
+    harness.accepted_artifacts = {
+        public: ("public_signal", (public_tool, unseen, embedded)),
+        internal: ("internal_knowledge", (internal_tool,)),
+        report: ("report_agent", ()),
+    }
+    harness.results["call-1"] = ObservedToolResult(
+        "call-1", "load_skill", "{}", 2, status="succeeded", result_ref=own,
+    )
+    harness.results["failed"] = ObservedToolResult(
+        "failed", "search", "{}", 2, status="failed", result_ref=failed,
+    )
+    data.input[6]["output"] += " " + " ".join((own, public, internal, forged, failed, embedded + "f"))
+    harness.history_summary = {
+        "text": f"Earlier candidate {report}",
+        "progress": f"Check originals {public_tool} and {internal_tool}",
+        "covered_history_until": 4,
+        "prefix_digest": digest(data.input[:4]),
+        "version": 1,
+    }
+
+    async def summarize(*_args, **_kwargs):
+        return RollingCompactOutput(rolling_summary="Merged history", research_progress=f"Check {own}")
+
+    monkeypatch.setattr(sdk_context, "summarize_history", summarize)
+    result = asyncio.run(harness._compact_history(data, SimpleNamespace(tools=[])))
+    expected = {own, public, public_tool}
+    if role != "public_signal":
+        expected.update((internal, internal_tool))
+    if role in {"manager", "report_agent"}:
+        expected.add(report)
+    memory = result.input[1]["content"]
+    assert sdk_context.references_in(memory) == expected
+    assert memory.count(own) == 1
+    assert harness.history_summary["covered_history_until"] == 10
+
+
+@pytest.mark.parametrize("bound", ["summary", "model_input"])
+def test_reference_repair_respects_both_limits_without_advancing_cursor(monkeypatch, bound):
+    harness, data = _input(unit_count=4)
+    harness.run_id = "run"
+    ref = "TOOL_" + "a" * 64
+    harness.results["call-1"] = ObservedToolResult(
+        "call-1", "load_skill", "{}", 2, status="succeeded", result_ref=ref,
+    )
+    data.input[6]["output"] += " " + ref
+    previous = {
+        "text": "Earlier summary", "progress": "Earlier progress", "version": 1,
+        "covered_history_until": 4, "prefix_digest": digest(data.input[:4]),
+    }
+    harness.history_summary = previous
+    summary = RollingCompactOutput(rolling_summary="Compact", research_progress="Next")
+    agent = SimpleNamespace(tools=[])
+    unrepaired = harness._render_input(data, 1, (0, 0), {
+        "text": summary.rolling_summary, "progress": summary.research_progress, "covered_history_until": 10,
+    })
+    harness.config = harness.config.model_copy(update={
+        "context_capacity_tokens": (
+            harness._estimate(unrepaired, agent) + 128 if bound == "model_input" else 4300
+        ),
+        "rolling_compaction_model_max_tokens": (
+            estimate_text_tokens("Compact\nNext") if bound == "summary" else 2048
+        ),
+    })
+    calls = []
+
+    async def summarize(history, **_kwargs):
+        calls.append(history)
+        return summary
+
+    monkeypatch.setattr(sdk_context, "summarize_history", summarize)
+    with pytest.raises(SDKContextLimitExceeded, match="Original history retained"):
+        asyncio.run(harness._compact_history(data, agent))
+    assert len(calls) == 1 and ref in calls[0]
+    assert harness.history_summary is previous
 
 
 def test_compaction_preserves_call_and_output_pairing(monkeypatch):
@@ -422,7 +511,7 @@ def test_context_step_replays_window_without_rebilling_summary(monkeypatch, budg
         if isinstance(payload, SDKContextLimitExceeded):
             raise payload
         assert set(payload) == {
-            "model_input", "summary", "summary_failed_at", "input_tokens"
+            "model_input", "summary", "summary_failed_at"
         }
         return payload
 

@@ -11,11 +11,10 @@ observed calls were still live is not restored by a replay.
 from __future__ import annotations
 
 import asyncio
-import copy
 import json
 import logging
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
@@ -43,14 +42,17 @@ from open_deep_research.observability.telemetry import (
     observed,
     telemetry_enabled,
 )
+from open_deep_research.runtime.agent_memory import references_in
 from open_deep_research.runtime.compaction import summarize_history
 from open_deep_research.web.run_data import digest, dumps
 from open_deep_research.workflow.execution import (
     ExecutionControlError,
+    agent_execution,
+    agent_is_closing,
+    finish_owned,
     is_cancellation,
     is_execution_control_failure,
     native_step_available,
-    owned_cleanup,
     stage_context,
 )
 
@@ -59,7 +61,7 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 
-ToolStatus = Literal["running", "succeeded", "failed", "cancelled", "unobserved"]
+ToolStatus = Literal["pending", "running", "succeeded", "failed", "cancelled", "unobserved"]
 
 # The fixed reason recorded for a call the SDK observed but never handed to
 # ToolExecutor. The call is terminal without a result or a tool failure.
@@ -93,18 +95,34 @@ class SDKContextLimitExceeded(RuntimeError):
 class ObservedToolResult:
     """One native tool call and the execution facts the executor reported."""
 
-    sdk_run_id: str
     tool_call_id: str
     tool_name: str
     arguments_json: str
-    args: Any
     model_turn: int
-    status: ToolStatus = "running"
-    observation: Any = None
-    error_type: str | None = None
+    status: ToolStatus = "pending"
     model_output: str | None = None
+    artifact: dict | None = None
+    error_type: str | None = None
     evidence: bool = False
     result_ref: str | None = None
+
+    def matches(self, name: str, arguments: str) -> bool:
+        if self.tool_name != name:
+            return False
+        if self.arguments_json == arguments:
+            return True
+        try:
+            return json.dumps(json.loads(self.arguments_json), sort_keys=True) == json.dumps(
+                json.loads(arguments), sort_keys=True
+            )
+        except ValueError:
+            return False
+
+    def cancel_uninvoked(self, error_type: str = NOT_INVOKED) -> bool:
+        if self.status != "pending":
+            return False
+        self.status, self.error_type = "cancelled", error_type
+        return True
 
 
 @dataclass(frozen=True)
@@ -149,7 +167,7 @@ class SDKContextHooks(RunHooks[AgentContext]):
             harness = context.context.harness
             recorded = harness.start_tool(context)
             annotate(tool_call_id=recorded.tool_call_id)
-            harness._tool_started_at[context.tool_call_id] = time.monotonic()
+            harness._tool_started_at.setdefault(recorded.tool_call_id, time.monotonic())
 
     async def on_tool_end(
         self, context: RunContextWrapper[AgentContext],
@@ -161,8 +179,8 @@ class SDKContextHooks(RunHooks[AgentContext]):
         if isinstance(context, ToolContext):
             harness = context.context.harness
             recorded = harness.start_tool(context)
-            if recorded.status == "running":
-                harness.record_tool(context, "unobserved", result)
+            if recorded.status == "pending":
+                recorded.status = "unobserved"
             started = harness._tool_started_at.pop(context.tool_call_id, None)
             await harness._observe(
                 "tool_result",
@@ -289,10 +307,6 @@ class SDKContextHarness:
         self._response_starts: list[str] = []
         self.history_summary: dict | None = None
         self._summary_failed_at: int | None = None
-        # Call IDs whose tool body the executor has entered. A record outside
-        # this set was observed by a hook only, with no result or allowance.
-        self._executing: set[str] = set()
-        self.estimated_input_tokens: int | None = None
         self.tool_executor: ToolExecutor | None = None
         self._started = False
         self._closing = False
@@ -305,13 +319,14 @@ class SDKContextHarness:
     def context(self) -> AgentContext:
         return AgentContext(self)
 
+    def tool_event_id(self, call_id: str) -> str:
+        return f"{self.sdk_run_id}:{call_id}"
+
     async def _observe(self, kind: str, **metadata: Any) -> None:
         """Send metadata at existing SDK/Harness seams; never send content."""
         annotate(**metadata)
         if scope := stage_context.get():
             call_id = metadata.get("tool_call_id") if kind == "tool_result" else None
-            if call_id is not None and self.tool_executor is not None:
-                call_id = self.tool_executor.observation_call_id(call_id)
             await scope.observe(
                 kind,
                 dict(
@@ -323,11 +338,13 @@ class SDKContextHarness:
                 ),
                 # Sibling tools can finish in a different order after replay.
                 # This delivery is idempotent by call ID and uses no native slot.
-                call_id=call_id,
+                call_id=self.tool_event_id(call_id) if call_id is not None else None,
             )
 
     async def durable_filter_model_input(self, data: CallModelData[Any]) -> ModelInputData:
         """Checkpoint the Manager's changed input view and compaction state."""
+        if self.closing:
+            raise asyncio.CancelledError()
 
         async def prepare():
             result = await self.filter_model_input(data)
@@ -339,7 +356,6 @@ class SDKContextHarness:
                 ),
                 "summary": self.history_summary,
                 "summary_failed_at": self._summary_failed_at,
-                "input_tokens": self.estimated_input_tokens,
             }
 
         saved = await DBOS.run_step_async(
@@ -347,88 +363,45 @@ class SDKContextHarness:
         )
         self.history_summary = saved["summary"]
         self._summary_failed_at = saved["summary_failed_at"]
-        self.estimated_input_tokens = saved["input_tokens"]
         if saved["model_input"] is None:
             return data.model_data
         return ModelInputData(**saved["model_input"])
 
-    def _check(self, context: AgentContext) -> None:
-        if context.harness is not self:
-            raise ValueError("SDK invocation context does not match this harness.")
-
     @staticmethod
     async def filter_model_input(data: CallModelData[AgentContext]) -> ModelInputData:
         """Apply the rolling summary to the model's copy of the SDK input."""
-        return await data.context.harness._compact_history(data.model_data, data.agent)
+        harness = data.context.harness
+        if harness.closing:
+            raise asyncio.CancelledError()
+        return await harness._compact_history(data.model_data, data.agent)
 
     @property
     def closing(self) -> bool:
         """Return whether the invocation has started its exit settlement."""
-        return self._closing
+        return self._closing or agent_is_closing()
 
     def start_tool(self, context: ToolContext[Any]) -> ObservedToolResult:
         """Return the single observed record for one native tool call."""
-        self._check(context.context)
+        if context.context.harness is not self:
+            raise ValueError("SDK invocation context does not match this harness.")
         call_id = context.tool_call_id
         if not call_id:
             raise ValueError("A native tool call ID is required.")
         existing = self.results.get(call_id)
-        if (
-            existing is not None
-            and existing.tool_name == context.tool_name
-            and existing.arguments_json == context.tool_arguments
-        ):
-            return existing
-        try:
-            args = json.loads(context.tool_arguments)
-        except ValueError:
-            args = context.tool_arguments
         if existing is not None:
-            if existing.tool_name != context.tool_name or json.dumps(
-                existing.args, sort_keys=True
-            ) != json.dumps(args, sort_keys=True):
+            if not existing.matches(context.tool_name, context.tool_arguments):
                 raise ValueError("Tool call ID was reused for a different invocation.")
             return existing
         result = ObservedToolResult(
-            sdk_run_id=self.sdk_run_id,
             tool_call_id=call_id,
             tool_name=context.tool_name,
             arguments_json=context.tool_arguments,
-            args=args,
             model_turn=self.model_turn,
         )
-        if self._closing:
-            # The invocation already began its exit settlement, and the executor
-            # refuses new bodies from that point on. A call the SDK announces now
-            # cannot run, so it is born terminal instead of appearing as a live
-            # record after settlement has reported success.
-            self.close_unexecuted(result)
+        if self.closing:
+            result.cancel_uninvoked()
         self.results[call_id] = result
         return result
-
-    def mark_executing(self, call_id: str) -> None:
-        """Record that this call reached the executor and its body may run."""
-        self._executing.add(call_id)
-
-    def close_unexecuted(
-        self, record: ObservedToolResult, error_type: str = NOT_INVOKED
-    ) -> bool:
-        """Give a call the executor never entered its only truthful terminal state.
-
-        The executor is the only path that can run a business tool, so such a
-        call has no result or admitted allowance.
-        Leaving it ``running`` either makes settlement wait for an invocation
-        that no longer exists or lets settlement report success over a record
-        that never reached a terminal state.
-        """
-        if record.status != "running" or record.tool_call_id in self._executing:
-            return False
-        record.status, record.observation, record.error_type = (
-            "cancelled",
-            None,
-            error_type,
-        )
-        return True
 
     def restore_tool(self, saved: dict[str, Any]) -> None:
         """Restore one committed ``por.manager_tool`` record into this collector."""
@@ -444,23 +417,30 @@ class SDKContextHarness:
             )
         self.results[restored.tool_call_id] = restored
 
-    def record_tool(
-        self,
-        context: ToolContext[Any],
-        status: ToolStatus,
-        observation: Any,
-        *,
-        error_type: str | None = None,
-    ) -> None:
-        result = self.start_tool(context)
-        if result.status != "running":
-            if result.status != status or result.observation != observation:
-                raise ValueError("Conflicting duplicate tool result.")
+    def visible_memory(self) -> Iterator[tuple[str, str, str | None]]:
+        """Yield readable references, producing roles and required invocation IDs."""
+        if self.run_id is None:
             return
-        result.status, result.observation, result.error_type = (
-            status,
-            copy.deepcopy(observation),
-            error_type,
+        for call in self.results.values():
+            if call.status == "succeeded" and call.result_ref and call.result_ref.startswith("TOOL_"):
+                yield call.result_ref, self.role, self.sdk_run_id
+        for result_id, (producer, tool_refs) in self.accepted_artifacts.items():
+            if (
+                self.role in {"manager", producer}
+                or (self.role == "report_agent" and producer in {"public_signal", "internal_knowledge"})
+                or (self.role == "internal_knowledge" and producer == "public_signal")
+            ):
+                if result_id.startswith(("RESEARCH_", "REPORT_")):
+                    yield result_id, producer, None
+                for ref in tool_refs:
+                    if ref.startswith("TOOL_"):
+                        yield ref, producer, None
+
+    def memory_source(self, ref: str) -> tuple[str, str | None] | None:
+        return next(
+            ((role, invocation_id) for known, role, invocation_id in self.visible_memory()
+             if known == ref),
+            None,
         )
 
     def history_units(
@@ -629,7 +609,8 @@ class SDKContextHarness:
                 "text": "", "progress": "", "covered_history_until": eligible[-1][1],
             })
             if self._estimate(minimum, agent) <= hard_limit:
-                while estimated >= soft_limit:
+                rolling_estimate = estimated
+                while rolling_estimate >= soft_limit:
                     prior_text = previous["text"] if previous else ""
                     progress = previous["progress"] if previous else ""
                     allowance = (
@@ -640,7 +621,7 @@ class SDKContextHarness:
                     if not batch or self._summary_failed_at == end:
                         break
                     try:
-                        with business_span("rolling_compaction", estimated_tokens_before=estimated):
+                        with business_span("rolling_compaction", estimated_tokens_before=rolling_estimate):
                             summary = await summarize_history(
                                 batch,
                                 previous_summary=prior_text,
@@ -650,23 +631,20 @@ class SDKContextHarness:
                                 config=self.runtime_config,
                                 max_tokens=cfg.rolling_compaction_model_max_tokens,
                             )
-                        if estimate_text_tokens(
+                        # Keep only readable references that would disappear with this slice.
+                        omitted = references_in("\n".join((batch, prior_text, progress))) - references_in(
                             summary.rolling_summary + "\n" + summary.research_progress
-                        ) > cfg.rolling_compaction_model_max_tokens:
-                            raise ValueError("Rolling compaction exceeds the configured output bound")
-                        # Keep admitted evidence references that appeared in the covered turns.
-                        prior_context = batch + prior_text + progress
-                        updated_context = summary.rolling_summary + summary.research_progress
-                        trusted_refs = [
-                            *self.accepted_artifacts,
-                            *(call.result_ref for call in self.results.values() if call.evidence and call.result_ref),
-                        ]
-                        missed = sorted({
-                            ref for ref in trusted_refs if ref in prior_context and ref not in updated_context
-                        })
+                        )
+                        missed = sorted(omitted.intersection(
+                            ref for ref, _, _ in self.visible_memory()
+                        ))
                         text = summary.rolling_summary
                         if missed:
-                            text += "\nEvidence references: " + ", ".join(missed)
+                            text += "\nReferences: " + ", ".join(missed)
+                        if estimate_text_tokens(
+                            text + "\n" + summary.research_progress
+                        ) > cfg.rolling_compaction_model_max_tokens:
+                            raise ValueError("Rolling compaction exceeds the configured output bound")
                         checkpoint = {
                             "text": text,
                             "progress": summary.research_progress,
@@ -676,7 +654,7 @@ class SDKContextHarness:
                         }
                         candidate = self._render_input(data, task_end, protected, checkpoint)
                         after = self._estimate(candidate, agent)
-                        if after >= estimated:
+                        if after >= rolling_estimate:
                             raise ValueError("Rolling compaction did not reduce the context window")
                     except Exception as exc:
                         if is_execution_control_failure(exc):
@@ -686,16 +664,20 @@ class SDKContextHarness:
                                             error_type=type(exc).__name__)
                         LOGGER.warning("SDK rolling compaction failed safely (%s)", type(exc).__name__)
                         break
+                    before = rolling_estimate
+                    previous, covered, rolling_estimate = checkpoint, end, after
+                    if after > hard_limit:
+                        # More batches may fit. Keep this cursor local until the window is safe.
+                        continue
                     await self._observe(
                         "harness", stage="rolling_compact", status="completed",
                         summary_version=checkpoint["version"], covered_history_until=end,
-                        estimated_input_tokens_before=estimated, estimated_input_tokens_after=after,
+                        estimated_input_tokens_before=before, estimated_input_tokens_after=after,
                     )
-                    current, estimated, covered, previous = candidate, after, end, checkpoint
+                    current, estimated = candidate, after
                     self.history_summary = checkpoint
                     self._summary_failed_at = None
 
-        self.estimated_input_tokens = estimated
         if estimated > hard_limit:
             diagnostics = {
                 "estimated_input_tokens": estimated, "context_capacity_tokens": capacity,
@@ -709,73 +691,49 @@ class SDKContextHarness:
         return current
 
     async def settle(self, reason: str) -> BatchSettlement:
-        """Drain observed tools without replaying any business tool.
-
-        A late, cancellation-resistant tool can outlive the bounded drain; it
-        reached the executor, so its record stays live and callers may explicitly
-        settle again once it ends. A call the executor never entered cannot end
-        that way: it is closed as cancelled before the status is reported, so
-        ``succeeded`` always means every observed call reached a terminal state.
-        """
-        error_type = None
-        cancellation = None
-        # Exit settlement is the point after which no new tool body may start.
+        """Stop admission and wait for bounded cleanup through caller cancellation."""
         self._closing = True
-        try:
-            if self.tool_executor is not None and not await self.tool_executor.drain(
-                self.settlement_timeout
-            ):
-                error_type = "ToolDrainTimeout"
-        except asyncio.CancelledError as exc:
-            error_type, cancellation = "CancelledError", exc
-        except Exception as exc:
-            error_type = type(exc).__name__
-        # Only the executor can start a tool body, and it always records a
-        # terminal state once it does. Anything still unentered here never ran.
-        unexecuted = sum(
-            1
-            for record in self.results.values()
-            if self.close_unexecuted(record)
+        settlement, cancellation = await finish_owned(
+            asyncio.create_task(self._drain_tools(reason))
         )
+        if cancellation is not None:
+            self.last_settlement = replace(settlement, reason="cancelled")
+            raise cancellation
+        return settlement
+
+    async def _drain_tools(self, reason: str) -> BatchSettlement:
+        live = ()
+        failure = None
+        try:
+            if self.tool_executor is not None:
+                live = await self.tool_executor.drain(self.settlement_timeout)
+        except BaseException as exc:
+            failure = exc
+        unexecuted = sum(record.cancel_uninvoked() for record in self.results.values())
+        running = (record.tool_call_id for record in self.results.values() if record.status == "running")
         settlement = BatchSettlement(
             reason=reason,
-            in_flight_call_ids=tuple(
-                result.tool_call_id
-                for result in self.results.values()
-                if result.status == "running"
-            ),
-            error_type=error_type,
+            in_flight_call_ids=tuple(dict.fromkeys((*live, *running))),
+            error_type=type(failure).__name__ if failure else "ToolDrainTimeout" if live else None,
         )
         self.last_settlement = settlement
         if not settlement.succeeded and (scope := stage_context.get()):
             scope.unsettled = True
-        await self._observe(
-            "harness",
-            stage="settlement",
-            reason=reason,
-            status="settled" if settlement.succeeded else "unresolved",
-            in_flight_calls=len(settlement.in_flight_call_ids),
-            unexecuted_calls=unexecuted,
-            **({"error_type": settlement.error_type} if settlement.error_type else {}),
-        )
-        if cancellation is not None:
-            raise cancellation
-        return settlement
-
-    async def _settle_owned(self, reason: str) -> BatchSettlement:
-        cleanup = asyncio.create_task(self.settle(reason))
-        cancelled = False
-        while True:
-            try:
-                settlement = await asyncio.shield(cleanup)
-                break
-            except asyncio.CancelledError:
-                cancelled = True
-                if cleanup.cancelled():
-                    raise
-        if cancelled:
-            self.last_settlement = replace(settlement, reason="cancelled")
-            raise asyncio.CancelledError()
+        try:
+            await self._observe(
+                "harness",
+                stage="settlement",
+                reason=reason,
+                status="settled" if settlement.succeeded else "unresolved",
+                in_flight_calls=len(settlement.in_flight_call_ids),
+                unexecuted_calls=unexecuted,
+                error_type=settlement.error_type,
+            )
+        finally:
+            if failure is not None and (
+                not isinstance(failure, Exception) or is_execution_control_failure(failure)
+            ):
+                raise failure
         return settlement
 
     @observed("sdk_invocation")
@@ -788,8 +746,6 @@ class SDKContextHarness:
         max_turns: int = 10,
     ) -> RunResult:
         """Delegate one invocation to Runner and explicitly settle every exit path."""
-        if self._started:
-            raise ValueError("Create a fresh harness for each SDK invocation.")
         if agent.handoffs:
             raise ValueError("Each invocation requires a single role without handoffs.")
         if any(
@@ -830,55 +786,51 @@ class SDKContextHarness:
         if self._started:
             raise ValueError("Create a fresh harness for each SDK invocation.")
         self._started = True
-        identity = correlation(
+        with agent_execution(lambda: self._closing), correlation(
             harness=self,
             role=self.role,
             task_id=self.task_id,
             invocation_id=self.sdk_run_id,
-        )
-        identity.__enter__()
-        cleanup_token = None
+        ):
+            failure = None
+            try:
+                yield
+            except BaseException as exc:
+                failure = exc
+                raise
+            finally:
+                reason = "completed"
+                if failure is not None:
+                    reason = "cancelled" if is_cancellation(failure) else "exception"
+                try:
+                    if not (await self.settle(reason)).succeeded:
+                        raise ExecutionControlError("Unsettled SDK tool results")
+                except BaseException as cleanup_error:
+                    if failure is None:
+                        failure = cleanup_error
+                        raise
+                    if hasattr(failure, "add_note"):
+                        failure.add_note(
+                            f"Context settlement interrupted: {type(cleanup_error).__name__}"
+                        )
+                finally:
+                    if failure is not None:
+                        await self._observe_failure(failure)
+
+    async def _observe_failure(self, failure: BaseException) -> None:
+        reason = "cancelled" if is_cancellation(failure) else "exception"
         try:
-            yield
-            self._closing = True
-            settlement = await self._settle_owned("completed")
-            if not settlement.succeeded:
-                raise ExecutionControlError("Unsettled SDK tool results")
-        except BaseException as exc:
-            self._closing = True
-            cancelled = is_cancellation(exc)
-            reason = "cancelled" if cancelled else "exception"
-            if cancelled or is_execution_control_failure(exc):
-                cleanup_token = owned_cleanup.set(True)
-            try:
-                if self.last_settlement is None:
-                    await self._settle_owned(reason)
-            except BaseException as cleanup_error:
-                if hasattr(exc, "add_note"):
-                    exc.add_note(
-                        f"Context settlement interrupted: {type(cleanup_error).__name__}"
-                    )
-            try:
-                if self._model_started_at is not None:
-                    await self._observe(
-                        "model_failed",
-                        status=reason,
-                        error_type=type(exc).__name__,
-                        duration_ms=(time.monotonic() - self._model_started_at) * 1000,
-                    )
+            if self._model_started_at is not None:
                 await self._observe(
-                    "agent_failed",
+                    "model_failed",
                     status=reason,
-                    error_type=type(exc).__name__,
+                    error_type=type(failure).__name__,
+                    duration_ms=(time.monotonic() - self._model_started_at) * 1000,
                 )
-            except BaseException:
-                # Observability must not replace the original execution failure.
-                pass
-            raise
-        finally:
-            if cleanup_token is not None:
-                owned_cleanup.reset(cleanup_token)
-            identity.__exit__(None, None, None)
+            await self._observe("agent_failed", status=reason, error_type=type(failure).__name__)
+        except BaseException:
+            # Observability must not replace the original execution failure.
+            pass
 
 
 __all__ = [
