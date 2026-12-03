@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import time
+from contextlib import contextmanager
 from uuid import uuid4
 
 import pytest
@@ -28,7 +29,14 @@ BASE_URL = os.environ.get(
 
 @pytest.fixture
 def pg_database(monkeypatch, request, tmp_path):
-    url = make_url(BASE_URL)
+    with isolated_pg_database(monkeypatch, policy=getattr(request, "param", {})) as url:
+        yield url
+
+
+@contextmanager
+def isolated_pg_database(monkeypatch, *, base_url=BASE_URL, policy=None):
+    """Provision a fresh catalog for PostgreSQL contracts and standalone evaluations."""
+    url = make_url(base_url)
     if url.host not in {"127.0.0.1", "localhost", "postgres"} or not url.database:
         raise AssertionError("Tests require an explicitly isolated local PostgreSQL")
     name = "por_test_" + uuid4().hex
@@ -49,8 +57,7 @@ def pg_database(monkeypatch, request, tmp_path):
         "WORKFLOW_BACKEND",
     ):
         monkeypatch.delenv(name_, raising=False)
-    options = getattr(request, "param", {})
-    for policy_name, value in options.items():
+    for policy_name, value in (policy or {}).items():
         monkeypatch.setenv(policy_name, str(value))
     settings.cache_clear()
     DBOS.migrate(isolated, schema="por_dbos")
