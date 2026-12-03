@@ -16,10 +16,10 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
 from typing_extensions import Annotated
 
 from open_deep_research.rag.loaders.knowledge import _iter_supported_paths
-from open_deep_research.rag.mcp_server import _cached_pipeline
 from open_deep_research.rag.service import (
     build_rag_index_id,
     build_rag_pipeline_config,
+    get_cached_rag_pipeline,
     get_or_create_rag_pipeline,
 )
 from open_deep_research.tools.rag_tool import RAGRetrievalError, search_rag_context
@@ -125,7 +125,7 @@ def index_state(index_id):
         recent = next(
             (job for key, job in reversed(_jobs.values()) if key == index_id), None
         )
-    pipeline = _cached_pipeline(index_id)
+    pipeline = get_cached_rag_pipeline(index_id)
     return (
         recent,
         pipeline.indexer if pipeline is not None and pipeline.indexer._ready else None,

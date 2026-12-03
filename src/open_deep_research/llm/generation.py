@@ -369,7 +369,7 @@ def generate_text_sync(
     component: str = "generate_text",
     on_usage: UsageObserver | None = None,
 ) -> str:
-    """Call the same SDK path from synchronous RAG loaders and MCP handlers."""
+    """Use the same SDK generation path from synchronous callers."""
     from open_deep_research.workflow.execution import (
         native_step_available,
         stage_context,
@@ -402,6 +402,6 @@ def generate_text_sync(
             return asyncio.run_coroutine_threadsafe(generate(), owner_loop).result()
     if current_loop is None:
         return run()
-    # FastMCP can invoke its synchronous RAG tool on the server event loop.
+    # Run the coroutine on a worker thread's event loop when this thread already has one.
     with ThreadPoolExecutor(max_workers=1) as worker:
         return worker.submit(copy_context().run, run).result()

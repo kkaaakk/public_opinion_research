@@ -11,12 +11,13 @@ FastAPI 和 `por run` / `por smoke` 通过同一 RunClient 和 DBOSClient 提交
 ## 🆕 扩展功能
 
 ### 📚 本地 RAG 知识库
-独立运行的本地 RAG 流程，支持文档加载、语义检索、混合召回和重排序：
+本地 RAG 流程支持文档加载、语义检索、混合召回和重排序。
+
 - **知识源**: Markdown / JSON / PDF / 图片 / 源码文件
 - **向量存储**: Milvus / FAISS / Chroma
 - **混合检索**: 向量 + BM25 + RRF 融合
 - **多模态**: OCR + Vision 图片理解和查询
-- **MCP Server**: 暴露 `rag_search` / `rag_ensure_indexed` / `rag_status` 等工具
+- Internal Knowledge Agent 通过原生 `rag_search` 工具检索知识库。
 
 ### 📰 舆情分析 Agent
 面向品牌/产品舆情监控的多智能体系统：
@@ -235,25 +236,6 @@ max_output_tokens: 400000
 manager_max_turns: 10
 specialist_max_turns: 10
 ```
-
-## 🖥️ RAG MCP Server
-
-独立启动 RAG MCP 服务：
-
-```bash
-# stdio 传输
-python -m open_deep_research.rag.mcp_server
-
-# HTTP 传输
-python -m open_deep_research.rag.mcp_server --transport streamable-http --host 127.0.0.1 --port 8000
-```
-
-暴露的工具：
-- `rag_search` — 检索本地知识库
-- `rag_ensure_indexed` — 构建/刷新索引
-- `rag_status` — 查看索引状态
-- `rag_list_sources` — 列出知识源
-- `rag_reset_cache` — 重置缓存
 
 ## 🌐 Web 研究工作台
 

@@ -78,7 +78,6 @@ def main():
         "web.executor",
         "web.cli",
         "rag",
-        "rag.mcp_server",
         "mcp.tools",
         "tools.registry",
         "tools.plugins",
