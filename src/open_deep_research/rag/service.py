@@ -480,7 +480,7 @@ def build_rag_pipeline_config(
     """Build one effective RAG config for queries and indexing jobs.
 
     ``Configuration`` supplies the application-level ``rag_*`` settings while
-    mappings support the direct and ``rag_``-prefixed shapes used by the RAG MCP.
+    mappings support both direct and ``rag_``-prefixed fields.
     """
     if isinstance(configurable, RAGPipelineConfig):
         payload = configurable.model_dump()
@@ -525,6 +525,12 @@ def build_rag_index_id(config: RAGPipelineConfig) -> str:
     payload = config.model_dump()
     serialized = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def get_cached_rag_pipeline(index_id: str) -> RAGPipeline | None:
+    """Return the existing pipeline for the index, or None on a cache miss."""
+    with _PIPELINE_CACHE_LOCK:
+        return _PIPELINE_CACHE.get(index_id)
 
 
 # 按有效配置复用缓存管线，避免重复加载模型及索引。

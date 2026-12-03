@@ -25,7 +25,7 @@
 - 构建关键词索引。
 - 执行 hybrid retrieval、rerank。
 - 格式化带 SOURCE 的 answer-ready context。
-- 作为 agent tool 和 MCP server 对外暴露。
+- 为 Internal Knowledge Agent 和知识库 API 提供本地检索。
 
 核心目录：
 
@@ -555,41 +555,16 @@ Use only the cited excerpts below for claims about local knowledge.
 - 不回答问题。
 - 失败时回退原 query。
 
-Agent tool 中默认可启用，MCP server 中也支持通过 config 控制。
+`rag_query_rewrite_enabled` 控制查询改写。
 
-## 17. MCP Server
+## 17. 知识库 API
 
-位置：
+`src/open_deep_research/web/knowledge.py` 提供知识库接口。
 
-- `src/open_deep_research/rag/mcp_server.py`
-
-服务名：
-
-```text
-open-deep-research-rag
-```
-
-暴露工具：
-
-| MCP tool                     | 作用                                    |
-| ---------------------------- | --------------------------------------- |
-| `rag_search`                 | 执行本地 RAG 查询并返回结构化 citations |
-| `rag_ensure_indexed`         | 构建或刷新索引                          |
-| `rag_status`                 | 查看 pipeline cache 和索引状态          |
-| `rag_list_sources`           | 列出配置的数据源，不构建 embedding      |
-| `rag_reset_cache`            | 清空进程内 pipeline cache               |
-
-运行入口：
-
-```bash
-python -m open_deep_research.rag.mcp_server
-```
-
-支持 transport：
-
-- `stdio`
-- `sse`
-- `streamable-http`
+- `GET /api/knowledge` 读取配置，并通过 `get_cached_rag_pipeline` 查询当前进程中的索引状态。
+- `GET /api/knowledge/sources` 列出配置的知识源。
+- `POST /api/knowledge/index` 启动索引构建。
+- `POST /api/knowledge/search` 调用本地检索并返回结构化匹配结果。
 
 ## 18. Agent Tool 入口
 
@@ -597,13 +572,9 @@ python -m open_deep_research.rag.mcp_server
 
 - `src/open_deep_research/tools/rag_tool.py`
 
-`rag_search` 工具把 `Configuration` 转成 `RAGPipelineConfig`，然后调用：
-
-```python
-pipeline.query(retrieval_query, original_query=query)
-```
-
-返回的是 `answer_ready_context.context` 字符串。
+Internal Knowledge Agent 调用通过 `@business_tool` 注册的 `rag_search`。工具把
+`Configuration` 转成 `RAGPipelineConfig`，执行
+`pipeline.query(retrieval_query, original_query=query)`，并返回带来源引用的上下文字符串。
 
 ## 19. 关键配置速查
 
