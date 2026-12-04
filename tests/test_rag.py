@@ -41,6 +41,7 @@ from open_deep_research.rag.splitter import split_documents
 from open_deep_research.rag.types import RAGChunk, RAGDocument, RetrievalResult
 from open_deep_research.rag.vectorstore import (
     InMemoryVectorStore,
+    MilvusVectorStore,
     create_vectorstore_backend,
 )
 from open_deep_research.tools.registry import get_all_tools
@@ -256,6 +257,29 @@ def test_rag_defaults_fall_back_to_legacy_knowledge_path_when_needed(tmp_path, m
     assert config.rag_knowledge_base_paths == ["examples/rag_data"]
     assert config.rag_vectorstore_path == "data/indexes/rag"
     assert config.rag_milvus_uri == "data/indexes/rag/milvus.db"
+
+
+def test_local_milvus_opens_database_and_retrieves_a_chunk(tmp_path):
+    store = MilvusVectorStore(
+        persist_path=str(tmp_path),
+        collection_name="local_test",
+        index_id="local_milvus",
+    )
+    chunk = RAGChunk(
+        chunk_id="recall-policy",
+        content="The recall plan requires a customer notice.",
+        source="recall-policy.md",
+    )
+    vector = [1.0, 0.0, 0.0, 0.0]
+
+    try:
+        store.add([chunk], [vector])
+        results = store.search(vector, top_k=1)
+
+        assert store.is_ready()
+        assert [result.chunk for result in results] == [chunk]
+    finally:
+        store.client.close()
 
 
 # 验证 Milvus 分块写入、集合刷新和检索结果转换。

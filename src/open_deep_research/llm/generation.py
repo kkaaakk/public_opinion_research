@@ -367,6 +367,7 @@ def generate_text_sync(
     api_key: str | None = None,
     max_tokens: int | None = None,
     component: str = "generate_text",
+    extra_body: dict[str, Any] | None = None,
     on_usage: UsageObserver | None = None,
 ) -> str:
     """Use the same SDK generation path from synchronous callers."""
@@ -383,6 +384,7 @@ def generate_text_sync(
             api_key=api_key,
             max_tokens=max_tokens,
             component=component,
+            extra_body=extra_body,
             on_usage=on_usage,
         )
 
