@@ -13,6 +13,10 @@ from test_sdk_models import _chat_text, _mock_http
 from open_deep_research.llm.generation import generate_structured, generate_text
 from open_deep_research.models import ModelConfigurationError, get_api_key_for_model
 from open_deep_research.models.sdk import sdk_model
+from open_deep_research.rag.loaders.knowledge import (
+    classify_image_bytes_with_vision,
+    extract_image_bytes_vision_text,
+)
 from open_deep_research.state import Summary
 
 
@@ -174,6 +178,29 @@ def test_openai_chat_only_gateway_uses_shared_operator_configuration(monkeypatch
             generate_text("openai:gateway-model", "question", config=config)
         )
     assert result == "gateway reply" and used["total_tokens"] == 15
+
+
+@pytest.mark.parametrize(
+    ("model", "thinking"),
+    [
+        ("volcengine:doubao-seed-2-0-mini-260428", {"type": "disabled"}),
+        ("volcengine:ep-vision-fixture", None),
+    ],
+)
+def test_ark_rag_vision_request_keeps_short_output_budgets(monkeypatch, model, thinking):
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return httpx2.Response(200, json=_chat_text(request, content="text"))
+
+    _mock_http(monkeypatch, respond)
+    monkeypatch.setenv("ARK_API_KEY", "fixture-only")
+
+    assert classify_image_bytes_with_vision(b"fixture", model, "Classify", 64) == "text"
+    assert extract_image_bytes_vision_text(b"fixture", model, "Describe", 512) == "text"
+    assert [body["max_completion_tokens"] for body in requests] == [64, 512]
+    assert [body.get("thinking") for body in requests] == [thinking, thinking]
 
 
 @pytest.mark.parametrize("thinking", [None, {"type": "enabled", "budget_tokens": 1024}])

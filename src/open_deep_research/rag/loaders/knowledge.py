@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from open_deep_research.llm.generation import generate_text_sync
+from open_deep_research.models.providers import parse_model_ref
 from open_deep_research.rag.code_languages import (
     CODE_EXTENSION_LANGUAGE_MAP,
     language_for_extension,
@@ -930,6 +931,11 @@ def _invoke_vision_model(
 ) -> str:
     encoded_image = base64.b64encode(image_bytes).decode("ascii")
     image_url = f"data:{mime_type};base64,{encoded_image}"
+    model_ref = parse_model_ref(model)
+    extra_body = None
+    if model_ref.provider == "volcengine" and model_ref.model.startswith("doubao-seed-2-"):
+        # Image routing and transcription share short completion budgets on Ark.
+        extra_body = {"thinking": {"type": "disabled"}}
     response = generate_text_sync(
         model,
         [{
@@ -941,6 +947,7 @@ def _invoke_vision_model(
         }],
         max_tokens=max_tokens,
         component="rag_vision",
+        extra_body=extra_body,
     )
     return response.strip()
 
