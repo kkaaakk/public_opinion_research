@@ -28,9 +28,8 @@ from open_deep_research.runtime.agent_memory import (
 from open_deep_research.state import ApprovedBrief, ManagerResult
 from open_deep_research.workflow.execution import ExecutionControlError
 
-_REPORT_LENGTHS = ("2000–4000", "1200–2000", "600–1000")
+_REPORT_ATTEMPTS = 3
 _PROVIDER_RETRY_STATUS = {EMPTY_MODEL_OUTPUT: "empty", TRUNCATED_MODEL_OUTPUT: "truncated"}
-_MAX_ORIGINALS = 4
 _URL_PATTERN = r"""https?://(?:[^\s<>()\[\]"“”（）。，；、【】「」\x60]|\([^\s<>()]+\))+"""
 _WEB_URL = re.compile(_URL_PATTERN, re.IGNORECASE)
 _REFERENCE_PATTERN = r"\b(?:TOOL|RESEARCH|REPORT)_[A-Za-z0-9_-]+\b"
@@ -90,79 +89,84 @@ async def _load_research(run_id, research: ManagerResult):
 
     preferred = sorted(references_in(research.conclusion) & producers.keys(), key=research.conclusion.find)
     selected = dict.fromkeys([*preferred, *producers])
-    extracts = {}
-    for ref in list(selected)[:_MAX_ORIGINALS]:
+    originals = {}
+    for ref in selected:
         role = producers[ref]
         saved = await load_memory(run_id, role, ref)
         if saved is not None and tool_result_reference(run_id, role, saved) == ref:
-            extracts[ref] = saved["output"]
-    return artifacts, extracts
+            originals[ref] = saved["output"]
+    return artifacts, originals
 
 
 def report_input(
     brief: ApprovedBrief,
     research: ManagerResult,
     artifacts: dict[str, dict],
-    extracts: dict[str, str],
+    originals: dict[str, str],
     cfg: Configuration,
-    target_length: str,
+    *,
+    concise: bool = False,
 ) -> tuple[str, int, set[str]]:
-    """Fit the Brief, conclusion, research and selected originals in the model window."""
+    """Fit the approved scope, linked specialist results and originals in priority order."""
     base = public_opinion_final_report_generation_prompt.format(
         brief=brief.markdown,
         organization_context=business_context(cfg),
-        report_structure=cfg.report_structure,
-        target_length=target_length,
     )
+    if cfg.report_structure.strip():
+        base += "\nOptional report guidance:\n" + cfg.report_structure.strip() + "\n"
+    if concise:
+        base += "\nThe prior response was truncated. Condense optional detail to finish the report.\n"
     base += "\nManager's final research conclusion:\n" + research.conclusion
     reports = {}
-    allowed_refs = set(artifacts) | extracts.keys()
+    sources = set(artifacts) | originals.keys()
+    links = []
     for ref, artifact in artifacts.items():
         result = artifact["result"]
-        refs = list(dict.fromkeys(
+        refs = dict.fromkeys(
             item for item in result["evidence_refs"]
-            if item in artifact["evidence_sources"] and item in allowed_refs
-        ))
-        body = (
-            "Evidence references: " + (", ".join(refs) or "None")
-            + "\nEvidence gaps:\n" + ("\n".join(result["evidence_gaps"]) or "None")
-            + "\n\n" + result["report"]
+            if item in artifact["evidence_sources"] and item in sources
         )
+        if refs:
+            links.append(f"{ref}: {', '.join(refs)}")
+        gaps = "\n".join(result["evidence_gaps"])
+        body = f"Evidence gaps:\n{gaps}\n\n{result['report']}" if gaps else result["report"]
         reports.setdefault(body, []).append(ref)
-    evidence = [(refs, body) for body, refs in reports.items()]
-    evidence.extend(([ref], body) for ref, body in extracts.items())
+    evidence = []
+    if links:
+        evidence.append("Evidence linked to specialist results:\n" + "\n".join(links))
+    evidence.extend(f"### {', '.join(refs)}\n{body}" for body, refs in reports.items())
+    for ref, original in originals.items():
+        evidence.append(f"### {ref}\n{original}")
+        # Only authorized originals supply URLs. Clipping the prompt does
+        # not change the authority of an existing reference or source URL.
+        sources.update(_urls(original))
 
+    supplement = ("\n\nSupplied research and evidence:\n" + "\n\n".join(evidence)) if evidence else ""
     capacity = resolve_context_capacity(cfg.final_report_model, cfg.context_capacity_tokens)
     available = capacity - estimate_text_tokens(base) - 384
-    reserve = min(max(0, available // 4), 256 * len(evidence))
+    # An output cap larger than the remaining window must leave room for
+    # evidence. Reserve only the space it can use under the existing share.
+    reserve = min(estimate_text_tokens(supplement), max(0, available // 4))
     output = min(cfg.final_report_model_max_tokens, available - reserve)
-    if output < 256:
+    if output <= 0:
         raise ModelOutputError("The report assignment does not fit the model context window")
     remaining = available - output
-    blocks = []
-    sources = references_in(base) & allowed_refs
-    for index, (refs, content) in enumerate(evidence):
-        header = f"### {', '.join(refs)}\n"
-        limit = remaining // (len(evidence) - index) - estimate_text_tokens(header) - 24
-        if limit < 1:
-            break
-        excerpt, clipped = truncate_text_to_token_budget(content, limit)
-        block = header + excerpt + ("\n[Excerpt limited by the model window.]" if clipped else "")
-        remaining -= estimate_text_tokens(block) + 8
-        blocks.append(block)
-        sources.update(references_in(block) & allowed_refs)
-        if refs[0] in extracts:
-            # A clipped URL and URLs in model-written analysis are unverified.
-            sources.update(_urls(excerpt) & _urls(content))
-
-    return base + "\n\nSupplied research and evidence:\n" + "\n\n".join(blocks), output, sources
+    if estimate_text_tokens(base + supplement) > capacity - output - 384:
+        note = "\n\n[Excerpt limited by the model window.]"
+        note_cost = estimate_text_tokens(note)
+        if remaining >= note_cost:
+            supplement, _ = truncate_text_to_token_budget(supplement, remaining - note_cost)
+            supplement += note
+        else:
+            supplement = ""
+    return base + supplement, output, sources
 
 
 @DBOS.step(name="por.generate_report", preemptible=True)
-async def _report_attempt(run_id, brief, research, config, length, last):
+async def _report_attempt(run_id, brief, research, config, concise, last):
     cfg = Configuration.from_runnable_config(config)
-    artifacts, extracts = await _load_research(run_id, research)
-    prompt, output, sources = report_input(brief, research, artifacts, extracts, cfg, length)
+    artifacts, originals = await _load_research(run_id, research)
+    prompt, output, sources = report_input(brief, research, artifacts, originals, cfg, concise=concise)
     try:
         markdown = (await generate_text(
             cfg.final_report_model,
@@ -186,17 +190,16 @@ async def _report_attempt(run_id, brief, research, config, length, last):
 
 async def generate_report(run_id, brief, research: ManagerResult, config):
     """Replay the committed attempt outcomes and keep generation bounded."""
-    shortened = 0
-    for attempt in range(len(_REPORT_LENGTHS)):
+    concise = False
+    for attempt in range(_REPORT_ATTEMPTS):
         result = await _report_attempt(
-            run_id, brief, research, config, _REPORT_LENGTHS[shortened],
-            attempt + 1 == len(_REPORT_LENGTHS),
+            run_id, brief, research, config, concise, attempt + 1 == _REPORT_ATTEMPTS,
         )
         status = result["status"]
         if status == "completed":
             return result["markdown"]
         if status == "truncated":
-            shortened += 1
+            concise = True
         elif status == "connection_error":
             await DBOS.sleep_async(1)
     raise AssertionError("The final report attempt must deliver Markdown or raise")

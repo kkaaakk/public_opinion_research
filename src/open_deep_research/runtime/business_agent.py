@@ -17,10 +17,7 @@ from open_deep_research.time_utils import get_today_str
 from open_deep_research.tools import BusinessTool
 from open_deep_research.tools.manager import ToolManager
 from open_deep_research.tools.plugins import LOAD_SKILL_TOOL, build_skill_prompt
-from open_deep_research.tools.registry import (
-    build_dynamic_tool_prompt,
-    has_external_research_tool,
-)
+from open_deep_research.tools.registry import build_dynamic_tool_prompt
 
 
 def research_assignment(brief: ApprovedBrief, arguments: dict[str, str]) -> str:
@@ -102,15 +99,6 @@ async def discover_role_tools(config, role, spec):
 
 def role_system_prompt(config, configurable, role, spec, tools):
     """Build the producer prompt from its admitted capabilities."""
-    if not has_external_research_tool(tools):
-        required = sorted(spec.allowed_domains - {"core"})
-        raise ValueError(
-            f"Public Opinion agent '{role}' ({spec.display_name}) requires "
-            f"tool domains: {', '.join(required)}. Missing tools — ensure RAG is "
-            "enabled (rag_enabled=true) and/or web search is configured "
-            "(search_api=tavily)."
-        )
-
     return spec.format_system_prompt(
         retrieval_tool_prompt=_role_tool_prompt(configurable, spec, tools),
         mcp_prompt=configurable.mcp_prompt or "",

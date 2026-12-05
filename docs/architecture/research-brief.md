@@ -185,7 +185,7 @@ matching release; they are not migrated or replayed by this release.
 
 The Manager decides how to research the Brief and returns a synthesized conclusion. The Harness supplies committed specialist references, and the root commits the combined Manager result.
 
-An independent Step generates Markdown from the locked Brief, the committed conclusion, the specialist reports and selected original evidence. It checks provider completion and marks unsupported citations before delivery. Lifecycle applies authorized recovery on the original Run ID and the relay retains its Stream. [Research and delivery](agent-loop.md#研究复核与终稿)
+An independent Step generates Markdown from the locked Brief, the committed conclusion, the specialist reports and their authorized originals within the model's context window. It checks provider completion and marks unsupported citations before delivery. Lifecycle applies authorized recovery on the original Run ID and the relay retains its Stream. [Research and delivery](agent-loop.md#研究复核与终稿)
 
 ## Deployment and rollback
 

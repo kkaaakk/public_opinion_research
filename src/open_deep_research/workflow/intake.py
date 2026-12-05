@@ -96,7 +96,7 @@ async def plan_research(messages, config: RunnableConfig):
         "Ask at most four concise single-choice, multiple-choice or text questions. "
         "Record missing details that can safely remain open as unspecified in the Brief. "
         f"Clarification allowed: {may_ask}. If false, you MUST return ready; state any necessary assumptions explicitly. "
-        "Use the user's language. Target 600–1200 Chinese characters for a normal brief, and at most 2500 estimated tokens. "
+        f"Use the user's language and keep the Brief within {MAX_BRIEF_TOKENS} estimated tokens. "
         "Organize the Brief around the research goal, scope, evidence needs and requested deliverable. "
         "Preserve all user constraints, including any specific questions and evidence boundaries. "
         "Do not invent facts, resolved claims, report chapter plans, role duties, or repeat general safety rules. "
@@ -156,7 +156,7 @@ async def revise_brief(
         "unless the feedback explicitly changes the research scope or requirements. "
         "Do not invent findings or unconfirmed facts. Return the complete revised Markdown in brief_md, "
         "in the current Brief's language. "
-        "Target 600–1200 Chinese characters for a normal Brief and at most 2500 estimated tokens."
+        f"Keep the Brief within {MAX_BRIEF_TOKENS} estimated tokens."
     )
     data = {
         "current_brief": brief,

@@ -44,6 +44,7 @@ from open_deep_research.tools.plugins import (
     load_plugin_tools,
     load_role_plugins,
 )
+from open_deep_research.tools.registry import has_external_research_tool
 from open_deep_research.workflow.execution import (
     StageContext,
     stage_context,
@@ -533,7 +534,7 @@ def test_bulk_plugin_validation_checks_every_recipient_role(tmp_path):
         ),
     ],
 )
-def test_preflight_does_not_count_unavailable_plugin_declarations(
+def test_preflight_only_rejects_configured_plugin_errors_without_external_search(
     tmp_path, offline_plugin_preflight, plugin_options, config_options, plugin_error
 ):
     options = {
@@ -550,17 +551,12 @@ def test_preflight_does_not_count_unavailable_plugin_declarations(
     report = run_preflight(
         _plugin_preflight_config(tmp_path, **config_options), check_database=False
     )
-    assert report.level == ERROR
-    assert any(
-        check.name == "conflict" and "no external research interface" in check.detail
-        for check in report.errors
-    )
-    plugin_errors = [check.detail for check in report.errors if check.name == "plugins"]
     if plugin_error is None:
-        assert not plugin_errors
+        assert not report.errors
     else:
-        [detail] = plugin_errors
-        assert plugin_error in detail
+        assert report.level == ERROR
+        [error] = report.errors
+        assert error.name == "plugins" and plugin_error in error.detail
 
 
 @pytest.mark.parametrize(
@@ -699,8 +695,8 @@ def test_load_skill_alone_does_not_satisfy_research_capability(tmp_path):
     _write_plugin(tmp_path, skills=[("xiaohongshu", "XHS", "Guidance.")])
     tools, _plugins = _load_fixture_tools(tmp_path)
 
-    assert not business_agent_module.has_external_research_tool(tools)
-    assert business_agent_module.has_external_research_tool(
+    assert not has_external_research_tool(tools)
+    assert has_external_research_tool(
         [*tools, BusinessTool(_tool_declaration(), domain="web_search")]
     )
 

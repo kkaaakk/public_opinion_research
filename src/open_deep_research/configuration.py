@@ -74,17 +74,7 @@ PUBLIC_OPINION_AGENT_ALIASES = {
     "social_sentiment": "public_signal",
     "competitor_impact": "public_signal",
 }
-DEFAULT_REPORT_STRUCTURE = """Use this structure to create a report on the user-provided topic:
-
-1. Introduction (no research needed)
-   - Brief overview of the topic area
-
-2. Main Body Sections:
-   - Each section should focus on a sub-topic of the user-provided topic
-
-3. Conclusion
-   - Aim for 1 structural element (either a list or table) that distills the main body sections
-   - Provide a concise summary of the report"""
+DEFAULT_REPORT_STRUCTURE = ""
 LEGACY_RAG_KNOWLEDGE_BASE_PATH = "examples/rag_data"
 LEGACY_RAG_VECTORSTORE_PATH = ".rag_index"
 LEGACY_RAG_MILVUS_URI = ".rag_index/milvus.db"
@@ -967,7 +957,7 @@ class Configuration(BaseModel):
             "x_oap_ui_config": {
                 "type": "textarea",
                 "default": DEFAULT_REPORT_STRUCTURE,
-                "description": "Markdown structure for final report synthesis.",
+                "description": "Optional structure guidance for the final report.",
             }
         },
     )

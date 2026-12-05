@@ -423,7 +423,7 @@ def _temp_config(
     return path
 
 
-def test_preflight_reports_missing_credentials_and_conflicts(tmp_path, monkeypatch):
+def test_preflight_reports_missing_credentials(tmp_path, monkeypatch):
     for name in (
         "TAVILY_API_KEY",
         "APIFY_TOKEN",
@@ -440,14 +440,21 @@ def test_preflight_reports_missing_credentials_and_conflicts(tmp_path, monkeypat
     assert "DEEPSEEK_API_KEY" in messages
     assert "APIFY_TOKEN" not in messages
 
-    no_rag = _temp_config(
+
+@pytest.mark.parametrize("roles", [[], ["public_signal", "internal_knowledge"]])
+def test_preflight_allows_research_without_configured_evidence_sources(tmp_path, monkeypatch, roles):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
+    monkeypatch.setenv("ARK_API_KEY", "fixture")
+    path = _temp_config(
         tmp_path,
         rag_enabled=False,
         retrieval_mode="web_only",
+        search_api="none",
         enabled_plugins=[],
+        enabled_business_agents=roles,
     )
-    report = run_preflight(no_rag, check_database=False)
-    assert any("internal_knowledge" in check.detail for check in report.errors)
+    report = run_preflight(path, check_database=False)
+    assert not report.errors
 
 
 def test_preflight_accepts_smoke_configuration_without_external_plugins(monkeypatch):
@@ -491,10 +498,6 @@ def test_explicit_plugins_require_credentials_and_can_supply_public_research(
     missing = run_preflight(path, check_database=False)
     assert any(
         check.name == "plugins" and any(key in check.detail for key in credentials)
-        for check in missing.errors
-    )
-    assert any(
-        check.name == "conflict" and "no external research interface" in check.detail
         for check in missing.errors
     )
 

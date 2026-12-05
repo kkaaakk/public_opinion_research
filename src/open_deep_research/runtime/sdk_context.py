@@ -39,7 +39,13 @@ from open_deep_research.observability.telemetry import (
     observed,
     telemetry_enabled,
 )
-from open_deep_research.runtime.agent_memory import page, references_in
+from open_deep_research.runtime.agent_memory import (
+    load_memory,
+    page,
+    references_in,
+    research_result_reference,
+    tool_result_reference,
+)
 from open_deep_research.runtime.compaction import summarize_history
 from open_deep_research.state import ResearchResult
 from open_deep_research.tools import tool_result_text
@@ -582,6 +588,55 @@ class SDKContextHarness:
             covered = end
         return covered, "\n".join(chunks)
 
+    async def _retain_references(self, summary, batch, prior_text, progress) -> str:
+        """Carry readable citations with excerpts from existing records or notes."""
+        visible = self.visible_memory()
+        previous = "\n".join((prior_text, progress))
+        current = summary.rolling_summary + "\n" + summary.research_progress
+        carried = {}
+        for line in previous.splitlines():
+            ref, _, description = line.partition(": ")
+            if ref in visible and description:
+                carried[ref] = description
+        missed = (references_in(batch + "\n" + previous) - references_in(current)) & visible.keys()
+        missed.update(ref for ref, description in carried.items() if f"{ref}: {description}" not in current)
+        text = summary.rolling_summary
+        if not missed:
+            return text
+
+        descriptions = {
+            call.result_ref: call.description
+            for call in self.results.values()
+            if call.status == "succeeded" and call.description and call.result_ref in missed
+        }
+        notes = {}
+        for ref in sorted(missed):
+            description = descriptions.get(ref) or carried.get(ref)
+            if not description and self.run_id:
+                role = visible[ref]
+                saved = await load_memory(self.run_id, role, ref)
+                if saved is not None:
+                    if ref.startswith("TOOL_") and tool_result_reference(self.run_id, role, saved) == ref:
+                        description = saved["output"]
+                    elif ref.startswith("RESEARCH_") and research_result_reference(self.run_id, role, saved) == ref:
+                        description = saved["result"]["report"]
+            excerpt = (description or "")[:self.config.memory.tool_result_preview_chars]
+            notes[ref] = " ".join(excerpt.split()) or "Description unavailable."
+
+        prefix = text + "\nReferences:\n"
+        result = prefix + "\n".join(f"{ref}: {description}" for ref, description in notes.items())
+        limit = self.config.rolling_compaction_model_max_tokens
+        if estimate_text_tokens(result + "\n" + summary.research_progress) > limit:
+            identifiers = prefix + "\n".join(f"{ref}: " for ref in notes)
+            remaining = limit - estimate_text_tokens(identifiers + "\n" + summary.research_progress)
+            shortened = [
+                truncate_text_to_token_budget(description, remaining // len(notes))[0]
+                for description in notes.values()
+            ]
+            if all(shortened):
+                result = prefix + "\n".join(f"{ref}: {description}" for ref, description in zip(notes, shortened))
+        return result
+
     async def _compact_history(self, data: ModelInputData, agent: Agent[Any]) -> ModelInputData:
         self._shadow_before = 0
         cfg = self.config
@@ -664,14 +719,7 @@ class SDKContextHarness:
                                 config=self.runtime_config,
                                 max_tokens=cfg.rolling_compaction_model_max_tokens,
                             )
-                        # Keep only readable references that would disappear with this slice.
-                        omitted = references_in("\n".join((batch, prior_text, progress))) - references_in(
-                            summary.rolling_summary + "\n" + summary.research_progress
-                        )
-                        missed = sorted(omitted.intersection(self.visible_memory()))
-                        text = summary.rolling_summary
-                        if missed:
-                            text += "\nReferences: " + ", ".join(missed)
+                        text = await self._retain_references(summary, batch, prior_text, progress)
                         if estimate_text_tokens(
                             text + "\n" + summary.research_progress
                         ) > cfg.rolling_compaction_model_max_tokens:

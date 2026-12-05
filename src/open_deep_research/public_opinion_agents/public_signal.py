@@ -51,7 +51,7 @@ AGENT = PublicOpinionAgentSpec(
         "Before plugin research, call load_skill with the matching available skill. Use heimao for Black Cat complaints and weibo for Weibo discussion.",
         "Call the platform's dedicated Actor tool directly: zen-studio--douyin-search-scraper, zen-studio--rednote-search-scraper or zhorex--weibo-scraper. Its arguments are the Actor's input schema; use only fields and enum values shown by the tool schema and never translate enum identifiers.",
         "Use the Actor's runId to poll get-actor-run while actorStatus is nonterminal. Treat run receipts as collection metadata.",
-        "Read results with get-dataset-items using the returned dataset ID. Start with 5–10 relevant posts and a small comment sample when the Actor supports it. An empty dataset leaves a coverage gap.",
+        "Read results with get-dataset-items using the returned dataset ID. Choose a representative sample for the assignment and available budget. An empty dataset leaves a coverage gap.",
         "For relevant enterprise records, load qichacha and use the available enterprise-research MCP tools with their discovered schemas. Report an enterprise coverage gap if the required tools are unavailable.",
         "Use web_search for official notices, news timelines, regulator statements, and competitor/category context.",
         "If specialized tools are absent or fail, record the known coverage limits. Web sources are valid for claims they directly support.",
@@ -65,7 +65,7 @@ AGENT = PublicOpinionAgentSpec(
     ),
     execution_strategy=(
         "Collect public web context first for entity aliases, the monitoring window, official statements and competing narratives.",
-        "Use one focused web search first. When enabled and needed for an in-scope platform, use its dedicated Actor with schema-valid input and explicit quantity caps.",
+        "Use focused web searches where useful. When enabled and needed for an in-scope platform, use its dedicated Actor with schema-valid input and an appropriate collection limit.",
         "Read the dataset and extract representative posts, comments, authors, times, URLs and observed interaction counts.",
         "When corporate records matter, resolve the legal entity before querying relevant risk categories. Cross-check records with complaints, news and official notices.",
         "Summarize discussion themes, complaint categories and spread patterns without computing a risk score.",

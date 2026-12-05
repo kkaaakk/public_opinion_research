@@ -54,7 +54,9 @@ def test_truncated_report_resumes_at_shorter_attempt_without_new_research(native
     assert failed["status"] == "failed" and failed["settlement"] == "settled"
     assert failed["retry_safe"] and failed["current_step"] == REPORT_STAGE
     assert not failed["report"]
-    assert ["2000–4000" in prompts[0], "1200–2000" in prompts[1], "600–1000" in prompts[2]] == [True] * 3
+    assert "The prior response was truncated" not in prompts[0]
+    assert "The prior response was truncated. Condense optional detail" in prompts[1]
+    assert prompts[1] == prompts[2]
 
     client = native_client()
     steps = client.list_workflow_steps(run_id)

@@ -8,6 +8,7 @@ from sdk_model_support import Reply, install_sequence
 
 from open_deep_research.budget import BudgetExceeded
 from open_deep_research.configuration import Configuration
+from open_deep_research.llm.context import estimate_text_tokens
 from open_deep_research.llm.errors import ModelInvocationError
 from open_deep_research.llm.generation import ModelOutputError
 from open_deep_research.runtime.agent_memory import (
@@ -57,7 +58,7 @@ def report_checkpoint(monkeypatch):
     return RESEARCH
 
 
-def test_empty_report_retries_and_truncation_shortens_the_shared_attempt_limit(monkeypatch, report_checkpoint):
+def test_empty_report_retries_and_truncation_requests_less_optional_detail(monkeypatch, report_checkpoint):
     requests = install_sequence(
         monkeypatch, Reply("   "), Reply("Partial report", status="length"), Reply(VALID_REPORT),
     )
@@ -66,7 +67,8 @@ def test_empty_report_retries_and_truncation_shortens_the_shared_attempt_limit(m
     assert report == VALID_REPORT
     assert len(requests) == usage["model_calls"] == 3
     assert requests[0].prompt == requests[1].prompt
-    assert "2000–4000" in requests[1].prompt and "1200–2000" in requests[2].prompt
+    assert "The prior response was truncated" not in requests[1].prompt
+    assert "The prior response was truncated. Condense optional detail" in requests[2].prompt
     assert all(not request.tools for request in requests)
 
 
@@ -97,7 +99,7 @@ def test_unavailable_committed_research_stops_before_any_model_call(monkeypatch,
 def test_report_input_preserves_brief_conclusion_and_deduplicates_evidence():
     repeat = "RESEARCH_" + "2" * 20
     prompt, output, sources = report_input(
-        BRIEF, RESEARCH, {REF: ARTIFACT, repeat: ARTIFACT}, {}, Configuration(), "2000–4000",
+        BRIEF, RESEARCH, {REF: ARTIFACT, repeat: ARTIFACT}, {}, Configuration(),
     )
     assert BRIEF.markdown in prompt and RESEARCH.conclusion in prompt
     assert prompt.count(ARTIFACT["result"]["report"]) == 1
@@ -120,18 +122,68 @@ def test_only_authorized_originals_are_loaded(monkeypatch):
     artifacts, extracts = asyncio.run(reporting._load_research("run", research))
     assert calls == [("run", ROLE, ref), ("run", ROLE, TOOL_REF)]
     assert artifacts == {ref: artifact} and extracts == {TOOL_REF: RAW["output"]}
-    prompt, _, sources = report_input(BRIEF, research, artifacts, extracts, Configuration(), "1200–2000")
+    prompt, _, sources = report_input(BRIEF, research, artifacts, extracts, Configuration())
     assert RAW["output"] in prompt and {TOOL_REF, URL} <= sources and forged not in sources
 
 
 def test_report_input_caps_long_evidence_without_dropping_brief_or_conclusion():
     long = {**ARTIFACT, "result": {**ARTIFACT["result"], "report": "Evidence " * 10000}}
     cfg = Configuration(context_capacity_tokens=6000, final_report_model_max_tokens=3000)
-    prompt, cap, _ = report_input(BRIEF, RESEARCH, {REF: long}, {}, cfg, "2000–4000")
+    prompt, cap, _ = report_input(BRIEF, RESEARCH, {REF: long}, {}, cfg)
     assert BRIEF.markdown in prompt and RESEARCH.conclusion in prompt
     assert "Excerpt limited" in prompt and cap == 3000
+    assert estimate_text_tokens(prompt) + cap <= cfg.context_capacity_tokens
     with pytest.raises(ModelOutputError, match="context window"):
-        report_input(BRIEF, RESEARCH, {REF: long}, {}, Configuration(context_capacity_tokens=512), "2000–4000")
+        report_input(BRIEF, RESEARCH, {REF: long}, {}, Configuration(context_capacity_tokens=512))
+
+
+def test_report_reads_all_committed_results_and_originals_and_only_clips_at_capacity(monkeypatch):
+    memory = {}
+    research_refs, original_refs, urls = [], [], []
+    for index in range(7):
+        url = f"https://example.test/source-{index}"
+        raw = {**RAW, "call_id": f"tool-{index}", "output": f"{url} " + "Original evidence. " * (380 if index == 0 else 1)}
+        tool_ref = tool_result_reference("run", ROLE, raw)
+        artifact = {
+            **ARTIFACT,
+            "call_id": f"assignment-{index}",
+            "result": {**ARTIFACT["result"], "report": f"Specialist report {index}.", "evidence_refs": [tool_ref]},
+            "evidence_sources": {tool_ref: ROLE},
+        }
+        ref = research_result_reference("run", ROLE, artifact)
+        memory[ref], memory[tool_ref] = artifact, raw
+        research_refs.append(ref)
+        original_refs.append(tool_ref)
+        urls.append(url)
+
+    reads = []
+
+    async def load(run_id, role, ref):
+        assert (run_id, role) == ("run", ROLE)
+        reads.append(ref)
+        return memory[ref]
+
+    monkeypatch.setattr(reporting, "load_memory", load)
+    research = ManagerResult(conclusion=RESEARCH.conclusion, research_refs=research_refs)
+    artifacts, originals = asyncio.run(reporting._load_research("run", research))
+    assert reads == research_refs + original_refs
+
+    ample = Configuration(context_capacity_tokens=6000, final_report_model_max_tokens=1000)
+    prompt, output, sources = report_input(BRIEF, research, artifacts, originals, ample)
+    assert all(raw in prompt for raw in originals.values())
+    assert all(result["result"]["report"] in prompt for result in artifacts.values())
+    assert "Excerpt limited" not in prompt and output == 1000
+
+    tight = ample.model_copy(update={"context_capacity_tokens": 2600})
+    prompt, output, bounded_sources = report_input(BRIEF, research, artifacts, originals, tight)
+    assert estimate_text_tokens(prompt) + output <= tight.context_capacity_tokens
+    assert BRIEF.markdown in prompt and research.conclusion in prompt
+    assert f"{research_refs[-1]}: {original_refs[-1]}" in prompt
+    assert "Specialist report 6." in prompt
+    assert urls[-1] not in prompt and "Excerpt limited" in prompt
+    assert sources == bounded_sources == {*research_refs, *original_refs, *urls}
+    sentence = f"See {original_refs[-1]} and [original notice]({urls[-1]})."
+    assert mark_unverified_citations(sentence, bounded_sources) == sentence
 
 
 def test_unknown_citations_are_marked_without_another_model_call(monkeypatch, report_checkpoint):
