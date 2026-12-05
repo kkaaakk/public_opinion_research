@@ -32,8 +32,8 @@ def page(content: str, offset: int, limit: int) -> dict:
     domain="core",
     internal=True,
     description_override=(
-        "Read an accepted result by ID in this Run. Use section=markdown for the report "
-        "or evidence body. Offsets count characters. Continue at next_offset."
+        "Read an accepted research result by ID in this Run. Use section=markdown "
+        "for the evidence body. Offsets count characters. Continue at next_offset."
     ),
 )
 async def get_research_result(
@@ -44,7 +44,7 @@ async def get_research_result(
 ) -> dict:
     harness = context.context.harness
     unavailable = "Result is unavailable for this Run and role."
-    if harness.run_id is None or not result_id.startswith(("RESEARCH_", "REPORT_")):
+    if harness.run_id is None or not result_id.startswith("RESEARCH_"):
         raise _ToolRejected(unavailable)
     source = harness.memory_source(result_id)
     if source is None:
@@ -54,7 +54,7 @@ async def get_research_result(
     if artifact is None or artifact["id"] != result_id:
         raise _ToolRejected(unavailable)
     if section == "markdown":
-        content = artifact["markdown"] if "markdown" in artifact else artifact["result"]["report"]
+        content = artifact["result"]["report"]
     else:
         content = dumps(artifact)
     return {

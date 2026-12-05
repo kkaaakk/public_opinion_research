@@ -45,7 +45,7 @@ description: 通过 Apify MCP 的微博专属 Actor 工具采集博文与评论�
    - `waitSecs` 为 0–45，默认 30。
    枚举值使用 Schema 中的英文标识。用 `maxResults` 控制采集条数，追加评论或其他数据前考虑其计费。
 5. **等待运行完成**。用 `get-actor-run` 查询已返回且尚未到终态的 `runId`。遇到 `FAILED`、`TIMED-OUT`、`ABORTED` 时记录 `statusMessage` 和 `exitCode`（如有）并停止轮询。断连或超时后继续按已知 `runId` 查询。缺少 ID 时记录取证缺口，并根据任务需要和剩余预算决定是否重新采集。
-6. **读取真实结果**。用 Actor 返回的 `storages.datasets.default.id` 调用 `get-dataset-items`，按分析需要设置 `limit`。将空数据集记为取证缺口。
+6. **读取真实结果**。用 Actor 返回的 `datasetId` 调用 `get-dataset-items`，按分析需要设置 `limit`。将空数据集记为取证缺口。
 7. **补充评论与转发**：需要评论区时再次调用 `zhorex--weibo-scraper`，使用 `mode: post_comments` 和 `postIds`。转发链与评论分别标注来源类型；是否覆盖二级评论和翻页以实际返回为准。
 8. **控制轮次**：只有当已有证据不足以还原时间线或观点分布时才追加运行；每轮说明目的和数量上限。
 

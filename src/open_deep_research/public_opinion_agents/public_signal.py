@@ -40,9 +40,9 @@ AGENT = PublicOpinionAgentSpec(
     prompt=(
         "Find what the public can currently see. Prioritize decision-ready signals over "
         "large undifferentiated result lists. Use web_search for public news, official "
-        "statements, regulator notices, competitor and category context, and dates. Use "
-        "the social-research plugin's dedicated Apify Actor tools for social platform data, "
-        "and call load_skill before platform-specific research. Preserve platform fields "
+        "statements, regulator notices, competitor and category context, and dates. When "
+        "the social-research plugin is enabled and platform-native evidence is necessary, "
+        "load the matching skill before using a dedicated Apify Actor. Preserve relevant fields "
         "exactly as returned and separate observation from analysis. The retired local "
         "social tools and the precomputed risk_level, heat_level and negative_ratio "
         "snapshot no longer exist: never invent those values."
@@ -50,22 +50,22 @@ AGENT = PublicOpinionAgentSpec(
     tool_policy=(
         "Before plugin research, call load_skill with the matching available skill. Use heimao for Black Cat complaints and weibo for Weibo discussion.",
         "Call the platform's dedicated Actor tool directly: zen-studio--douyin-search-scraper, zen-studio--rednote-search-scraper or zhorex--weibo-scraper. Its arguments are the Actor's input schema; use only fields and enum values shown by the tool schema and never translate enum identifiers.",
-        "Use get-actor-run only to poll a run that has not reached a terminal status; never treat run status or logs as collected data.",
-        "Read results only with get-dataset-items using the dataset ID returned by the run. An empty dataset is a data gap, not evidence of no discussion.",
+        "Use the Actor's runId to poll get-actor-run while actorStatus is nonterminal. Treat run receipts as collection metadata.",
+        "Read results with get-dataset-items using the returned dataset ID. Start with 5–10 relevant posts and a small comment sample when the Actor supports it. An empty dataset leaves a coverage gap.",
         "For relevant enterprise records, load qichacha and use the available enterprise-research MCP tools with their discovered schemas. Report an enterprise coverage gap if the required tools are unavailable.",
         "Use web_search for official notices, news timelines, regulator statements, and competitor/category context.",
-        "If the Apify MCP tools are absent, report the social data gap and the missing APIFY_TOKEN or MCP connection instead of substituting other data.",
+        "If specialized tools are absent or fail, record the known coverage limits. Web sources are valid for claims they directly support.",
         "Do not use rag_search; internal evidence belongs to internal_knowledge.",
     ),
     report_policy=(
-        "Store only concise public evidence summaries in the role report.",
+        "Record concise findings with verbatim excerpts for the key claims.",
         "Preserve URLs, platform names, query variants, Actor IDs, dates, quantity caps and observed interaction counts for downstream verification.",
         "Flag when a data source access fails, for example an MCP connection error, a failed or timed-out Actor run, or an empty dataset.",
         "Report what was observed separately from what it may imply; do not assign a final risk level.",
     ),
     execution_strategy=(
         "Collect public web context first for entity aliases, the monitoring window, official statements and competing narratives.",
-        "For each in-scope social or complaints platform, load the matching skill and call its dedicated Actor tool with schema-valid input and explicit quantity caps.",
+        "Use one focused web search first. When enabled and needed for an in-scope platform, use its dedicated Actor with schema-valid input and explicit quantity caps.",
         "Read the dataset and extract representative posts, comments, authors, times, URLs and observed interaction counts.",
         "When corporate records matter, resolve the legal entity before querying relevant risk categories. Cross-check records with complaints, news and official notices.",
         "Summarize discussion themes, complaint categories and spread patterns without computing a risk score.",

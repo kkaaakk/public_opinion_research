@@ -186,16 +186,9 @@ matching release; they are not migrated or replayed by this release.
 
 ## Review and reporting
 
-The Manager reviews completed evidence and chooses any follow-up assignments.
-When it finishes collecting, it sends a structured Review to Report Agent.
-The app binds that Review to the accepted evidence version. Report Agent draws
-on the full approved Brief, current research, organization context and revision
-feedback. It combines analysis, risk assessment and response strategy in Markdown.
+The Manager reviews completed evidence, assigns follow-up where it could change a conclusion, and returns its native structured research conclusion. The root commits that conclusion against the version of the accepted evidence.
 
-The Manager reads the candidate and returns its structured final decision.
-The root checks the approval, evidence version, Review and report structure
-before publishing. Lifecycle applies authorized recovery on the original
-Run ID and the relay retains its Stream. [Research and delivery](agent-loop.md#研究复核与终稿)
+An independent Step generates Markdown from the locked Brief, the committed conclusion, the accepted specialist reports and selected original evidence. The root validates output completion, Markdown structure and traceable references before delivery. Lifecycle applies authorized recovery on the original Run ID and the relay retains its Stream. [Research and delivery](agent-loop.md#研究复核与终稿)
 
 ## Deployment and rollback
 

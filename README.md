@@ -4,9 +4,9 @@
 
 ## 当前架构
 
-FastAPI 和 `por run` / `por smoke` 通过同一 RunClient 和 DBOSClient 提交任务。`por.run` 在 owner 分区内执行图片理解、Plan、澄清及 Brief 审批。获批后，Manager 经 DBOSRunner 调度公开舆情和内部知识取证，自行复核证据并让 Report Agent 起草或修改报告。三个专业 Agent 使用 SDK 原生 Runner。根验证 Manager 的结构化审核结果，再交付终稿。
+FastAPI 和 `por run` / `por smoke` 通过同一 RunClient 和 DBOSClient 提交任务。`por.run` 在 owner 分区内执行图片理解、Plan、澄清及 Brief 审批。获批后，Manager 经 DBOSRunner 调度公开舆情和内部知识取证，复核证据并提交结构化研究结论。公开信息与内部知识各使用独立 SDK Runner。根 Workflow 读取已提交的结论和证据，调用普通模型生成 Markdown，校验后交付。
 
-`por.events` 交付原生 Stream，`por.lifecycle` 确认终态、处理取消和应用授权恢复。模型和工具各自结算调用账本。PostgreSQL 保存 Journal、请求和账本。应用版本为 `por-manager-v9`，SDK Runtime 为 `sdk-manager-v8`。旧版 Journal 由匹配发行版排空，历史报告按 Run ID 保留。 [执行架构](docs/architecture/agent-loop.md) · [部署和恢复](docs/architecture/dbos-deployment.md)
+`por.events` 交付原生 Stream，`por.lifecycle` 确认终态、处理取消和应用授权恢复。模型和工具各自结算调用账本。PostgreSQL 保存 Journal、请求和账本。应用版本为 `por-manager-v10`，SDK Runtime 为 `sdk-manager-v9`。旧版 Journal 由匹配发行版排空，历史报告按 Run ID 保留。 [执行架构](docs/architecture/agent-loop.md) · [部署和恢复](docs/architecture/dbos-deployment.md)
 
 ## 🆕 扩展功能
 
@@ -23,12 +23,13 @@ FastAPI 和 `por run` / `por smoke` 通过同一 RunClient 和 DBOSClient 提交
 面向品牌/产品舆情监控的多智能体系统：
 - `PublicSignalAgent` — 舆情信号采集
 - `InternalKnowledgeAgent` — 内部知识检索
-- `report_agent` — 证据综合、舆情分析、风险评估、应对策略与完整 Markdown 报告
-- Manager — 调度取证和补研，复核证据并审核报告
+- Plan Agent — 形成待人工确认的研究 Brief
+- Manager — 调度取证和补研，复核证据并形成逐题结论
 - 内置知识库：合规文档、FAQ、历史案例、PR 预案
 
 ### 📱 外部公开信息
-- `social-research` 通过 Apify 官方托管 MCP 采集小红书、抖音、微博和黑猫投诉
+- Tavily 默认开启，提供带链接的网页原文或原始摘录
+- 显式启用 `social-research` 后，通过 Apify 官方托管 MCP 采集小红书、抖音、微博和黑猫投诉
 - 显式启用 `enterprise-research` 后，可通过企查查官方 MCP 核对企业登记、股权关系和公开风险记录
 - `public_signal` 按需加载取证 Skill。插件工具与 Tavily 一起经 `BusinessTool` 进入 `ToolExecutor`
 
@@ -165,7 +166,7 @@ src/open_deep_research/
 ├── rag/                        # 企业知识加载、索引、向量/关键词检索与重排
 ├── models/                     # 共享 SDK Model 工厂与供应商协议
 ├── llm/                        # 有界 SDK 生成、上下文窗口和错误处理
-├── search/                     # Tavily 搜索与网页摘要
+├── search/                     # Tavily 搜索与原文清洗
 ├── mcp/                        # 协议连接、工具命名和领域准入
 ├── observability/              # 可选 LangSmith 业务观测
 ├── tools/                      # 工具注册与 RAG 工具
@@ -180,12 +181,12 @@ src/open_deep_research/
 
 | 角色 | `config.yaml` 默认模型 | 说明 |
 |------|------------------------|------|
-| Research / Plan / Review / Analysis | `deepseek:deepseek-flash` | 双研究 Agent、Brief、Review、风险评估与回应策略 |
+| Research / Plan | `deepseek:deepseek-flash` | Plan、Manager 研究结论与两类专业取证 |
 | Final Report | `deepseek:deepseek-flash` | 最终报告生成 |
-| Summarization / RAG rewrite / Rolling compaction | `volcengine:doubao-seed-2-0-mini-260428` | 高频辅助调用 |
+| Rolling compaction | `volcengine:doubao-seed-2-0-mini-260428` | Run 内历史压缩 |
 | Vision | `volcengine:doubao-seed-2-0-mini-260428` | 图片理解与 RAG 多模态 |
 
-模型引用采用 `provider:model`。Manager 与专业 Agent 共用研究模型，Plan、Review、终稿和摘要通过相同的 SDK Model 工厂执行有界生成。真实调用统一记账，终稿另有模型和输出上限。 [供应商兼容范围](docs/architecture/model-providers.md)
+模型引用采用 `provider:model`。Manager 与专业 Agent 共用研究模型，Plan、报告、图片识别与历史压缩复用同一 SDK Model 工厂。物理调用统一记账。报告使用 `final_report_model` 和 `final_report_model_max_tokens`，正式配置默认上限为 8192。 [供应商兼容范围](docs/architecture/model-providers.md)
 
 ### 搜索 API
 
@@ -206,7 +207,6 @@ rag_embedding_provider: sentence_transformers
 rag_vectorstore_provider: milvus
 rag_reranker_provider: cross_encoder
 rag_multimodal_enabled: true
-rag_query_rewrite_enabled: true
 ```
 
 ### Run 内记忆
@@ -215,7 +215,7 @@ rag_query_rewrite_enabled: true
 
 | 配置 | 默认值与作用 |
 | --- | --- |
-| `memory.tool_result_max_chars` | `2400`。成功工具结果超过该字符数时以预览和引用进入 SDK。有证据价值的小结果也保存原文，并向 SDK 返回全文和引用。 |
+| `memory.tool_result_max_chars` | `2400`。普通大结果超过该字符数时以预览和引用进入 SDK。有证据价值的结果首次返回正文和引用，极端长结果标记截断。 |
 | `memory.tool_result_preview_chars` | `480`。大结果预览的正文字符数，须小于单次结果阈值。 |
 | `memory.compression_enabled` / `memory.compact_threshold` | `true` / `0.80`。启用 L2 并按扣除固定输出空间后的窗口计算触发占用率。 |
 | `memory.recent_model_turns` | `3`。保留的最近完整模型交互轮次。 |
@@ -259,7 +259,7 @@ npm --prefix frontend run dev
 
 ## 📱 公开信息取证插件
 
-在 `.env` 配置 `APIFY_TOKEN` 后，默认启用的 `social-research` 提供小红书、抖音、微博和黑猫投诉 Skill。Agent 加载对应 Skill，直接调用平台专属 Actor 工具，并以运行回执查询结果数据集。 [社媒与投诉采集指南](docs/guide/social-media-skill.md)
+在 `enabled_plugins` 加入 `social-research` 并设置 `APIFY_TOKEN` 后，可使用小红书、抖音、微博和黑猫投诉 Skill。Agent 加载对应 Skill，直接调用平台专属 Actor 工具，并以运行回执查询结果数据集。 [社媒与投诉采集指南](docs/guide/social-media-skill.md)
 
 在 `.env` 配置 `QCC_API_KEY`，再在 `config.yaml` 的 `enabled_plugins` 中加入 `enterprise-research`。其 `qichacha` Skill 指导企业主体识别、工商及公开风险取证。启用插件需要通过凭据预检。 [企查查接入与验收](docs/guide/enterprise-research.md)
 

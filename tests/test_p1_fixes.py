@@ -16,7 +16,7 @@ def test_final_report_records_actual_usage(monkeypatch, input_tokens, output_tok
     requests = install_sequence(monkeypatch, Reply("# Report\nScope.\n\n## Evidence\nRecorded evidence.", input_tokens, output_tokens))
     with observe_model_usage() as usage:
         result = asyncio.run(run_report_model())
-    assert "Recorded evidence" in result.final_output
+    assert "Recorded evidence" in result
     assert usage["model_calls"] == len(requests) == 1
     assert usage["input_tokens"] == input_tokens
     assert usage["output_tokens"] == output_tokens

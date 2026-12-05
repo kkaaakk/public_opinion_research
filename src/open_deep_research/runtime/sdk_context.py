@@ -279,7 +279,6 @@ class SDKContextHarness:
         self.run_id = DBOS.workflow_id if stage_context.get() is not None else None
         # Result ID -> producing role and tool originals published with the result.
         self.accepted_artifacts: dict[str, tuple[str, tuple[str, ...]]] = {}
-        self.protected_tool_call_id: str | None = None
         self.model_turn = 0
         self._response_starts: list[str] = []
         self.history_summary: dict | None = None
@@ -404,10 +403,9 @@ class SDKContextHarness:
         for result_id, (producer, tool_refs) in self.accepted_artifacts.items():
             if (
                 self.role in {"manager", producer}
-                or (self.role == "report_agent" and producer in {"public_signal", "internal_knowledge"})
                 or (self.role == "internal_knowledge" and producer == "public_signal")
             ):
-                if result_id.startswith(("RESEARCH_", "REPORT_")):
+                if result_id.startswith("RESEARCH_"):
                     yield result_id, producer, None
                 for ref in tool_refs:
                     if ref.startswith("TOOL_"):
@@ -493,7 +491,7 @@ class SDKContextHarness:
             if hasattr(output_type, "model_json_schema") else None,
         }))
 
-    def _render_input(self, data, task_end, protected, summary):
+    def _render_input(self, data, task_end, summary):
         if summary is None:
             return data
         memory = {
@@ -503,14 +501,10 @@ class SDKContextHarness:
                 f"<Research Progress>\n{summary['progress']}\n</Research Progress>"
             ),
         }
-        lo, hi = protected
         covered = summary["covered_history_until"]
         return ModelInputData(
             instructions=data.instructions,
-            input=[
-                *data.input[:task_end], memory,
-                *data.input[lo:min(hi, covered)], *data.input[covered:],
-            ],
+            input=[*data.input[:task_end], memory, *data.input[covered:]],
         )
 
     def _summary_batch(self, items, eligible, covered, allowance):
@@ -537,14 +531,9 @@ class SDKContextHarness:
         head, units = self.history_units(items)
         task_end = offset = len(head)
         spans = []
-        protected = (0, 0)
         for _, unit in units:
             end = offset + len(unit)
             spans.append((offset, end, self.can_compact_unit(unit)))
-            if self.protected_tool_call_id and any(
-                item.get("call_id") == self.protected_tool_call_id for item in unit
-            ):
-                protected = (offset, end)
             offset = end
         closed_starts = [start for start, _, complete in spans if complete]
         keep_from = (
@@ -568,21 +557,17 @@ class SDKContextHarness:
             self._summary_failed_at = None
             covered = task_end
 
-        current = self._render_input(data, task_end, protected, previous)
+        current = self._render_input(data, task_end, previous)
         estimated = self._estimate(current, agent)
-        model_ref = cfg.final_report_model if self.role == "report_agent" else cfg.research_model
-        capacity = resolve_context_capacity(model_ref, cfg.context_capacity_tokens)
+        capacity = resolve_context_capacity(cfg.research_model, cfg.context_capacity_tokens)
         output = getattr(getattr(agent, "model_settings", None), "max_tokens", None) or 0
-        scope = stage_context.get()
-        if scope is not None and scope.max_model_output_tokens is not None:
-            output = scope.max_model_output_tokens
         hard_limit = capacity - output - 128
         soft_limit = int(hard_limit * policy.compact_threshold)
         eligible = [(lo, hi) for lo, hi in compactable if lo >= covered]
         if policy.compression_enabled and estimated >= soft_limit and eligible:
             task_text, _ = truncate_text_to_token_budget(dumps(head), 1500)
             summary_capacity = resolve_context_capacity(cfg.rolling_compaction_model)
-            minimum = self._render_input(data, task_end, protected, {
+            minimum = self._render_input(data, task_end, {
                 "text": "", "progress": "", "covered_history_until": eligible[-1][1],
             })
             if self._estimate(minimum, agent) <= hard_limit:
@@ -629,7 +614,7 @@ class SDKContextHarness:
                             "covered_history_until": end,
                             "prefix_digest": digest(items[:end]),
                         }
-                        candidate = self._render_input(data, task_end, protected, checkpoint)
+                        candidate = self._render_input(data, task_end, checkpoint)
                         after = self._estimate(candidate, agent)
                         if after >= rolling_estimate:
                             raise ValueError("Rolling compaction did not reduce the context window")

@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from open_deep_research.configuration import Configuration
 from open_deep_research.observability.langsmith import trace_span
-from open_deep_research.rag.citations import build_answer_ready_context
+from open_deep_research.rag.citations import build_answer_ready_context, document_key
 from open_deep_research.rag.config import (
     ChunkingConfig,
     EmbeddingConfig,
@@ -230,16 +230,14 @@ class RAGPipeline:
         )
 
     # 确保索引可用后召回、过滤和重排证据，返回可直接用于回答的引用上下文。
-    # query 是实际检索语句；original_query 只用于对外展示，避免改写问题替代原问题。
     # 返回 AnswerReadyContext，包含选定片段及来源引用；无数据时返回说明性空结果。
-    def query(self, query: str, *, original_query: str | None = None) -> AnswerReadyContext:
+    def query(self, query: str) -> AnswerReadyContext:
         """Retrieve cited local context for a natural-language query."""
-        display_query = original_query or query
         self.indexer.ensure_ready()
 
         if not self.indexer.documents or not self.indexer.chunks:
             return AnswerReadyContext(
-                query=display_query,
+                query=query,
                 context=(
                     "No local RAG documents were loaded. "
                     "Check rag_knowledge_base_paths and supported file types before retrying."
@@ -247,7 +245,7 @@ class RAGPipeline:
             )
         if self.indexer.retriever is None:
             return AnswerReadyContext(
-                query=display_query,
+                query=query,
                 context="Local RAG index is not ready.",
             )
 
@@ -310,12 +308,19 @@ class RAGPipeline:
             },
         ) as selection_run:
             filtered_results = self._filter_results(retrieval_results)
-            selected = filtered_results[: self.config.top_k]
             if selection_run is not None:
-                selection_run.add_outputs({"result_count": len(selected)})
+                selection_run.add_outputs({"result_count": len(filtered_results)})
+        unsafe_context = {
+            document_key(chunk)
+            for chunk in self.indexer.chunks
+            if self._is_blocked_by_authority(chunk.metadata)
+        }
         return build_answer_ready_context(
-            query=display_query,
-            matched_chunks=selected,
+            query=query,
+            matched_chunks=filtered_results,
+            documents=self.indexer.documents,
+            top_k=self.config.top_k,
+            unsafe_context=unsafe_context,
         )
 
     # 保留显式索引准备接口，实际委托索引器执行。
@@ -329,19 +334,17 @@ class RAGPipeline:
         return [
             result
             for result in results
-            if not self._is_blocked_by_authority(result)
+            if not self._is_blocked_by_authority(result.chunk.metadata)
             and (
-                (result.rerank_score or 0.0) > 0.0
-                or result.score > 0.10
-                or (result.keyword_score or 0.0) > 0.0
+                result.rerank_score > 0.0 if result.rerank_score is not None
+                else (result.vector_score or 0.0) >= 0.55 or (result.keyword_score or 0.0) > 0.0
             )
         ]
 
     # 检查候选来源的权威性或状态是否要求排除该证据。
-    def _is_blocked_by_authority(self, result: RetrievalResult) -> bool:
+    def _is_blocked_by_authority(self, metadata: dict) -> bool:
         if not self.config.authority_rerank_enabled:
             return False
-        metadata = result.chunk.metadata or {}
         source_status = str(metadata.get("source_status", "")).lower().strip()
         return source_status in {"misleading", "unanswerable_trap"}
 

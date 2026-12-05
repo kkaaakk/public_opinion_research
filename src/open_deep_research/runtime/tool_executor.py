@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from dataclasses import asdict
 from itertools import islice
 from typing import TYPE_CHECKING, Any
@@ -16,12 +17,14 @@ from agents.tool_context import ToolContext
 from dbos import DBOS
 from dbos import error as dbos_error
 from langchain_core.runnables import RunnableConfig
+from sqlalchemy.exc import SQLAlchemyError
 
 from open_deep_research.budget import BudgetManager, is_search_tool
 from open_deep_research.mcp.domain_filter import get_tool_domain
 from open_deep_research.runtime.agent_memory import save_memory, tool_result_reference
 from open_deep_research.runtime.sdk_context import SpecialistResult
 from open_deep_research.tools import tool_result_text
+from open_deep_research.workflow.dbos_config import FACT_WRITE_GRACE_SECONDS
 from open_deep_research.workflow.execution import (
     RunCancellationRequested,
     finish_owned,
@@ -41,6 +44,8 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 _SOURCE_URL = re.compile(r"https?://[^\s\]\"<>)]+", re.IGNORECASE)
+_MAX_EVIDENCE_OUTPUT_CHARS = 24_000
+_EVIDENCE_TRUNCATION = "\n[TRUNCATED: evidence exceeded the model-visible tool output limit.]"
 
 # The Harness reports what the SDK observed; the ledger stores the durable
 # outcome. ``unobserved`` and ``running`` have no outcome and never settle a
@@ -103,7 +108,7 @@ def _contains_evidence(payload: Any) -> bool:
         payload = payload.strip()
         if not payload or payload.casefold().startswith((
             "no valid search results", "no relevant local knowledge", "no local rag",
-            "local rag retrieval is disabled", "local rag search failed:",
+            "local rag retrieval is disabled", "local rag search failed:", "local rag index is not ready",
             "error executing tool:", "error:", "no results", "no data",
         )):
             return False
@@ -298,7 +303,8 @@ class ToolExecutor:
                     output = await self._externalize(harness, record, output)
                 if call_id is not None:
                     await scope.observe(
-                        "tool", dict(metadata, status="returned"), call_id=event_id + ":returned"
+                        "tool", dict(metadata, status="returned", output_chars=len(output)),
+                        call_id=event_id + ":returned"
                     )
         except BaseException as exc:
             # SDK-wrapped control failures abort the Agent; ordinary tool errors
@@ -360,7 +366,10 @@ class ToolExecutor:
         ref = tool_result_reference(harness.run_id, self.role, original)
         await save_memory(harness.run_id, self.role, ref, original)
         record.result_ref = ref
-        if not large:
+        if record.evidence:
+            if len(output) > _MAX_EVIDENCE_OUTPUT_CHARS:
+                output = output[:_MAX_EVIDENCE_OUTPUT_CHARS - len(_EVIDENCE_TRUNCATION)].rstrip()
+                output += _EVIDENCE_TRUNCATION
             return tool_result_text({"result_ref": ref, "output": output})
         urls = dict.fromkeys(
             match.group()[:384] for match in islice(_SOURCE_URL.finditer(output), 8)
@@ -388,10 +397,21 @@ class ToolExecutor:
         status = LEDGER_STATUS.get(outcome)
         if status is None:
             return
+
+        async def commit():
+            deadline = time.monotonic() + FACT_WRITE_GRACE_SECONDS
+            while True:
+                try:
+                    return await asyncio.to_thread(
+                        BudgetManager.settle_tool, run_id, call_id, status
+                    )
+                except SQLAlchemyError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    await asyncio.sleep(0.5)
+
         try:
-            recorded, cancellation = await owned_io(
-                BudgetManager.settle_tool, run_id, call_id, status
-            )
+            recorded, cancellation = await finish_owned(asyncio.create_task(commit()))
         except Exception:  # The journal owns the tool outcome.
             LOGGER.warning("Could not record tool call outcome.", exc_info=True)
             return

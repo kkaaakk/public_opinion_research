@@ -1,79 +1,122 @@
-from copy import deepcopy
+"""The report receives exactly the committed research needed for delivery."""
+
+import asyncio
 
 import pytest
-from test_state_architecture import artifact
 
 from open_deep_research.configuration import Configuration
-from open_deep_research.llm.context import estimate_text_tokens
 from open_deep_research.llm.generation import ModelOutputError
+from open_deep_research.runtime.agent_memory import tool_result_reference
 from open_deep_research.state import (
     ApprovedBrief,
-    ReportArtifact,
+    ResearchArtifact,
+    ResearchResult,
     ResearchReview,
     ReviewedResearch,
-    RunState,
 )
-from open_deep_research.workflow.reporting import report_input
+from open_deep_research.workflow.reporting import (
+    _load_research,
+    report_input,
+    validate_report,
+)
 
-BRIEF = "# Approved brief\n\n## Requirements\nPreserve all scoped questions and constraints."
-REPORT = "# Draft\nSummary.\n\n## Sources\nCitations and a risk assessment."
+BRIEF = ApprovedBrief("# Approved scope\nResearch the recall date.", "brief")
+ARTIFACT = ResearchArtifact(
+    id="RESEARCH_11111111111111111111", role="public_signal", task="Read the recall notice",
+    evidence_collected=True, tool_refs=[],
+    result=ResearchResult(
+        report="The recall date is 29 November. https://example.test/notice",
+        findings=["29 November"], evidence_gaps=[],
+    ),
+)
+REVIEW = ReviewedResearch(
+    research_version="EVIDENCE_fixture",
+    conclusion=ResearchReview(
+        confirmed_findings=["Recall date"], question_conclusions=["Date: 29 November"],
+        key_evidence=["https://example.test/notice"], unresolved_claims=[], conflicts=[],
+        risks=[], recommendations=[], research_gaps=["Reach is unknown."],
+    ),
+)
 
 
-def make_state():
-    return RunState(
-        ApprovedBrief(BRIEF, "approved-2"),
-        {
-            "pub": artifact("public-a", report="Cited notice https://example.test"),
-            "know": artifact("internal-a", role="internal_knowledge", report="Handbook [SOURCE: evidence.md]"),
-            "more": artifact("public-b", report="Follow-up public timeline"),
-        },
+def test_report_input_preserves_brief_conclusion_and_deduplicates_evidence():
+    repeat = ARTIFACT.model_copy(update={"id": "RESEARCH_22222222222222222222"})
+    prompt, output, sources, require_sources = report_input(
+        BRIEF, REVIEW, [ARTIFACT, repeat], {}, Configuration(), "2000–4000",
+    )
+    assert BRIEF.markdown in prompt and REVIEW.conclusion.model_dump_json() in prompt
+    assert prompt.count(ARTIFACT.result.report) == 1
+    assert sources == {ARTIFACT.id, repeat.id, "https://example.test/notice"}
+    assert require_sources and output > 0
+
+
+def test_only_accepted_cited_originals_are_loaded(monkeypatch):
+    from open_deep_research.workflow import reporting
+
+    raw = {"invocation_id": "invocation", "tool_name": "web_search", "call_id": "call", "output": "Verbatim original."}
+    ref = tool_result_reference("run", ARTIFACT.role, raw)
+    uncited = "TOOL_" + "a" * 64
+    unaccepted = "TOOL_" + "b" * 64
+    artifact = ARTIFACT.model_copy(update={"tool_refs": [ref, uncited]})
+    review = REVIEW.model_copy(update={
+        "conclusion": REVIEW.conclusion.model_copy(update={"key_evidence": [f"Notice {ref}", f"Unknown {unaccepted}"]})
+    })
+    checkpoint = {
+        "review": review.model_dump(mode="json"),
+        "artifacts": [{"id": artifact.id, "role": artifact.role}],
+    }
+    calls = []
+
+    async def load(run_id, role, identity):
+        calls.append((run_id, role, identity))
+        return {artifact.id: artifact.model_dump(mode="json"), ref: raw}[identity]
+
+    monkeypatch.setattr(reporting, "load_memory", load)
+    stored_review, artifacts, extracts = asyncio.run(_load_research("run", checkpoint))
+    assert calls == [("run", ARTIFACT.role, artifact.id), ("run", ARTIFACT.role, ref)]
+    assert stored_review == review and artifacts == [artifact]
+    assert extracts == {ref: "Verbatim original."}
+    prompt, _, sources, _ = report_input(BRIEF, review, artifacts, extracts, Configuration(), "1200–2000")
+    assert raw["output"] in prompt and ref in sources and unaccepted not in sources
+
+
+def test_report_input_caps_long_evidence_without_dropping_brief_or_conclusion():
+    long = ARTIFACT.model_copy(update={"result": ARTIFACT.result.model_copy(update={"report": "Evidence " * 10000})})
+    cfg = Configuration(context_capacity_tokens=6000, final_report_model_max_tokens=3000)
+    prompt, cap, _, _ = report_input(BRIEF, REVIEW, [long], {}, cfg, "2000–4000")
+    assert BRIEF.markdown in prompt and REVIEW.conclusion.model_dump_json() in prompt
+    assert "Evidence excerpt bounded" in prompt and cap == 3000
+    with pytest.raises(ModelOutputError, match="context window"):
+        report_input(BRIEF, REVIEW, [long], {}, Configuration(context_capacity_tokens=512), "2000–4000")
+
+
+def test_report_validation_checks_known_sources_and_allows_source_free_gaps():
+    body = "# Results\n\n## Conclusion\nUnknown.\n\n## Coverage\nNo official notice."
+    validate_report(body, set())
+    with pytest.raises(ModelOutputError, match="missing a source"):
+        validate_report(body, {"https://example.test/notice"}, require_citation=True)
+    with pytest.raises(ModelOutputError, match="unknown source"):
+        validate_report(body + " See [notice](https://unverified.test/x).", set())
+    with pytest.raises(ModelOutputError, match="closed code fences"):
+        validate_report(body + "\n\x60\x60\x60python\nfragment")
+    validate_report(
+        body + " See [notice](https://example.test/notice).",
+        {"https://example.test/notice"},
+        require_citation=True,
     )
 
 
-def make_review(state):
-    return ReviewedResearch(
-        research_version=state.research_version,
-        conclusion=ResearchReview(
-            research_complete=True, confirmed_findings=["A fact from the notice"],
-            unresolved_claims=["Unverified customer claim"], conflicts=["Conflicting dates"],
-            research_gaps=["No validated audience count"],
-        ),
+def test_context_only_evidence_does_not_force_a_citation_in_a_gap_report():
+    gap = REVIEW.model_copy(update={
+        "conclusion": REVIEW.conclusion.model_copy(update={
+            "confirmed_findings": [],
+            "question_conclusions": ["The target recall date could not be verified."],
+            "key_evidence": [],
+        }),
+    })
+    _, _, supplied, required = report_input(BRIEF, gap, [ARTIFACT], {}, Configuration(), "2000–4000")
+    assert "https://example.test/notice" in supplied and not required
+    validate_report(
+        "# Recall inquiry\n\n## Conclusion\nDate unverified.\n\n## Coverage\nThe notice was unavailable.",
+        supplied, require_citation=required,
     )
-
-
-def test_report_receives_all_accepted_evidence_and_review_from_state():
-    state = make_state()
-    review = make_review(state)
-    original = deepcopy(state)
-    config = Configuration(organization_context="Manufacturer and service centers")
-    prompt, output_limit = report_input(state, review, None, config)
-    assert state == original
-    assert output_limit == config.final_report_model_max_tokens
-    for text in (
-        BRIEF, "Manufacturer and service centers", "https://example.test",
-        "[SOURCE: evidence.md]", "Follow-up public timeline", "Unverified customer claim",
-        "Conflicting dates", "No validated audience count", "risk assessment", "response strategy",
-    ):
-        assert text in prompt
-
-
-def test_revision_includes_previous_candidate_and_complete_feedback():
-    state = make_state()
-    review = make_review(state)
-    state.review = review
-    state.report = ReportArtifact(id="draft-1", markdown=REPORT, review=review)
-    prompt, _ = report_input(state, review, "Add the escalation owner.", Configuration())
-    assert REPORT in prompt and "draft-1" in prompt and "Add the escalation owner." in prompt
-
-
-def test_report_bounds_evidence_without_losing_brief_review_or_revision():
-    state = make_state()
-    state.research_results["pub"] = artifact("big-source", report="source excerpt " * 10000)
-    review = make_review(state)
-    cfg = Configuration(context_capacity_tokens=8000, final_report_model_max_tokens=2000)
-    prompt, cap = report_input(state, review, None, cfg)
-    assert BRIEF in prompt and "Unverified customer claim" in prompt
-    assert "Evidence excerpt bounded" in prompt and "[SOURCE: evidence.md]" in prompt
-    assert estimate_text_tokens(prompt) + cap < cfg.context_capacity_tokens
-    with pytest.raises(ModelOutputError, match='context window'):
-        report_input(state, review, None, Configuration(context_capacity_tokens=512))

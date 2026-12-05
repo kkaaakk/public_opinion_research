@@ -23,7 +23,7 @@ def artifact(identity, *, role="public_signal", report="Cited evidence"):
 
 def test_run_state_contains_only_business_artifacts():
     assert {field.name for field in fields(RunState)} == {
-        "brief", "research_results", "review", "report", "report_approval",
+        "brief", "research_results",
     }
 
 
@@ -31,6 +31,7 @@ def test_legacy_state_channels_are_removed():
     for name in (
         "DeepResearchState", "WorkflowState", "RuntimeState", "AgentInputState",
         "ResearchTask", "agents_reducer", "workflow_reducer", "runtime_reducer",
+        "ReportArtifact", "ManagerResult",
     ):
         assert not hasattr(state_module, name)
 

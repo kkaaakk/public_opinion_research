@@ -528,7 +528,7 @@ splitter 会推断：
 - CHUNK ID
 - METADATA
 - EXCERPT
-- Sources 列表
+- 页码、标题或字段路径及分块引用
 
 重要约束：
 
@@ -538,24 +538,11 @@ Use only the cited excerpts below for claims about local knowledge.
 
 这样可以在 researcher、compression、final report 多阶段之后仍保留本地证据约束。
 
-## 16. Query Rewrite
+## 16. 查询与证据组装
 
-位置：
+Internal Knowledge Agent 根据主体和研究问题形成查询。`rag_search` 将查询原样交给 Pipeline。向量与 BM25 召回经 RRF 合并和现有元数据加权，随后执行选定的 Reranker 与来源权威性过滤。Cross Encoder 使用原始相关性分数判定，RRF 排名和关键词命中不会覆盖精排判负。无 Reranker 时使用独立向量或关键词支持。
 
-- `src/open_deep_research/rag/query_rewriter.py`
-
-入口：
-
-- `maybe_rewrite_query_with_model(...)`
-
-作用：
-
-- 把用户问题改写为单条 standalone retrieval query。
-- 保留专有名词、ID、文件路径、JSON path、技术术语。
-- 不回答问题。
-- 失败时回退原 query。
-
-`rag_query_rewrite_enabled` 控制查询改写。
+去重并合并同一索引文档单元的命中。短文档有相关命中且能容纳时可返回全文，长文档优先给出命中原文，利用有效坐标合并相邻或重叠范围。PDF 按页保留来源。输出保留文件路径、名称、各分块引用及可用的页码、行号、标题和 JSON 字段路径。超限标记截断或略去的来源。空结果表示本次查询未得到相关证据。
 
 ## 17. 知识库 API
 
@@ -574,7 +561,7 @@ Use only the cited excerpts below for claims about local knowledge.
 
 Internal Knowledge Agent 调用通过 `@business_tool` 注册的 `rag_search`。工具把
 `Configuration` 转成 `RAGPipelineConfig`，执行
-`pipeline.query(retrieval_query, original_query=query)`，并返回带来源引用的上下文字符串。
+`pipeline.query(query)`，并返回带来源引用的上下文字符串。
 
 ## 19. 关键配置速查
 
@@ -583,7 +570,7 @@ Internal Knowledge Agent 调用通过 `@business_tool` 注册的 `rag_search`。
 | `rag_enabled`                    | 是否启用本地 RAG                   |
 | `retrieval_mode`                 | `web_only` / `rag_only` / `hybrid` |
 | `rag_knowledge_base_paths`       | 本地知识库路径                     |
-| `rag_top_k`                      | 最终返回 chunk 数                  |
+| `rag_top_k`                      | 最终返回索引文档单元数                  |
 | `rag_rerank_top_n`               | 进入 reranker 的候选数             |
 | `rag_chunk_size`                 | chunk 字符长度                     |
 | `rag_chunk_overlap`              | chunk 重叠长度                     |
@@ -594,7 +581,6 @@ Internal Knowledge Agent 调用通过 `@business_tool` 注册的 `rag_search`。
 | `rag_structured_metadata_weight` | metadata 命中加权                  |
 | `rag_authority_rerank_enabled`   | 是否启用权威性降权                 |
 | `rag_multimodal_enabled`         | 是否启用图片/PDF 图像页处理        |
-| `rag_query_rewrite_enabled`      | 是否启用 query rewrite             |
 
 ## 20. 常见问题
 

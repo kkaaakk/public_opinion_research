@@ -19,7 +19,7 @@ from open_deep_research.runtime.agent_memory import (
 )
 from open_deep_research.runtime.sdk_context import SDKContextHarness
 from open_deep_research.runtime.tool_executor import ToolExecutor
-from open_deep_research.state import ReportArtifact, ResearchArtifact, ResearchResult
+from open_deep_research.state import ResearchArtifact, ResearchResult
 from open_deep_research.tools import business_tool
 from open_deep_research.tools.memory import (
     RESULT_PAGE_CHARS,
@@ -27,7 +27,6 @@ from open_deep_research.tools.memory import (
     get_tool_result,
 )
 from open_deep_research.workflow.execution import ExecutionControlError
-from open_deep_research.workflow.manager import _read_candidate
 
 
 @pytest.fixture
@@ -128,7 +127,7 @@ def test_tool_executor_saves_business_or_large_results_once(memory_db, domain, s
         visible = json.loads(output)
         ref = visible["result_ref"]
         assert harness.results["lookup"].model_output == output
-        if size == 500:
+        if size == 500 and domain == "core":
             assert visible["offloaded"] and visible["preview"] == original[:30]
             assert visible["source_urls"] == ["https://example.test/source"]
             assert len(output) < len(original)
@@ -140,6 +139,25 @@ def test_tool_executor_saves_business_or_large_results_once(memory_db, domain, s
         assert first["total_chars"] == len(original) and rest["next_offset"] is None
         assert first["call_id"] == "lookup" and first["tool_name"] == lookup.name
         assert memory_db.writes == [("run", "public_signal", ref)]
+
+    asyncio.run(scenario())
+
+
+def test_first_read_marks_an_extreme_evidence_cap_and_retains_the_original(memory_db):
+    full = "Verifiable opening and source https://example.test/notice\n" + "原文" * 15000
+
+    @business_tool(domain="web_search")
+    async def lookup(_context: ToolContext):
+        return full
+
+    async def scenario():
+        harness = _harness("public_signal", lookup)
+        visible = json.loads(await _invoke(harness, lookup.name, "long-page"))
+        assert visible["output"].startswith("Verifiable opening")
+        assert visible["output"].endswith("[TRUNCATED: evidence exceeded the model-visible tool output limit.]")
+        assert len(visible["output"]) <= 24000
+        stored = await load_memory("run", "public_signal", visible["result_ref"])
+        assert stored["output"] == full
 
     asyncio.run(scenario())
 
@@ -161,10 +179,9 @@ def test_original_visibility_requires_own_call_or_accepted_evidence(memory_db):
         accepted = {stable_id("RESEARCH", kept): ("internal_knowledge", (kept,))}
         readers = (
             (_harness("public_signal"), False),
-            (_harness("report_agent", run_id="another-run"), False),
+            (_harness("manager", run_id="another-run"), False),
             (_harness("internal_knowledge", attempt="follow-up"), True),
             (_harness("manager"), True),
-            (_harness("report_agent"), True),
         )
         for reader, permitted in readers:
             reader.accepted_artifacts = accepted.copy()
@@ -219,34 +236,6 @@ def test_accepted_research_is_paged_from_business_storage(memory_db):
             result_id=result.id, section="markdown", offset=len(result.result.report) + 1,
         )
         assert "Offset exceeds" in beyond and len(memory_db.writes) == 1
-
-    asyncio.run(scenario())
-
-
-def test_manager_review_requires_every_page_of_the_current_candidate(memory_db):
-    report = ReportArtifact.model_validate({
-        "id": stable_id("REPORT", "candidate"),
-        "markdown": "# Evidence\n" + "Sources agree. " * 900 + "\n## Response\nVerify timing.",
-        "review": {
-            "research_version": "evidence-version",
-            "conclusion": {
-                "research_complete": True, "confirmed_findings": [], "unresolved_claims": [],
-                "conflicts": [], "research_gaps": [],
-            },
-        },
-    })
-
-    async def scenario():
-        await save_memory("run", "report_agent", report.id, report.model_dump(mode="json"))
-        manager = _harness("manager")
-        manager.accepted_artifacts[report.id] = ("report_agent", ())
-        await _invoke(manager, "get_research_result", "full", result_id=report.id)
-        await _invoke(manager, "get_research_result", "last", result_id=report.id, section="markdown", offset=RESULT_PAGE_CHARS)
-        assert not _read_candidate(manager, report)
-        await _invoke(manager, "get_research_result", "first", result_id=report.id, section="markdown")
-        assert _read_candidate(manager, report)
-        assert not _read_candidate(manager, report.model_copy(update={"id": stable_id("REPORT", "revision")}))
-        assert len(memory_db.writes) == 1
 
     asyncio.run(scenario())
 

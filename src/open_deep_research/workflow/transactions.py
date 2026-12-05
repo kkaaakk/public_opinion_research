@@ -17,6 +17,7 @@ from functools import lru_cache
 from dbos import SQLAlchemyDatasource
 from sqlalchemy import text
 
+from open_deep_research.state import ReviewedResearch
 from open_deep_research.web.run_data import (
     RunJSON,
     digest,
@@ -128,7 +129,8 @@ def publish_manager_result(publications):
     """Publish the committed SDK batch's business results on the existing relay."""
     with domain_engine().begin() as db:
         for scope, artifact in publications:
-            key = digest((scope.execution_id, artifact))
+            # The same accepted result can be replayed in a later recovery generation.
+            key = digest((scope.stage_id, artifact))
             stage_event(db, scope, "step_completed", event_key=key)
             if "role" in artifact:
                 stage_event(db, scope, "agent_report", event_key=key, **artifact)
@@ -136,8 +138,35 @@ def publish_manager_result(publications):
                     db, scope, "stream", event_key=key, node=scope.name,
                     granularity="stage", **artifact,
                 )
-            elif "review" in artifact:
-                stage_event(db, scope, "research_review", event_key=key, **artifact)
+
+
+def _commit_research(scope, research):
+    db = business_datasource().sql_session()
+    review = research["review"]
+    stage_event(db, scope, "step_completed")
+    stage_event(
+        db, scope, "research_review",
+        review=review["conclusion"], research_version=review["research_version"],
+    )
+    return research
+
+
+def commit_research(scope, state, conclusion):
+    """Persist the final conclusion and the accepted specialist memory references."""
+    review = ReviewedResearch(research_version=state.research_version, conclusion=conclusion)
+    research = {
+        "review": review.model_dump(mode="json"),
+        "artifacts": [
+            {"id": item.id, "role": item.role}
+            for item in state.research_results.values()
+        ],
+    }
+    return business_datasource().run_tx_step(
+        {"name": "por.research_conclusion", "isolation_level": ISOLATION},
+        _commit_research,
+        scope.for_tool("research_review", review.research_version),
+        research,
+    )
 
 
 def commit_stage(scope, status, *, report=None, error=None):

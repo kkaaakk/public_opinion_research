@@ -268,5 +268,5 @@ def test_report_requires_two_substantive_markdown_sections(markdown, valid):
     if valid:
         reporting.validate_report(markdown)
     else:
-        with pytest.raises(ModelOutputError, match="substantive Markdown"):
+        with pytest.raises(ModelOutputError, match="Markdown"):
             reporting.validate_report(markdown)

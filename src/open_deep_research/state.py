@@ -13,7 +13,7 @@ ResearchRole = Literal["public_signal", "internal_knowledge"]
 
 
 class Summary(BaseModel):
-    """Research summary with representative excerpts."""
+    """Legacy standalone summary output retained for callers and historical reads."""
 
     summary: str
     key_excerpts: str
@@ -55,14 +55,22 @@ class ResearchArtifact(BaseModel):
 
 
 class ResearchReview(BaseModel):
-    """Manager's evidence assessment when it decides to finish collection."""
+    """The Manager's native final output for the approved Brief."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    research_complete: bool
     confirmed_findings: list[str]
+    question_conclusions: list[str] = Field(
+        min_length=1,
+        description="Brief question and conclusion, including any question that cannot be determined.",
+    )
+    key_evidence: list[str] = Field(
+        description="Key findings with exact source locators and accepted TOOL_ references where useful.",
+    )
     unresolved_claims: list[str]
     conflicts: list[str]
+    risks: list[str]
+    recommendations: list[str]
     research_gaps: list[str]
 
 
@@ -71,24 +79,6 @@ class ReviewedResearch(BaseModel):
 
     research_version: str
     conclusion: ResearchReview
-
-
-class ReportArtifact(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-    id: str
-    markdown: str
-    review: ReviewedResearch
-
-
-class ManagerResult(BaseModel):
-    """The SDK's final decision about one candidate."""
-
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-    approved: bool
-    report_id: str
-    reason: str = Field(min_length=1)
 
 
 @dataclass(frozen=True)
@@ -101,9 +91,6 @@ class ApprovedBrief:
 class RunState:
     brief: ApprovedBrief
     research_results: dict[str, ResearchArtifact] = field(default_factory=dict)
-    review: ReviewedResearch | None = None
-    report: ReportArtifact | None = None
-    report_approval: ManagerResult | None = None
 
     @property
     def research_version(self) -> str:

@@ -7,7 +7,7 @@ from collections import Counter
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
-from agents import Model
+from agents import Model, generation_span
 from agents.items import ModelResponse
 from agents.testing import assistant_message, function_call
 from sdk_model_support import Reply, install_inference
@@ -19,9 +19,8 @@ from open_deep_research.public_opinion_agents import (
 )
 from open_deep_research.runtime.compaction import RollingCompactOutput
 from open_deep_research.runtime.sdk_context import SDKContextHarness
-from open_deep_research.runtime.sdk_runtime import MeteredModel
-from open_deep_research.state import ManagerResult, ResearchResult
-from open_deep_research.workflow import manager
+from open_deep_research.state import ResearchResult, ResearchReview
+from open_deep_research.workflow import manager, reporting
 from open_deep_research.workflow.brief import BriefRevision, PlanDecision, PlanQuestion
 from open_deep_research.workflow.execution import stage_context
 
@@ -44,25 +43,21 @@ CLARIFICATION_ANSWERS = (
 
 
 FINAL_REPORT = (
-    "# FINAL brand recall report\n\n## Evidence\nSourced and reviewed."
+    "# FINAL brand recall report\n\n## Evidence\nSourced in the [recall notice](https://example.test/recall)."
     "\n\n## Response\nConfirm the recall timeline."
 )
 
 
-def report_call(call_id="draft", *, feedback=None):
-    return function_call(
-        "report_agent",
-        {
-            "review": {
-                "research_complete": True,
-                "confirmed_findings": ["Verified recall timing"],
-                "unresolved_claims": [],
-                "conflicts": [],
-                "research_gaps": [],
-            },
-            "feedback": feedback,
-        },
-        call_id=call_id,
+def research_conclusion(*, gap=False):
+    return ResearchReview(
+        confirmed_findings=[] if gap else ["Verified recall timing"],
+        question_conclusions=["Recall timing is unknown." if gap else "The recall timing is established."],
+        key_evidence=[] if gap else ["Official notice https://example.test/recall"],
+        unresolved_claims=["Whether this model was recalled."] if gap else [],
+        conflicts=[],
+        risks=[],
+        recommendations=[],
+        research_gaps=["The target notice was unavailable."] if gap else [],
     )
 
 
@@ -86,31 +81,18 @@ def manager_turn(prompt, items, tools):
     outputs = manager_outputs(items)
     if not outputs:
         return research_calls([tool.name for tool in tools if tool.name in RESEARCH_ROLES])
-    if "draft" not in outputs:
-        return [report_call()]
-    report = json.loads(outputs["draft"])
-    if "read-draft" not in outputs:
-        return [function_call(
-            "get_research_result", {"result_id": report["result_id"], "section": "markdown"},
-            call_id="read-draft",
-        )]
-    result = ManagerResult(
-        approved=True, report_id=report["result_id"], reason="The complete report is supported."
-    )
-    return [assistant_message(result.model_dump_json())]
+    return [assistant_message(research_conclusion().model_dump_json())]
 
 
 def before_report_model(monkeypatch, callback):
-    """Inject a fault in the native Report Agent's model path for retry tests."""
-    original = MeteredModel.get_response
+    """Inject a fault before inference in the dedicated report Step."""
+    original = reporting.generate_text
 
-    async def call(self, *args, **kwargs):
-        scope = stage_context.get()
-        if scope is not None and scope.name == "report_agent":
-            await callback()
-        return await original(self, *args, **kwargs)
+    async def call(*args, **kwargs):
+        await callback()
+        return await original(*args, **kwargs)
 
-    monkeypatch.setattr(MeteredModel, "get_response", call)
+    monkeypatch.setattr(reporting, "generate_text", call)
 
 
 def install_sdk(
@@ -132,7 +114,8 @@ def install_sdk(
         if request.model_ref == "openai:fixture-review-attempt":
             return Reply("controlled attempt", 2, 0)
         if schema is None:
-            return "# FINAL brand recall report\n\n## Evidence\nSourced and reviewed.\n\n## Response\nConfirm the recall timeline."
+            assert not request.tools
+            return FINAL_REPORT
         if schema == "RollingCompactOutput":
             return RollingCompactOutput(
                 rolling_summary="Older verified research history summarized."
@@ -181,8 +164,6 @@ def install_sdk(
             prompt = system_instructions or ""
             if prompt.startswith(manager.MANAGER_PROMPT):
                 items = manager_turn(prompt, input, tools)
-            elif prompt.startswith("Write the complete Markdown report"):
-                items = [assistant_message(FINAL_REPORT)]
             else:
                 role = prompt.split("<Role>\n", 1)[1].split("\n</Role>", 1)[0]
                 scope = stage_context.get()
@@ -217,13 +198,21 @@ def install_sdk(
                             await asyncio.Event().wait()
                     items = [
                         assistant_message(ResearchResult(
-                            report=f"{role} producer report from cited evidence",
+                            report=f"{role} producer report citing https://example.test/recall",
                             findings=["Verified recall context"], evidence_gaps=[],
                         ).model_dump_json())
                     ]
                 if scope is not None and not outputs:
                     models.append(self)
-            return ModelResponse(output=items, usage=TOKENS, response_id=None)
+            with generation_span(
+                model="fixture-review", disabled=kwargs["tracing"].is_disabled()
+            ) as span:
+                span.span_data.usage = {
+                    "input_tokens": TOKENS.input_tokens,
+                    "output_tokens": TOKENS.output_tokens,
+                    "total_tokens": TOKENS.total_tokens,
+                }
+                return ModelResponse(output=items, usage=TOKENS, response_id=None)
 
         def stream_response(self, **kwargs):
             raise AssertionError("Expected the bounded non-streaming Manager path")

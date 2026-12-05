@@ -244,8 +244,8 @@ def test_node_and_agent_metadata_identify_agents():
 
 # 验证模型追踪字段受长度限制。
 def test_model_metadata_is_bounded():
-    metadata = model_metadata(component="rag_query_rewrite", structured_output=True)
-    assert metadata == {"component": "rag_query_rewrite", "structured_output": True}
+    metadata = model_metadata(component="final_report", structured_output=True)
+    assert metadata == {"component": "final_report", "structured_output": True}
     assert model_metadata() == {}
 
 
@@ -368,31 +368,6 @@ def test_rag_pipeline_emits_named_stage_spans(monkeypatch):
     rerank_span = _span("rerank", journal)
     assert rerank_span.metadata["reranker_provider"] == config.reranker_provider
     assert rerank_span.outputs["output_count"] >= 1
-
-
-# 验证查询改写追踪只记录受限长度等诊断信息。
-def test_rag_query_rewrite_records_bounded_lengths(monkeypatch):
-    from open_deep_research.rag import query_rewriter
-
-    journal: list[dict[str, Any]] = []
-
-    install_sequence(monkeypatch, Reply("battery warranty complaints", 4, 3))
-
-    with _enabled_langsmith(monkeypatch, journal):
-        rewritten = query_rewriter.rewrite_query_with_model(
-            "complaints about battery",
-            model_name="openai:fixture",
-            max_tokens=64,
-            api_key=None,
-        )
-
-    assert rewritten == "battery warranty complaints"
-    assert _span_names(journal) == ["query_rewrite"]
-    span = _span("query_rewrite", journal)
-    assert span.metadata["original_query_length"] == len("complaints about battery")
-    assert span.outputs["rewritten_query_length"] == len(rewritten)
-    # The rewritten query text itself must never be copied into span metadata.
-    assert "battery" not in repr(span.metadata)
 
 
 # 验证追踪包装不会导致向量或关键词检索重复执行。

@@ -149,9 +149,7 @@ def config_summary(configuration: Configuration) -> dict[str, Any]:
     return {
         "research_model": configuration.research_model,
         "final_report_model": configuration.final_report_model,
-        "summarization_model": configuration.summarization_model,
         "rolling_compaction_model": configuration.rolling_compaction_model,
-        "rag_query_rewrite_model": configuration.rag_query_rewrite_model,
         "rag_vision_model": configuration.rag_vision_model,
         "enabled_business_agents": list(configuration.enabled_business_agents or []),
         "enabled_plugins": list(configuration.enabled_plugins or []),

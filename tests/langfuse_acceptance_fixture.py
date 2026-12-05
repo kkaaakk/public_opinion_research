@@ -81,6 +81,7 @@ def main():
     from sqlalchemy.engine import make_url
     from test_sdk_models import _reply
 
+    from open_deep_research.llm import generation
     from open_deep_research.observability.telemetry import (
         shutdown_telemetry,
         telemetry_enabled,
@@ -118,7 +119,7 @@ def main():
         case = NativeCase(patch, args.summary.parent / (name + "-data"), "normal")
         case.cfg["configurable"].update(
             research_model="openai:pr32-offline-model",
-            final_report_model="openai:pr32-offline-model",
+            final_report_model="openai:pr32-offline-report",
             tracing_enabled=True,
         )
         case.state["messages"][0].content += " PRIVATE_PROMPT_SENTINEL"
@@ -127,7 +128,7 @@ def main():
         async def model_context(*_args, **_kwargs):
             async def respond(request):
                 body = json.loads(request.content)
-                instructions = body["instructions"]
+                instructions = body.get("instructions") or ""
                 items = body["input"]
                 outputs = support.manager_outputs(items)
                 if instructions.startswith(manager.MANAGER_PROMPT):
@@ -150,8 +151,8 @@ def main():
                                 for tool in body.get("tools", [])
                             ],
                         )
-                elif instructions.startswith("Write the complete Markdown report"):
-                    role = "report_agent"
+                elif stage_context.get().name == "generate_final_report":
+                    role = "generate_final_report"
                     invocations[role] += 1
                     result = [
                         assistant_message(
@@ -217,7 +218,16 @@ def main():
                     model="pr32-offline-model", openai_client=client
                 )
 
+        ordinary_model = generation.sdk_model
+
+        @asynccontextmanager
+        async def report_model(model_ref, **kwargs):
+            factory = model_context if model_ref == "openai:pr32-offline-report" else ordinary_model
+            async with factory(model_ref, **kwargs) as model:
+                yield model
+
         patch.setattr(manager, "sdk_model", model_context)
+        patch.setattr(generation, "sdk_model", report_model)
         launch("manager-acceptance-" + uuid4().hex)
         assert telemetry_enabled()
         run = case.create()
@@ -229,7 +239,7 @@ def main():
         assert final["status"] == "completed" and final["settlement"] == "settled"
         expected = 2 if args.gap else 1
         assert case.calls == {"public_signal": expected, "internal_knowledge": expected}
-        assert sum(requests.values()) == (13 if args.gap else 8)
+        assert sum(requests.values()) == (12 if args.gap else 7)
         assert len(trace_ids) == 1
         summary = {
             "run_id": run["run_id"],

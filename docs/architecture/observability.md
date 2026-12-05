@@ -51,8 +51,9 @@ run_submit                                API; only for a newly accepted Run
 │  ├─ Plan, image and approval steps
 │  ├─ sdk_invocation (Manager)
 │  │  ├─ por.manager_tool (public_signal) → SDK Runner
-│  │  ├─ por.manager_tool (internal_knowledge) → SDK Runner
-│  │  └─ por.manager_tool (report_agent) → SDK Runner
+│  │  └─ por.manager_tool (internal_knowledge) → SDK Runner
+│  ├─ por.research_conclusion
+│  ├─ por.generate_report → bounded text generation
 │  └─ deliver_report
 ├─ por.events                             native durable event relay
 └─ por.lifecycle                          terminal confirmation, cancellation and retry
@@ -64,7 +65,7 @@ Within each invocation OpenInference creates SDK trace/Agent/LLM/Tool spans.
 Rolling compaction has a separate business span. Usage uses the physical model and tool ledgers.
 Context/compaction tokens are estimates, not provider usage.
 
-Plan, extraction, rewrite and compaction call SDK Model directly. Manager and specialist requests run through their SDK Agent loops.
+Plan, image extraction, report generation and compaction call SDK Model directly. Manager and specialist requests run through their SDK Agent loops. Tool return events carry the number of characters shown to the model.
 Each admitted request produces one OpenInference SDK LLM span when tracing
 is enabled. Calls inside a role reuse its active SDK trace. Standalone phases
 use an SDK trace under the active business span. Structured retries create a
@@ -115,7 +116,7 @@ path prefix is preserved. Use TLS outside isolated localhost.
 Start the normal [API and Executor](dbos-deployment.md#local-setup). Create and
 approve a bounded research in the existing UI/CLI. In Langfuse find the session
 whose ID is the returned `run_id`, or filter trace metadata `run_id`. Expand
-`por.run`, planning, the Manager, individual evidence calls, report drafting and final audit. Unsampled Runs still have DBOS/Studio facts.
+`por.run`, planning, the Manager, individual evidence calls, report generation and delivery. Unsampled Runs still have DBOS/Studio facts.
 
 Initialization occurs once per process before DBOS launch or in FastAPI lifespan,
 with no remote auth probe. Missing/invalid settings and initialization failures

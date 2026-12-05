@@ -679,26 +679,18 @@ class _RAGWarnings(logging.Handler):
         self.events: list[str] = []
 
     def emit(self, record):
-        if record.name.endswith(".query_rewriter"):
-            self.events.append("query_rewrite_fallback")
-        else:
-            self.events.append("knowledge_loader_warning")
+        self.events.append("knowledge_loader_warning")
 
 
 @contextmanager
 def _observe_rag_warnings():
     handler = _RAGWarnings()
-    loggers = [
-        logging.getLogger("open_deep_research.rag." + name)
-        for name in ("loaders.knowledge", "query_rewriter")
-    ]
-    for logger in loggers:
-        logger.addHandler(handler)
+    logger = logging.getLogger("open_deep_research.rag.loaders.knowledge")
+    logger.addHandler(handler)
     try:
         yield handler.events
     finally:
-        for logger in loggers:
-            logger.removeHandler(handler)
+        logger.removeHandler(handler)
 
 
 def _usage(observed: dict) -> dict:

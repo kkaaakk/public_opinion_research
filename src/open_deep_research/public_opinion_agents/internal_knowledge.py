@@ -32,17 +32,18 @@ AGENT = PublicOpinionAgentSpec(
     ),
     prompt=(
         "Use internal knowledge as the source of truth for company-side facts. Preserve "
-        "citations and metadata. If the knowledge base has no relevant support, say that "
+        "citations and metadata. When searches return no relevant support, record that "
         "plainly. Do not manufacture product facts, policy exceptions, or approved response "
         "language."
     ),
     tool_policy=(
         "Use rag_search for all internal company/product/playbook claims.",
+        "Search for exact entities and material names first. Split distinct questions into focused queries.",
         "Do not use web_search or social platform collection tools; external evidence belongs to public_signal.",
-        "Run follow-up RAG queries when a public claim requires an internal fact check.",
+        "Follow up only for a material gap with different search terms. A miss describes this search's coverage, not whether a document exists.",
     ),
     report_policy=(
-        "Keep source citations close to each fact.",
+        "Keep citations and representative verbatim excerpts close to each key fact. Preserve page, line, and chunk locators.",
         "Separate durable internal facts from historical incident notes and temporary memory.",
         "Flag stale or missing internal knowledge instead of filling gaps from assumption.",
     ),
@@ -50,7 +51,7 @@ AGENT = PublicOpinionAgentSpec(
         "Identify internal evidence needs from the research brief and upstream public signals.",
         "Query RAG for product facts, policy rules, playbooks, historical incidents, and FAQs.",
         "Group findings by fact category and citation strength.",
-        "Return gaps that risk_assessment or response_strategy must handle carefully.",
+        "Return gaps that affect risk judgments or response options.",
     ),
     handoff_policy=(
         "Give the Manager decision-relevant findings, citations, confidence and remaining evidence gaps.",

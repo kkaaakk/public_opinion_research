@@ -27,8 +27,11 @@ def test_historical_review_deserializes_its_old_task_fields():
 
 def test_live_review_requires_complete_schema_and_rejects_old_scheduling_fields():
     data = {
-        "research_complete": True,
         "confirmed_findings": ["Claim verified"],
+        "question_conclusions": ["The claim is verified."],
+        "key_evidence": ["policy.md"],
+        "risks": [],
+        "recommendations": [],
         "unresolved_claims": ["Spread uncertain"],
         "conflicts": [],
         "research_gaps": [],

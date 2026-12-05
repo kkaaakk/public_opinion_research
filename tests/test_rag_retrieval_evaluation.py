@@ -203,7 +203,7 @@ def test_add_miss_diagnostics_flags_expected_source_below_top_k():
 
     # 提供预设候选结果，隔离真实检索后端。
     class FakeRetriever:
-        # 返回预设检索候选，供查询改写或漏召诊断检查。
+        # 返回预设检索候选，供漏召诊断检查。
         def retrieve(self, **kwargs):
             return retrieval_results
 
@@ -336,7 +336,6 @@ def test_parse_args_defaults_to_real_model_stack(monkeypatch):
     actual = evaluator.resolve_eval_config(args)
     expected = load_configuration()
     assert build_rag_pipeline_config(actual) == build_rag_pipeline_config(expected)
-    assert actual.rag_query_rewrite_enabled == expected.rag_query_rewrite_enabled
 
 
 # 验证命令行参数校验拒绝非语义嵌入评估。

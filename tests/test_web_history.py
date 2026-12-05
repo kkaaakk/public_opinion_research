@@ -270,7 +270,7 @@ def test_failed_sse_run_preserves_nested_role_outputs(native_case, monkeypatch):
 
     def lose_receipt(run_id, call_id, status, usage):
         stage = stage_context.get()
-        if stage is not None and stage.name == "report_agent":
+        if stage is not None and stage.name == "generate_final_report":
             raise ExecutionControlError("SECRET_DSN")
         return finish(run_id, call_id, status, usage)
 

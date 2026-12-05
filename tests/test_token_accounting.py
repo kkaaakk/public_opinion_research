@@ -20,7 +20,6 @@ from open_deep_research.llm.generation import (
     generate_structured,
     generate_text,
 )
-from open_deep_research.search.tavily import summarize_webpage
 from open_deep_research.state import ClarifyWithUser
 
 MODEL = "openai:fixture"
@@ -106,23 +105,6 @@ def test_boundary_preserves_base_exception_and_leaves_capture_balanced(monkeypat
     assert raised.value is failure
     assert first["model_calls"] == second["model_calls"] == 1
     assert first["total_tokens"] == 0 and second["total_tokens"] == 6
-
-
-@pytest.mark.parametrize("valid", [False, True])
-def test_nested_summary_retry_keeps_all_attempts_in_tool_capture(monkeypatch, valid):
-    final = {"summary": "Verified", "key_excerpts": "Source"} if valid else {}
-    requests = install_sequence(monkeypatch, Reply({}, 4, 2), Reply(final, 10, 5))
-    with observe_model_usage() as captured:
-        result = asyncio.run(
-            summarize_webpage(
-                MODEL, "raw evidence", max_attempts=2, fallback_content="Short excerpt"
-            )
-        )
-    assert (
-        len(requests) == captured["model_calls"] == 2 and captured["total_tokens"] == 21
-    )
-    assert ("<summary>" in result) == valid
-    assert ("Short excerpt" in result) != valid
 
 
 # ---------------------------------------------------------------------------

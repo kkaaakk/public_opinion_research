@@ -12,6 +12,7 @@ from langchain_text_splitters import Language
 from open_deep_research.configuration import Configuration
 from open_deep_research.rag import loaders
 from open_deep_research.rag import splitter as rag_splitter
+from open_deep_research.rag.citations import build_answer_ready_context
 from open_deep_research.rag.config import (
     ChunkingConfig,
     EmbeddingConfig,
@@ -106,15 +107,6 @@ def test_rag_multimodal_vision_defaults_are_enabled():
     assert pipeline_config.vision_enabled is True
     assert pipeline_config.vision_model == "openai:gpt-4.1-mini"
     assert pipeline_config.vision_max_tokens == 512
-
-
-# 验证检索查询改写默认启用。
-def test_rag_query_rewrite_defaults_to_enabled():
-    config = Configuration()
-
-    assert config.rag_query_rewrite_enabled is True
-    assert config.rag_query_rewrite_model == "volcengine:doubao-seed-2-0-mini-260428"
-    assert config.rag_query_rewrite_max_tokens == 256
 
 
 # 验证默认元数据权重会参与检索。
@@ -484,44 +476,6 @@ def test_keyword_reranker_uses_structured_metadata_context():
     assert reranked[0].rerank_score == pytest.approx(1.0)
 
 
-# 验证改写器清理包装文本且保留原问题语义输入。
-def test_query_rewriter_cleans_model_output_and_preserves_prompt(monkeypatch):
-    from sdk_model_support import install_inference
-
-    from open_deep_research.rag.query_rewriter import rewrite_query_with_model
-
-    opened = []
-    requests = []
-
-    def reply(request):
-        requests.append(request)
-        return "Rewritten query: Milvus vector index path"
-
-    install_inference(monkeypatch, reply, open_model=lambda *args: opened.append(args))
-    rewritten_query = rewrite_query_with_model(
-        "where is it?", model_name="openai:rewrite", max_tokens=64, api_key="test-key",
-    )
-    assert rewritten_query == "Milvus vector index path"
-    assert opened == [("openai:rewrite", None, "test-key")]
-    assert requests[0].max_tokens == 64
-    assert "where is it?" in requests[0].prompt
-
-
-# 验证改写失败后继续使用原查询。
-def test_query_rewriter_falls_back_to_original_query_on_failure(monkeypatch):
-    from sdk_model_support import install_inference
-
-    from open_deep_research.rag.query_rewriter import rewrite_query_with_model
-
-    def fail(*_args):
-        raise RuntimeError("model unavailable")
-
-    install_inference(monkeypatch, lambda request: pytest.fail("unexpected inference"), open_model=fail)
-    assert rewrite_query_with_model(
-        "original query", model_name="openai:rewrite", max_tokens=64, api_key=None,
-    ) == "original query"
-
-
 # 验证交叉编码器候选文本包含结构化元数据。
 def test_cross_encoder_reranker_includes_structured_metadata_in_pairs(monkeypatch):
     captured_pairs = []
@@ -534,7 +488,8 @@ def test_cross_encoder_reranker_includes_structured_metadata_in_pairs(monkeypatc
             self.device = device
 
         # 保存交叉编码器输入文本对，并返回预设得分。
-        def predict(self, pairs, show_progress_bar=False):
+        def predict(self, pairs, show_progress_bar=False, activation_fn=None):
+            assert activation_fn(-1.2) == -1.2
             captured_pairs.extend(pairs)
             return [0.42]
 
@@ -1447,8 +1402,8 @@ def test_rag_pipeline_retrieves_code_file_context(tmp_path):
     assert any("auth_service.py" in citation.source for citation in result.citations)
 
 
-# 验证内部用改写查询召回，但对外保留原始问题。
-def test_rag_pipeline_uses_rewritten_query_but_returns_original_query():
+# 验证嵌入、召回与重排均使用 Agent 提供的查询。
+def test_rag_pipeline_uses_the_supplied_query_at_every_stage():
     chunk = RAGChunk(
         content="Milvus Lite stores the vector index under data/indexes/rag.",
         source="data/knowledge/rag.md",
@@ -1468,7 +1423,7 @@ def test_rag_pipeline_uses_rewritten_query_but_returns_original_query():
 
     # 提供预设候选结果，隔离真实检索后端。
     class FakeRetriever:
-        # 返回预设检索候选，供查询改写或漏召诊断检查。
+        # 返回预设检索候选，供漏召诊断检查。
         def retrieve(self, *, query, query_vector, top_k, keyword_top_k):
             calls["retriever_query"] = query
             calls["query_vector"] = query_vector
@@ -1507,15 +1462,63 @@ def test_rag_pipeline_uses_rewritten_query_but_returns_original_query():
     pipeline.indexer.retriever = FakeRetriever()
     pipeline.reranker = FakeReranker()
 
-    answer = pipeline.query(
-        "Milvus vector index path",
-        original_query="where is it?",
-    )
+    answer = pipeline.query("Milvus vector index path")
 
-    assert answer.query == "where is it?"
+    assert answer.query == "Milvus vector index path"
     assert calls["embedded_query"] == "Milvus vector index path"
     assert calls["retriever_query"] == "Milvus vector index path"
     assert calls["reranker_query"] == "Milvus vector index path"
+
+
+def test_relevance_gate_drops_negative_rerank_even_with_keyword_support():
+    pipeline = RAGPipeline(RAGPipelineConfig(
+        embedding_provider="hash", vectorstore_provider="memory", reranker_provider="simple",
+    ))
+    chunk = RAGChunk(chunk_id="recall", source="manual.md", content="Different product")
+    weak = RetrievalResult(chunk=chunk, score=0.9, keyword_score=2.0, rerank_score=-1.0)
+    semantic = weak.model_copy(update={"score": 0.01, "keyword_score": None, "rerank_score": 1.0})
+    assert pipeline._filter_results([weak, semantic]) == [semantic]
+    weak_dense = weak.model_copy(update={"vector_score": 0.2, "keyword_score": None, "rerank_score": None})
+    assert pipeline._filter_results([weak_dense]) == []
+
+
+def test_rag_merges_relevant_passages_and_returns_short_document_with_locators():
+    lead = "明确批次编号和召回时间。\n"
+    detail = "召回从 11 月 29 日开始。过渡期间保留受理凭证。"
+    short = RAGDocument(content=lead + detail, source="notice.md", title="召回通知")
+    long = RAGDocument(
+        content=("其他背景。" * 520) + "\n" + lead + detail + ("附录。" * 520),
+        source="manual.pdf#page=3",
+        title="执行手册",
+        metadata={"page_number": 3},
+    )
+    start = long.content.index(lead)
+
+    def hit(doc, index, key, loc, content):
+        return RetrievalResult(
+            chunk=RAGChunk(
+                source=doc.source, title=doc.title, chunk_id=key, content=content,
+                metadata={
+                    **doc.metadata, "document_index": index, "char_start": loc,
+                    "char_end": loc + len(content), "line_start": 2, "line_end": 3,
+                },
+            ),
+            score=1,
+        )
+
+    left = hit(long, 1, "left", start, lead + detail[:19])
+    right = hit(long, 1, "right", start + len(lead), detail)
+    duplicate = left.model_copy(update={"chunk": left.chunk.model_copy(update={"chunk_id": "copy"})})
+    only_short_hit = hit(short, 0, "short", 0, lead.strip())
+    answer = build_answer_ready_context(
+        "召回", [left, duplicate, right, only_short_hit], documents=[short, long], top_k=2,
+    )
+    manual, notice = answer.citations
+    assert manual.excerpt == lead + detail
+    assert manual.metadata["chunk_ids"] == ["left", "right"]
+    assert "page=3" in answer.context and "lines=2-3" in answer.context
+    assert notice.excerpt == short.content and notice.source == "notice.md"
+    assert [row.chunk.chunk_id for row in answer.matched_chunks] == ["left", "right", "short"]
 
 
 # 验证空知识源可以安全初始化和查询。

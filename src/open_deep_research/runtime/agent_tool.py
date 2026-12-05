@@ -23,12 +23,7 @@ from open_deep_research.runtime.sdk_context import (
     SpecialistResult,
 )
 from open_deep_research.runtime.tool_executor import ToolExecutor, _ToolRejected
-from open_deep_research.state import (
-    ReportArtifact,
-    ResearchArtifact,
-    ResearchResult,
-    ReviewedResearch,
-)
+from open_deep_research.state import ResearchArtifact, ResearchResult
 from open_deep_research.tools import BusinessTool, register_tool
 from open_deep_research.workflow.execution import (
     check_cancellation,
@@ -53,7 +48,6 @@ def specialist_tool(
 ) -> BusinessTool:
     """Wrap native structured input and full output in the existing Tool Step."""
     catalog = {tool.name: tool for tool in declarations}
-    is_report = role == "report_agent"
 
     def native_tool(assignment_text="", *, extract=None):
         return agent.as_tool(
@@ -82,7 +76,7 @@ def specialist_tool(
             raise _ToolRejected(f"Invalid structured arguments for {role}.") from None
 
         parent = context.context
-        instruction, review, output_limit = assignment(params)
+        instruction = assignment(params)
         executor = ToolExecutor(role, domains, runtime_config, catalog)
         harness = SDKContextHarness(
             role=role,
@@ -95,12 +89,11 @@ def specialist_tool(
         harness.accepted_artifacts = parent.harness.accepted_artifacts.copy()
         scope = stage_context.get()
         child_scope = (
-            scope.for_tool(role if is_report else role + "_agent", context.tool_call_id)
+            scope.for_tool(role + "_agent", context.tool_call_id)
             if scope
             else None
         )
         if child_scope is not None:
-            child_scope.max_model_output_tokens = output_limit
             child_scope.owner_task = asyncio.current_task()
         token = stage_context.set(child_scope)
         artifact_result = None
@@ -108,7 +101,7 @@ def specialist_tool(
         async def extract(result: RunResult) -> str:
             nonlocal artifact_result
             artifact_result = _artifact_receipt(
-                role, parent.harness.task_id, context.tool_call_id, review, params,
+                role, parent.harness.task_id, context.tool_call_id, params,
                 result.final_output, harness,
             )
             return artifact_result.model_output
@@ -142,34 +135,8 @@ def specialist_tool(
     )
 
 
-def _artifact_receipt(role, task_id, call_id, review, params, output, harness) -> SpecialistResult:
+def _artifact_receipt(role, task_id, call_id, params, output, harness) -> SpecialistResult:
     from open_deep_research.tools import tool_result_text
-    from open_deep_research.tools.memory import RESULT_PAGE_CHARS
-
-    if role == "report_agent":
-        from open_deep_research.workflow.reporting import validate_report
-
-        if not isinstance(output, str) or not output.strip():
-            raise ModelOutputError("Specialist did not produce a final report")
-        output = output.strip()
-        try:
-            validate_report(output)
-        except ModelOutputError as exc:
-            raise _ToolRejected(str(exc)) from None
-        assert isinstance(review, ReviewedResearch)
-        report = ReportArtifact(
-            id=stable_id("REPORT", task_id, call_id, review.model_dump_json(), output),
-            markdown=output,
-            review=review,
-        )
-        receipt = tool_result_text({
-            "result_id": report.id,
-            "research_version": review.research_version,
-            "summary": next((line.lstrip("# ").strip()[:300] for line in output.splitlines() if line.strip()), ""),
-            "total_chars": len(output),
-            "page_chars": RESULT_PAGE_CHARS,
-        })
-        return SpecialistResult(report.model_dump(mode="json"), receipt)
 
     if not isinstance(output, ResearchResult) or not output.report.strip():
         raise ModelOutputError("Specialist did not produce a final research result")

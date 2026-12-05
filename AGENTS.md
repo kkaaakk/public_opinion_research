@@ -4,16 +4,16 @@
 
 The FastAPI and CLI Run API enqueue `por.run`, `por.events` and `por.lifecycle`.
 `por.run` owns image intake, Plan and native clarification/approval. An approved
-Brief enters the Manager Agent via official DBOSRunner 0.3.0. Public Signal,
-Internal Knowledge and Report are native SDK Agent Tools on OpenAI Agents SDK
-0.24.0. The Manager reviews evidence and approves a candidate through its native
-structured final output. The Report Agent owns writing, risk and response strategy.
-The root validates and delivers the approved report. Read [the migration audit](docs/audits/manager-agent-finalization.md),
+Brief enters the Manager Agent via official DBOSRunner 0.3.0. Public Signal and
+Internal Knowledge are native SDK Agent Tools on OpenAI Agents SDK 0.24.0.
+The Manager reviews evidence and returns the native structured research conclusion.
+The root commits the conclusion and evidence references, then generates Markdown in
+a separate metered Step and validates and delivers it. Read [the migration audit](docs/audits/manager-agent-finalization.md),
 [the execution architecture](docs/architecture/agent-loop.md) and
 [deployment](docs/architecture/dbos-deployment.md) before changing those boundaries.
 
-The application version is `por-manager-v9` and SDK Runtime is `sdk-manager-v8`.
-Older journals, including v5 through v8, require their matching release to drain
+The application version is `por-manager-v10` and SDK Runtime is `sdk-manager-v9`.
+Older journals, including v5 through v9, require their matching release to drain
 or recover. Existing historical records remain available through read-only
 projections. The DBOS journal and native status own execution. Lifecycle handles
 terminal confirmation, cancellation and authorized rewind, once per failure
@@ -25,15 +25,14 @@ and physical call receipts.
 `ToolManager` discovers and binds the catalog. `ToolExecutor` owns permission, tool invocation, observation and
 `por.manager_tool`. It uses BudgetManager to admit physical business calls and
 writes valuable or oversized tool results to Run-scoped `agent_memory` before
-returning the full small result or a preview with its reference to the SDK.
+returning evidence text or the bounded view of an ordinary large result with its reference.
 DBOS journals the parent result. A committed Manager Tool replays its result.
 An uncommitted tool runs the whole child SDK Runner again and counts each actual
 attempt. The child has independent Context. Apify Actor
 status and dataset reads are normal SDK tools. The single specialist invocation
 is the recovery unit.
 
-RunState carries the approved Brief, evidence by SDK call ID, the versioned
-Review, current report and final approval. Each specialist invocation starts a
+RunState carries the approved Brief and evidence by SDK call ID. Each specialist invocation starts a
 fresh native SDK Run. It saves its full artifact in `agent_memory` before the
 parent Step commits. The Manager accepts checked artifacts from committed Steps
 and builds the visibility index for the two paged memory tools. L2 protects readable
@@ -44,7 +43,7 @@ request blocks new calls under the request row lock and lets admitted calls
 return. Harness joins callbacks the SDK may leave running after an exceptional
 exit. The root handles the pre-approval transcript. Unknown
 model aliases use the configurable 32,768-token application window. RAG owns
-its indexing and retrieval. Runtime selectors validate and discard the former
+indexing, direct query retrieval and cited evidence assembly. Runtime selectors validate and discard the former
 `python`/`dbos` and `openai_agents` aliases, with retired engines rejected.
 `get_workflow` remains the migration rejection stub. DeerFlow and the old
 business graph, handwritten loop and memory stores are retired.
@@ -56,8 +55,8 @@ business graph, handwritten loop and memory stores are retired.
 - `runtime/`: SDK Runner integration, Harness and role assembly; `public_opinion_agents/`:
   the two research agents and their prompts, contracts and tool policies.
 - `tools/plugins.py` owns plugin manifest, Skill and MCP assembly; `plugins/social-research/`
-  declares the Apify hosted MCP server plus the xiaohongshu, douyin and weibo research
-  skills. There is no local social adapter or HTTP collector: social platform data is
+  declares the opt-in Apify hosted MCP server and the xiaohongshu, douyin, weibo and
+  heimao research skills. Social platform data is
   collected through Apify MCP and the shared `ToolExecutor`. Do not reintroduce a
   local social-media backend or a per-platform MCP server.
 - `rag/`: enterprise knowledge indexing and hybrid retrieval. `web/runs.py`

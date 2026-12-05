@@ -190,7 +190,9 @@ def test_new_run_creates_one_empty_budget_in_the_enqueue_transaction(monkeypatch
     ]
 
 
-@pytest.mark.parametrize("version", ["por-manager-v5", "por-manager-v6", "por-manager-v7", "por-manager-v8"])
+@pytest.mark.parametrize("version", [
+    "por-manager-v5", "por-manager-v6", "por-manager-v7", "por-manager-v8", "por-manager-v9",
+])
 def test_terminal_projection_uses_the_versioned_budget_row(
     budget_db, monkeypatch, version
 ):

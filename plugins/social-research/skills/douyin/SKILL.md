@@ -40,7 +40,7 @@ description: 通过 Apify MCP 的抖音专属 Actor 工具采集视频与评论�
    - `waitSecs` 为 0–45，默认 30。
    枚举值必须原样复制英文标识，不要翻译成中文再传入。数量上限由 `maxResultsPerQuery` 控制；Apify 账户的月度配额是最终费用上限。
 5. **等待运行完成**：专属工具只返回运行状态和存储 ID。状态不是 `SUCCEEDED` 时用返回的 run ID 调用 `get-actor-run` 轮询（参数名以实际 Schema 为准）；`FAILED`、`TIMED-OUT`、`ABORTED` 时读取 `statusMessage` 和 `exitCode` 并停止，不要立刻重跑。超时或断连后先查询原有运行，确认没有已产生的数据集再决定是否继续。
-6. **读取真实结果**：用运行返回的 dataset ID（常见字段为 `defaultDatasetId`，以工具实际返回为准）调用 `get-dataset-items`，按分析需要设置 `limit`。空数据集是数据缺口，不是“没有讨论”的证据。
+6. **读取真实结果**：用运行返回的 dataset ID（工具回执中的 `datasetId`）调用 `get-dataset-items`，按分析需要设置 `limit`。空数据集是数据缺口，不是“没有讨论”的证据。
 7. **补充评论**：需要评论区时选择评论类工具或 Actor，用视频 URL 或 ID 作为输入。视频文案与评论分别标注来源类型；评论覆盖范围以实际返回为准。
 8. **控制轮次**：只有现有证据不足以回答问题时才追加运行；每轮说明新增目的和数量上限，避免为同一问题反复启动相似 Actor。
 

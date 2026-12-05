@@ -66,7 +66,7 @@ def settings_view(raw: Request) -> JSONResponse:
         search_api=summary["search_api"],
         retrieval_mode=summary["retrieval_mode"],
         rag_enabled=summary["rag_enabled"],
-        enabled_roles=[*summary["enabled_business_agents"], "report_agent"],
+        enabled_roles=summary["enabled_business_agents"],
         enabled_plugins=summary["enabled_plugins"],
         allow_clarification=summary["allow_clarification"],
         require_approval=summary["require_approval"],

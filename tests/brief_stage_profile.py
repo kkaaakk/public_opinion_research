@@ -19,9 +19,10 @@ from budget_support import observe_model_usage
 from langchain_core.messages import HumanMessage
 from sdk_model_support import install_inference, run_report_model
 from test_research_brief import BRIEF
-from test_role_reports_propagation import make_review, make_state
+from test_role_reports_propagation import ARTIFACT, REVIEW
 
 from open_deep_research.configuration import Configuration
+from open_deep_research.state import ApprovedBrief
 from open_deep_research.workflow import intake, reporting
 from open_deep_research.workflow.brief import PlanDecision
 
@@ -30,7 +31,7 @@ def infer(request):
     if request.schema_name == "PlanDecision":
         return PlanDecision(action="ready", questions=[], brief_md=BRIEF)
     assert request.schema_name is None
-    return "# FINAL brand recall report\nSourced and reviewed.\n\n## Response\nVerify the recall timeline."
+    return "# FINAL brand recall report\nSourced in the [notice](https://example.test/notice).\n\n## Response\nVerify the recall timeline."
 
 
 async def measure(kind):
@@ -55,17 +56,14 @@ async def measure(kind):
                 cfg,
             )
         else:
-            state = make_state()
-            prompt, _ = reporting.report_input(
-                state,
-                make_review(state),
-                None,
-                Configuration.from_runnable_config(cfg),
+            prompt, _, sources, required = reporting.report_input(
+                ApprovedBrief(BRIEF, "profile"), REVIEW, [ARTIFACT], {},
+                Configuration.from_runnable_config(cfg), "2000–4000",
             )
             report = await run_report_model(
                 cfg["configurable"]["final_report_model"], prompt=prompt
             )
-            reporting.validate_report(report.final_output)
+            reporting.validate_report(report, sources, require_citation=required)
     return dict(seconds=time.perf_counter() - start, usage=usage)
 
 

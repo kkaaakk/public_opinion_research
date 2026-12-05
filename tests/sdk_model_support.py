@@ -182,18 +182,5 @@ def install_sequence(patch, *replies):
 
 
 async def run_report_model(model_ref="openai:report-fixture", *, prompt="Write the report."):
-    """Exercise native one-turn Markdown output with the real metered model."""
-    from agents import Agent, ModelSettings
-    from agents.retry import ModelRetrySettings
-
-    from open_deep_research.runtime.sdk_context import SDKContextHarness
-    from open_deep_research.runtime.sdk_runtime import MeteredModel
-
-    async with generation.sdk_model(model_ref) as provider:
-        agent = Agent(
-            name="report_agent", model=MeteredModel(provider, model_ref),
-            model_settings=ModelSettings(retry=ModelRetrySettings(max_retries=0)),
-        )
-        return await SDKContextHarness(role=agent.name, task_id="report-test").run(
-            agent, prompt, max_turns=1
-        )
+    """Exercise ordinary Markdown generation and provider accounting."""
+    return await generation.generate_text(model_ref, prompt, component="final_report")

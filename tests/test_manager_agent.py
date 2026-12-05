@@ -30,11 +30,12 @@ from open_deep_research.runtime import (
     tool_executor,
 )
 from open_deep_research.runtime.agent_tool import specialist_tool
-from open_deep_research.runtime.sdk_context import ObservedToolResult, SDKContextHarness
+from open_deep_research.runtime.sdk_context import SDKContextHarness
 from open_deep_research.state import (
     ApprovedBrief,
-    ManagerResult,
     ResearchResult,
+    ResearchReview,
+    ReviewedResearch,
     RunState,
 )
 from open_deep_research.tools import business_tool
@@ -56,7 +57,7 @@ from open_deep_research.workflow.execution import (
 
 VERSION = dbos_config.VERSION
 BRIEF = "# Approved Brief\n\n## Scope\nEvaluate verifiable public and company evidence."
-REPORT = "# Incident research\n\n## Evidence\nPublic and internal sources agree.\n\n## Response\nVerify the timeline before release."
+REPORT = "# Incident research\n\n## Evidence\nThe public notice supports the conclusion. [Notice](https://example.test/news).\n\n## Response\nVerify the timeline before release."
 
 
 @pytest.fixture
@@ -190,6 +191,26 @@ def domain_facts(journal, monkeypatch):
 
         return DBOS.run_step({"name": "por.commit_stage"}, publish)
 
+    def commit_research(scope, state, conclusion):
+        def publish():
+            review = ReviewedResearch(research_version=state.research_version, conclusion=conclusion)
+            scoped = scope.for_tool("research_review", review.research_version)
+            with transactions.domain_engine().begin() as db:
+                transactions.stage_event(db, scoped, "step_completed")
+                transactions.stage_event(
+                    db, scoped, "research_review", review=conclusion.model_dump(mode="json"),
+                    research_version=review.research_version,
+                )
+            return {
+                "review": review.model_dump(mode="json"),
+                "artifacts": [
+                    {"id": artifact.id, "role": artifact.role}
+                    for artifact in state.research_results.values()
+                ],
+            }
+
+        return DBOS.run_step({"name": "por.research_conclusion"}, publish)
+
     def read_request(run, owner=None, **kwargs):
         return {**request, "id": run}
 
@@ -213,6 +234,7 @@ def domain_facts(journal, monkeypatch):
     monkeypatch.setattr(dbos_workflow, "run_generation", lambda run: 0)
     monkeypatch.setattr(transactions, "retry_generation", lambda db, run: dbos_workflow.run_generation(run))
     monkeypatch.setattr(dbos_workflow, "commit_stage", commit)
+    monkeypatch.setattr(dbos_workflow, "commit_research", commit_research)
     monkeypatch.setattr(budget.BudgetManager, "admit_model", begin)
     monkeypatch.setattr(
         budget.BudgetManager, "_settle_model",
@@ -230,27 +252,15 @@ def _call(name, call_id, arguments=None):
     return function_call(name, arguments or {}, call_id=call_id)
 
 
-def _read_report(receipt, call_id):
-    return _call("get_research_result", call_id, {
-        "result_id": json.loads(receipt)["result_id"], "section": "markdown",
-    })
-
-
-def _review_call(call_id, *, complete=True, feedback=None):
-    return _call(
-        "report_agent",
-        call_id,
-        {
-            "review": {
-                "research_complete": complete,
-                "confirmed_findings": ["Public dates corroborate the internal timeline."],
-                "unresolved_claims": ["Reach is unverified."],
-                "conflicts": [],
-                "research_gaps": ["Representative sample only."],
-            },
-            "feedback": feedback,
-        },
-    )
+def _conclusion():
+    return ResearchReview(
+        confirmed_findings=["Public dates corroborate the internal timeline."],
+        question_conclusions=["The observed timeline is supported by the public notice."],
+        key_evidence=["Public notice https://example.test/news"],
+        unresolved_claims=["Reach is unverified."],
+        conflicts=[], risks=[], recommendations=[],
+        research_gaps=["Representative sample only."],
+    ).model_dump_json()
 
 
 def _evidence(task):
@@ -267,12 +277,6 @@ def _outputs(data):
         for item in data
         if isinstance(item, dict) and item.get("type") == "function_call_output"
     }
-
-
-def _decision(report_id, *, approved=True):
-    return ManagerResult(
-        approved=approved, report_id=report_id, reason="Checked the complete candidate."
-    ).model_dump_json()
 
 
 class _ControlledModel(Model):
@@ -643,7 +647,6 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
     async def scenario():
         parallel_started = asyncio.Event()
         plan_calls = report_calls = 0
-        approved_candidate = None
 
         @business_tool(domain="web_search")
         async def web_search(context: ToolContext, query: str) -> str:
@@ -668,18 +671,14 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
         monkeypatch.setattr(tools_manager, "get_all_tools", get_tools)
 
         async def infer(ref, call):
-            nonlocal plan_calls, report_calls, approved_candidate
+            nonlocal plan_calls, report_calls
             prompt = call.get("system_instructions") or ""
             data = call["input"]
             rendered = f"{prompt} {data}"
             if ref == "openai:report":
-                assert {tool.name for tool in call["tools"]} == {"get_research_result", "get_tool_result"}
-                assert all(text in rendered for text in ("Edited Brief", "timeline report", "company report", "Reach is unverified.", "risk assessment", "response strategy"))
+                assert not call["tools"]
+                assert all(text in rendered for text in ("Edited Brief", "timeline report", "company report", "Reach is unverified.", "risk assessment"))
                 report_calls += 1
-                if report_calls == 2:
-                    revision_input = data[0]["content"]
-                    assert REPORT in revision_input and "Add owners and timing" in revision_input
-                    return REPORT + "\nAssign a response owner within 24 hours."
                 return REPORT
             if "You prepare enterprise public-opinion research" in rendered:
                 plan_calls += 1
@@ -712,44 +711,22 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
                 )
             outputs = _outputs(data)
             if prompt.startswith(manager.MANAGER_PROMPT):
-                assert {tool.name for tool in call["tools"]} == {"public_signal", "internal_knowledge", "report_agent", "get_research_result", "get_tool_result"}
-                assert call["output_schema"].name() == "ManagerResult"
+                assert {tool.name for tool in call["tools"]} == {"public_signal", "internal_knowledge", "get_research_result", "get_tool_result"}
+                assert call["output_schema"].name() == "ResearchReview"
                 if not outputs:
                     return [
-                        _review_call("too-early", complete=False),
                         _call("public_signal", "public-left", {"task": "left"}),
                         _call("public_signal", "public-right", {"task": "right"}),
                         _call("internal_knowledge", "internal", {"task": "company"}),
                     ]
                 if "public-gap" not in outputs:
-                    assert "completed Review" in outputs["too-early"]
                     for key in ("public-left", "public-right", "internal"):
                         result = json.loads(outputs[key])
                         assert result["evidence_collected"] and result["result_id"].startswith("RESEARCH_")
                         assert "report" not in result
                     return [_call("public_signal", "public-gap", {"task": "timeline"})]
-                if "draft" not in outputs:
-                    assert json.loads(outputs["public-gap"])["summary"] == ["Verified: timeline"]
-                    assert "Current report_id: none" in prompt
-                    return [_review_call("draft")]
-                first = json.loads(outputs["draft"])
-                assert "markdown" not in first
-                if "read-draft" not in outputs:
-                    return [_read_report(outputs["draft"], "read-draft")]
-                assert json.loads(outputs["read-draft"])["content"] == REPORT
-                if "revision" not in outputs:
-                    assert first["result_id"] in prompt
-                    return [_review_call("revision", feedback="Add owners and timing")]
-                revised = json.loads(outputs["revision"])
-                assert "markdown" not in revised
-                assert revised["result_id"] != first["result_id"] and revised["result_id"] in prompt
-                assert revised["research_version"] == first["research_version"]
-                if "read-revision" not in outputs:
-                    return [_read_report(outputs["revision"], "read-revision")]
-                body = json.loads(outputs["read-revision"])["content"]
-                assert body.startswith(REPORT) and "24 hours" in body
-                approved_candidate = (revised["result_id"], body, revised["research_version"])
-                return _decision(revised["result_id"])
+                assert json.loads(outputs["public-gap"])["summary"] == ["Verified: timeline"]
+                return _conclusion()
 
             assert call["output_schema"].name() == "ResearchResult"
             assignment = data[0]["content"]
@@ -833,10 +810,8 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
 
         result = await asyncio.wait_for(handle.get_result(), timeout=30)
         assert result["report"]["final"].startswith(REPORT)
-        assert result["report_approval"]["report_id"] == approved_candidate[0]
-        assert result["report_approval"]["approved"] is True
-        assert result["review"]["research_version"] == approved_candidate[2]
-        assert (plan_calls, report_calls) == (2, 2)
+        assert result["review"]["conclusion"] == json.loads(_conclusion())
+        assert (plan_calls, report_calls) == (2, 1)
         assert set(contexts) == {"left", "right", "company", "timeline"}
         left, right = contexts["left"], contexts["right"]
         assert left is not right and left.tool_executor is not right.tool_executor
@@ -852,17 +827,11 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
 
         steps = await journal.list_workflow_steps_async(run)
         names = [step["function_name"] for step in steps]
-        assert names.count("por.manager_tool") == 9
-        assert names.count("_model_call_step") == 7
-        stored = [
-            step["output"]["artifact"]
-            for step in steps
-            if step["function_name"] == "por.manager_tool"
-            and step["output"]["tool_call_id"] == "revision"
-        ]
-        assert len(stored) == 1
-        assert (stored[0]["id"], stored[0]["markdown"], stored[0]["review"]["research_version"]) == approved_candidate
-        assert stored[0]["review"] == result["review"]
+        assert names.count("por.manager_tool") == 4
+        assert names.count("_model_call_step") == 3
+        assert names.index("por.research_conclusion") < names.index("por.generate_report")
+        checkpoint = next(step["output"] for step in steps if step["function_name"] == "por.research_conclusion")
+        assert len(checkpoint["artifacts"]) == 4 and checkpoint["review"] == result["review"]
         assert "por.agent_tool" not in names
         assert ("deliver_report", "completed") in publications
         delivery = await _delivered(journal, run)
@@ -904,7 +873,7 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
 def test_manager_can_deliver_with_shared_call_limit(journal, domain_facts, monkeypatch):
     request, models, tools, _ = domain_facts
     request["data"]["config"]["configurable"].update(
-        max_model_calls=8, enabled_business_agents=["public_signal"],
+        max_model_calls=6, enabled_business_agents=["public_signal"],
     )
 
     @business_tool(domain="web_search")
@@ -918,7 +887,7 @@ def test_manager_can_deliver_with_shared_call_limit(journal, domain_facts, monke
         prompt = call.get("system_instructions") or ""
         if ref == "openai:report":
             assert len(models) == 6
-            assert "get_research_result" in {tool.name for tool in call["tools"]}
+            assert not call["tools"]
             return REPORT
         if "You prepare enterprise public-opinion research" in str(call["input"]):
             return json.dumps({"action": "ready", "questions": [], "brief_md": BRIEF})
@@ -927,12 +896,7 @@ def test_manager_can_deliver_with_shared_call_limit(journal, domain_facts, monke
             return _evidence("recall") if outputs else [_call("web_search", "search", {"query": "recall"})]
         if not outputs:
             return [_call("public_signal", "public", {"task": "Verify the recall"})]
-        if "draft" not in outputs:
-            assert "Model calls outside the delivery reserve" not in prompt
-            return [_review_call("draft")]
-        if "read-draft" not in outputs:
-            return [_read_report(outputs["draft"], "read-draft")]
-        return _decision(json.loads(outputs["draft"])["result_id"])
+        return _conclusion()
 
     async def scenario():
         run = "manager-tight-budget"
@@ -944,9 +908,9 @@ def test_manager_can_deliver_with_shared_call_limit(journal, domain_facts, monke
         )
         result = await asyncio.wait_for(handle.get_result(), 20)
         await _delivered(journal, run)
-        assert result["report_approval"]["approved"]
-        assert len(models) == 8 and len(tools) == 1
-        assert durable.RunClient().get(run, "alice")["usage"]["model_calls"] == 8
+        assert result["report"]["final"].startswith(REPORT)
+        assert len(models) == 6 and len(tools) == 1
+        assert durable.RunClient().get(run, "alice")["usage"]["model_calls"] == 6
 
     monkeypatch.setattr(tools_manager, "get_all_tools", catalog)
     _install_model(monkeypatch, infer)
@@ -962,7 +926,7 @@ async def _wait_plan(client, run, revision):
             await asyncio.sleep(0.05)
 
 
-@pytest.mark.parametrize("case", ["missing", "declined", "wrong-id", "malformed", "invalid-markdown", "stale", "unread"])
+@pytest.mark.parametrize("case", ["malformed", "invalid-markdown", "missing-citation", "unknown-source", "empty"])
 def test_native_delivery_fails_closed(journal, domain_facts, monkeypatch, case):
     request, _, _, _ = domain_facts
     request["data"]["config"]["configurable"]["enabled_business_agents"] = ["public_signal"]
@@ -980,34 +944,22 @@ def test_native_delivery_fails_closed(journal, domain_facts, monkeypatch, case):
         if "You prepare enterprise public-opinion research" in str(input_items):
             return json.dumps({"action": "ready", "questions": [], "brief_md": BRIEF})
         if ref == "openai:report":
-            if case == "stale" and "revise with the prior evidence" in str(input_items):
-                assert "first report" in str(input_items) and "new evidence report" not in str(input_items)
-            return "# One heading\nInsufficient." if case == "invalid-markdown" else REPORT
+            assert not call["tools"]
+            return {
+                "invalid-markdown": "# One heading\nInsufficient.",
+                "missing-citation": REPORT.replace("[Notice](https://example.test/news).", ""),
+                "unknown-source": REPORT.replace("example.test", "invented.test"),
+                "empty": "",
+            }[case]
         outputs = _outputs(input_items)
         if not prompt.startswith(manager.MANAGER_PROMPT):
             task = input_items[0]["content"].split("Manager's current evidence assignment:\n", 1)[1].splitlines()[0]
             return _evidence(task) if outputs else [_call("web_search", task, {"query": task})]
-        if case == "missing":
-            return _decision("no-candidate")
+        if case == "malformed":
+            return '{"unexpected": true}'
         if not outputs:
             return [_call("public_signal", "initial", {"task": "first"})]
-        if "draft" not in outputs:
-            return [_review_call("draft")]
-        if case == "invalid-markdown":
-            assert "substantive Markdown" in outputs["draft"]
-            return _decision("invalid-draft")
-        report_id = json.loads(outputs["draft"])["result_id"]
-        if case == "stale":
-            if "sibling" not in outputs:
-                return [
-                    _review_call("sibling", feedback="revise with the prior evidence"),
-                    _call("public_signal", "new", {"task": "new evidence"}),
-                ]
-            assert "Current report_id: none." in prompt
-            return _decision(json.loads(outputs["sibling"])["result_id"])
-        if case == "malformed":
-            return '{"approved": "true"}'
-        return _decision("wrong-id" if case == "wrong-id" else report_id, approved=case != "declined")
+        return _conclusion()
 
     async def scenario():
         run = "manager-invalid-" + case
@@ -1017,7 +969,7 @@ def test_native_delivery_fails_closed(journal, domain_facts, monkeypatch, case):
             run, {"owner": "alice", "version": plan["version"], "decision": "approve"},
             topic="approval",
         )
-        with pytest.raises(ModelOutputError):
+        with pytest.raises((ModelOutputError, RuntimeError)):
             await asyncio.wait_for(handle.get_result(), 15)
         await _delivered(journal, run)
         assert await journal.get_event_async(run, "report", 0) is None
@@ -1056,7 +1008,7 @@ def _specialist(search, *, script=None, coordination=False):
         config=config,
         runtime_config={},
         parameters=manager.ResearchAssignment,
-        assignment=lambda _params: ("Approved assignment", None, None),
+        assignment=lambda _params: "Approved assignment",
     )
     parent.tool_executor = tool_executor.ToolExecutor(
         "manager",
@@ -1432,57 +1384,6 @@ def test_lifecycle_allows_active_specialists_to_finish_calls_before_cancelled_ss
     asyncio.run(scenario())
 
 
-def test_accept_rejects_stale_report_from_parallel_evidence_batch(monkeypatch):
-    state = RunState(ApprovedBrief(BRIEF, "brief-version"))
-    research = manager._ManagerResearch(state, {})
-    harness = SDKContextHarness(role="manager", task_id="test")
-    publications = []
-    monkeypatch.setattr(manager, "publish_manager_result", publications.extend)
-
-    def record(call_id, role, turn, artifact):
-        return ObservedToolResult(
-            call_id, role, "{}", turn, status="succeeded", artifact=artifact,
-        )
-
-    def research_record(call_id, turn):
-        return record(call_id, "public_signal", turn, {
-            "id": "RESEARCH_" + call_id, "role": "public_signal", "task": call_id,
-            "evidence_collected": True, "result": json.loads(_evidence(call_id)),
-        })
-
-    async def scenario():
-        token = stage_context.set(
-            StageContext("run", "manager", "manager_research", 0, research.options)
-        )
-        try:
-            harness.results["first"] = research_record("first", 1)
-            await research._accept(harness)
-            review = manager.ReportAssignment.model_validate_json(_review_call("review").arguments).review
-            reviewed = {"research_version": state.research_version, "conclusion": review.model_dump()}
-            candidate = {"id": "FIRST", "markdown": REPORT, "review": reviewed}
-            harness.results["draft"] = record("draft", "report_agent", 2, candidate)
-            harness.results["parallel"] = record("parallel", "report_agent", 2, dict(candidate, id="EXTRA"))
-            await research._accept(harness)
-            assert state.report and state.report.id == "FIRST"
-            assert "EXTRA" not in harness.accepted_artifacts
-            assert harness.protected_tool_call_id == "draft"
-            state.report_approval = ManagerResult(approved=True, report_id="FIRST", reason="Reviewed")
-            harness.results["a-stale"] = record("a-stale", "report_agent", 3, dict(candidate, id="STALE"))
-            harness.results["z-new"] = research_record("z-new", 3)
-            await research._accept(harness)
-            await research._accept(harness)
-            assert state.report is state.review is state.report_approval is None
-            assert "STALE" not in harness.accepted_artifacts
-            assert harness.protected_tool_call_id is None
-            assert list(state.research_results) == ["first", "z-new"]
-            assert reviewed["research_version"] != state.research_version
-            assert len(publications) == 4
-        finally:
-            stage_context.reset(token)
-
-    asyncio.run(scenario())
-
-
 def test_root_retry_reexecutes_failed_specialist_and_bills_each_actor_call(
     journal,
     domain_facts,
@@ -1528,12 +1429,7 @@ def test_root_retry_reexecutes_failed_specialist_and_bills_each_actor_call(
                 return [
                     _call("public_signal", "outer", {"task": "check the actor"})
                 ]
-            by_call = {item["call_id"]: item["output"] for item in outputs}
-            if "draft" not in by_call:
-                return [_review_call("draft")]
-            if "read-draft" not in by_call:
-                return [_read_report(by_call["draft"], "read-draft")]
-            return _decision(json.loads(by_call["draft"])["result_id"])
+            return _conclusion()
         if not outputs:
             child_entries += 1
             return [_call("web_search", "same-child-call")]

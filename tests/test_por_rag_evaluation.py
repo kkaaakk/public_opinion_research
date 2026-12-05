@@ -89,7 +89,20 @@ def gold(doc_id, text, *, relevance=3, **locators):
 
 
 def evaluate(catalog, results, evidence, *, excluded=(), k=8, context_fragment=None):
-    answer = build_answer_ready_context("question", results)
+    # Scoring fixtures specify individual ranks, including same-document
+    # duplicates. The production assembler exercises grouping separately.
+    documents = [build_answer_ready_context("question", [match]) for match in results]
+    answer = build_answer_ready_context("question", [])
+    answer.matched_chunks = results
+    answer.citations = [
+        document.citations[0].model_copy(update={"citation_id": rank})
+        for rank, document in enumerate(documents, 1)
+    ]
+    if documents:
+        answer.context = "\n".join(
+            f"--- SOURCE {rank}:" + document.context.split("--- SOURCE 1:", 1)[1]
+            for rank, document in enumerate(documents, 1)
+        )
     if context_fragment:
         answer.context = answer.context.split(context_fragment, 1)[0]
     case = {
@@ -207,7 +220,7 @@ def test_span_coverage_requires_contiguous_returned_chars_and_uses_completion_ra
 
 
 def test_final_citations_use_only_actual_visible_excerpt(catalog):
-    long_body = "开头。" + ("背景信息。" * 120) + "额外保修"
+    long_body = "开头。" + ("背景信息。" * 800) + "额外保修"
     results = [chunk(catalog, "gold", long_body, **HEADING)]
     evidence = [gold("gold", "额外保修", **HEADING)]
     scored = evaluate(catalog, results, evidence)
@@ -217,7 +230,7 @@ def test_final_citations_use_only_actual_visible_excerpt(catalog):
     assert (
         delivered["evidence"][0]["miss_reason"] == "evidence_missing_from_tool_context"
     )
-    assert len(delivered["results"][0]["content"]) == 500
+    assert len(delivered["results"][0]["content"]) > 3000
 
     cut = evaluate(
         catalog,
@@ -356,7 +369,7 @@ def test_config_uses_yaml_inheritance_and_isolates_every_backend(tmp_path):
             "--top-k",
             "7",
             "--set",
-            "rag_query_rewrite_enabled=false",
+            "rag_authority_rerank_enabled=false",
         ]
     )
     actual = evaluator.resolve_eval_config(args)
@@ -365,7 +378,7 @@ def test_config_uses_yaml_inheritance_and_isolates_every_backend(tmp_path):
     two = evaluator._isolated_config(actual, "20260101T000000Z-" + "b" * 32)
     assert actual.rag_knowledge_base_paths == [str(tmp_path / "source")]
     assert actual.rag_chunk_size == expected.rag_chunk_size == 900
-    assert actual.rag_top_k == 7 and actual.rag_query_rewrite_enabled is False
+    assert actual.rag_top_k == 7 and actual.rag_authority_rerank_enabled is False
     assert isolated.rag_milvus_uri == actual.rag_milvus_uri
     assert isolated.rag_vectorstore_path != actual.rag_vectorstore_path
     assert isolated.rag_collection_name != two.rag_collection_name
@@ -418,7 +431,7 @@ def fingerprint(tmp_path, monkeypatch):
         "top_k": 4,
         "timing_protocol": "fresh_index_include_first_query",
     }
-    options = {"rag_query_rewrite_enabled": True}
+    options = {"rag_enabled": True}
 
     def current():
         return build_fingerprint(
@@ -545,10 +558,6 @@ def test_comparison_before_and_after_and_history_preserve_earlier_records(
     incompatible["components"]["scoring"] = "new method"
     with pytest.raises(ValueError, match="Incompatible"):
         compare_records(old, incompatible)
-    pipeline_rewrite = deepcopy(new)
-    pipeline_rewrite["tool_options"]["rag_query_rewrite_enabled"] = False
-    with pytest.raises(ValueError, match="tool scope"):
-        compare_records(old, pipeline_rewrite)
     partial = deepcopy(new)
     partial["scope"]["question_ids"].append("D999")
     with pytest.raises(ValueError, match="complete"):
@@ -564,21 +573,16 @@ def test_comparison_before_and_after_and_history_preserve_earlier_records(
     assert old_file.stem in table and new_file.stem in table
 
 
-def test_tool_scope_routes_through_production_rewrite(monkeypatch, catalog):
+def test_tool_scope_passes_the_original_query_to_the_pipeline(monkeypatch, catalog):
     seen = []
 
-    def rewrite(query, **kwargs):
-        assert kwargs["enabled"] is True
-        return f"{query} rewritten"
-
     class Pipeline:
-        def query(self, query, *, original_query):
-            seen.append((query, original_query))
+        def query(self, query):
+            seen.append(query)
             return build_answer_ready_context(
-                original_query, [chunk(catalog, "gold", "事实", **HEADING)]
+                query, [chunk(catalog, "gold", "事实", **HEADING)]
             )
 
-    monkeypatch.setattr(rag_tool, "maybe_rewrite_query_with_model", rewrite)
     monkeypatch.setattr(
         rag_tool, "get_or_create_rag_pipeline", lambda config: Pipeline()
     )
@@ -586,12 +590,11 @@ def test_tool_scope_routes_through_production_rewrite(monkeypatch, catalog):
         "configurable": {
             "rag_enabled": True,
             "retrieval_mode": "hybrid",
-            "rag_query_rewrite_enabled": True,
             "rag_knowledge_base_paths": ["source"],
         },
     }
     structured = asyncio.run(evaluator.search_rag_context("问题", config=config))
     wrapped = asyncio.run(rag_tool._rag_search("问题", config=config))
-    assert seen == [("问题 rewritten", "问题"), ("问题 rewritten", "问题")]
+    assert seen == ["问题", "问题"]
     assert wrapped == structured.context
     assert structured.matched_chunks[0].chunk.content == "事实"

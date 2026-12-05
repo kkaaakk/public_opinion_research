@@ -34,14 +34,12 @@ SDK 工具只公开 `query: str`。`rag_search_tool` 从 `ToolContext` 读取配
 - 读取运行时 `Configuration`。
 - 检查 `rag_enabled` 与本地数据源配置。
 - 把全局配置转换成 `RAGPipelineConfig`。
-- 解析当前 `conversation_id` 与 `user_id`，用于 MySQL memory 范围过滤。
-- 可选调用 query rewrite，把用户问题改写成更适合向量检索和 BM25 的查询。
-- 调用 `RAGPipeline.query()`。
-- 返回带 SOURCE、CHUNK ID、METADATA、EXCERPT 和 Sources 列表的纯文本上下文。
+- 把原查询直接交给 `RAGPipeline.query()`。
+- 返回合并后的文档原文及 SOURCE、分块 ID、页码、行号和其他可用定位信息。
 
-ToolExecutor 用完整返回判断证据和保存原文。SDK 配对其模型可见结果，包含全文或预览及原文引用。
+ToolExecutor 检查有效命中，保存原文与引用，并在首次工具结果中交付可见证据。空搜索不生成证据引用，极端长度标记截断。
 
-失败时不会抛出到 agent loop，而是返回：
+检索后端异常由共享工具执行器记录失败并返回错误信息。
 
 ```text
 Local RAG search failed: ...
@@ -57,12 +55,13 @@ Local RAG search failed: ...
 
 职责：
 
-- 用 Tavily 执行多个 web query。
-- 按 URL 去重。
-- 对 raw content 调用 summarization model 生成摘要。
-- 返回包含 SOURCE、URL、SUMMARY 的文本。
+- 至多执行 4 个不同查询，每个默认取 4 条，可通过工具参数调整为 1–5 条，合并后至多交付 8 个来源。
+- 按规范化 URL 和重复正文去重，清理 HTML 导航、广告容器等标记。
+- 返回来源链接、可用的标题、发布时间和作者，以及清理后的原文或 Tavily 原始搜索摘录。单来源正文至多 6,000 字符，整次文本至多 24,000 字符。
 
 在 `search_api=tavily` 且 retrieval mode 允许 web search 时，装配为名为 `web_search` 的工具。
+
+Apify 专项采集由 `social-research` 显式开启。Actor 的结果回执保留运行、状态和数据集定位信息。数据集读取保留帖子、评论、来源、发布时间、作者和互动量，清理重复字段、运行参数及重复记录。在声明允许时，单次 `get-dataset-items` 请求最多读取 12 项。企业 MCP 只折叠与结构化内容相同的文本副本。
 
 ### 2.3 Native Web Search
 
@@ -204,7 +203,7 @@ Harness 在退出时关闭新准入，使用 `finish_owned` 保护有界等待�
 
 ## 7. 业务工具与搜索准入
 
-BudgetManager 在事务内依次锁定 Run 请求和预算行。已准入的业务调用消耗一次工具额度，可信工具名或目录声明标识的搜索同时消耗一次搜索额度。失败和取消保留已扣次数，结算只更新明细状态。内部查询仍校验权限并写明细，适用每次 Agent 调用的内部工具数量上限。Manager 的专业 Agent Tool 由 `por.manager_tool` 跟踪，子 Agent 发起的实际模型和工具调用正常计费。网页摘要走统一模型准入。
+BudgetManager 在事务内依次锁定 Run 请求和预算行。已准入的业务调用消耗一次工具额度，可信工具名或目录声明标识的搜索同时消耗一次搜索额度。失败和取消保留已扣次数，结算只更新明细状态。短时账本写入故障在现有恢复窗口内重试同一调用回执。内部查询仍校验权限并写明细，适用每次 Agent 调用的内部工具数量上限。Manager 的专业 Agent Tool 由 `por.manager_tool` 跟踪，子 Agent 发起的实际模型和工具调用正常计费。独立报告生成沿用统一模型准入。成功工具的 SDK 事件记录 `output_chars`。
 
 ## 8. 工具提示词
 

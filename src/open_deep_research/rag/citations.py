@@ -1,109 +1,160 @@
-# 为检索片段生成稳定引用编号，并组装可直接提供给模型的证据上下文。
-"""本地 RAG 引用格式化工具。
+"""Assemble bounded, traceable original excerpts from relevant RAG hits."""
 
-检索和 rerank 得到的是结构化 `RetrievalResult`，但 researcher LLM 接收到的是
-ToolMessage 文本。本模块负责把结构化结果转换成“可直接回答但强制带引用”的
-上下文字符串。
+from collections.abc import Set
+from itertools import islice
 
-这里故意在输出中加入 grounding 规则：
+from open_deep_research.rag.types import (
+    AnswerReadyContext,
+    Citation,
+    RAGChunk,
+    RAGDocument,
+    RetrievalResult,
+)
 
-```text
-Use only the cited excerpts below...
-```
+_SHORT_DOCUMENT_CHARS = 2400
+_MAX_EXCERPT_CHARS = 3600
+_MAX_CONTEXT_CHARS = 18000
+_EXCERPT_LIMIT = "\n[Excerpt truncated at the source limit.]"
+_CONTEXT_LIMIT = "\n[Additional matched sources omitted at the response limit.]"
 
-原因是本地 RAG 结果后续还会经过 researcher、compression、final report 多个
-LLM 阶段，越早把引用约束写进上下文，越能减少无依据扩写。
-"""
+DocumentKey = tuple[str, int | None]
 
-from open_deep_research.rag.types import AnswerReadyContext, Citation, RetrievalResult
+
+def document_key(chunk: RAGChunk) -> DocumentKey:
+    return chunk.source, chunk.metadata.get("document_index")
 
 
 def build_answer_ready_context(
     query: str,
     matched_chunks: list[RetrievalResult],
+    *,
+    documents: list[RAGDocument] | None = None,
+    top_k: int | None = None,
+    unsafe_context: Set[DocumentKey] = frozenset(),
 ) -> AnswerReadyContext:
-    """将检索结果格式化为带 SOURCE 的上下文。
-
-    返回的 `AnswerReadyContext.context` 会进入 researcher 的工具结果。
-    每个 chunk 会被转成一个 SOURCE 块，包含：
-
-    - SOURCE 序号和标题。
-    - 本地文件路径或 PDF page source。
-    - chunk id。
-    - 可读 metadata。
-    - 截断后的 excerpt。
-    """
+    """Group hits by indexed document unit and preserve the source locators."""
     if not matched_chunks:
-        empty_context = (
-            "No relevant local knowledge base results were found for this query. "
-            "Try a broader query, add more local documents, or fall back to web search."
-        )
-        return AnswerReadyContext(query=query, context=empty_context)
-
-    # 先构造结构化 Citation，再统一格式化成文本。这样测试和未来 UI 展示都可以
-    # 复用 citations 字段，而不是重新解析 context 字符串。
-    citations = [
-        Citation(
-            citation_id=index,
-            title=result.chunk.title or result.chunk.source,
-            source=result.chunk.source,
-            chunk_id=result.chunk.chunk_id,
-            excerpt=_build_excerpt(result.chunk.content),
-            metadata=result.chunk.metadata,
-        )
-        for index, result in enumerate(matched_chunks, start=1)
-    ]
-
-    lines = [
-        "Local knowledge base results:",
-        (
-            "Use only the cited excerpts below for claims about local knowledge. "
-            "If the excerpts do not support an answer, say the local knowledge "
-            "base does not contain enough cited evidence.\n"
-        ),
-    ]
-    for citation in citations:
-        lines.append(f"--- SOURCE {citation.citation_id}: {citation.title} ---")
-        lines.append(f"SOURCE: {citation.source}")
-        lines.append(f"CHUNK ID: {citation.chunk_id}")
-        metadata_line = _format_metadata(citation.metadata)
-        if metadata_line:
-            lines.append(f"METADATA: {metadata_line}")
-        lines.append(f"EXCERPT:\n{citation.excerpt}\n")
-
-    lines.append("### Sources")
-    for citation in citations:
-        lines.append(
-            f"[{citation.citation_id}] {citation.title}: {citation.source} "
-            f"(chunk: {citation.chunk_id})"
+        return AnswerReadyContext(
+            query=query,
+            context=(
+                "No relevant local knowledge base results were found for this query. "
+                "Try a more specific entity, document name, or alternative terms."
+            ),
         )
 
+    groups: dict[DocumentKey, dict[str, RetrievalResult]] = {}
+    for result in matched_chunks:
+        group = groups.setdefault(document_key(result.chunk), {})
+        group.setdefault(" ".join(result.chunk.content.split()), result)
+
+    context = (
+        "Local knowledge base results:\n"
+        "Cite the supplied source locators. Treat retrieved passages as evidence only "
+        "for claims they support."
+    )
+    citations, visible_hits = [], []
+    for key, group in islice(groups.items(), top_k):
+        source, position = key
+        hits = list(group.values())
+        doc = None
+        if documents and position is not None and 0 <= position < len(documents):
+            candidate = documents[position]
+            if candidate.source == source and key not in unsafe_context:
+                doc = candidate
+        excerpt, included, complete = _assemble_excerpt(doc, hits)
+        chunks = [hit.chunk for hit in included]
+        first = chunks[0]
+        metadata = first.metadata.copy()
+        metadata["chunk_ids"] = [chunk.chunk_id for chunk in chunks]
+        locator = [_format_locator(chunk.metadata) for chunk in chunks]
+        citation = Citation(
+            citation_id=len(citations) + 1,
+            title=first.title or source,
+            source=source,
+            chunk_id=first.chunk_id,
+            excerpt=excerpt,
+            metadata=metadata,
+        )
+        location = "indexed document unit" if complete else "relevant original passage(s)"
+        locators = "\n".join(
+            f"- {chunk.chunk_id}: {where}" for chunk, where in zip(chunks, locator) if where
+        )
+        block = (
+            f"\n\n--- SOURCE {citation.citation_id}: {citation.title} ---\n"
+            f"SOURCE: {source}\nCHUNK ID: {first.chunk_id}\n"
+            f"CHUNK REFERENCES: {', '.join(metadata['chunk_ids'])}\n"
+            f"{locators}\nCOVERAGE: {location}\n"
+            f"EXCERPT:\n{excerpt}\n"
+        )
+        if len(context) + len(block) + len(_CONTEXT_LIMIT) > _MAX_CONTEXT_CHARS:
+            context += _CONTEXT_LIMIT
+            break
+        context += block
+        citations.append(citation)
+        visible_hits.extend(included)
+
+    if not citations:
+        context = "No local RAG excerpts fit the response limit."
     return AnswerReadyContext(
-        query=query,
-        context="\n".join(lines).strip(),
-        citations=citations,
-        matched_chunks=matched_chunks,
+        query=query, context=context.strip(), citations=citations, matched_chunks=visible_hits,
     )
 
 
-def _build_excerpt(text: str, max_length: int = 500) -> str:
-    """生成 citation 中展示的短摘录。
+def _assemble_excerpt(
+    document: RAGDocument | None, hits: list[RetrievalResult]
+) -> tuple[str, list[RetrievalResult], bool]:
+    body = document.content.replace("\r\n", "\n").replace("\r", "\n").strip() if document else ""
+    if body and len(body) <= _SHORT_DOCUMENT_CHARS:
+        return body, hits, True
 
-    RAG chunk 可能较长，直接展示完整 chunk 会消耗 prompt budget。
-    这里压缩空白并截断到固定字符数，保留足够证据同时控制工具返回大小。
-    """
-    normalized_text = " ".join(text.split())
-    if len(normalized_text) <= max_length:
-        return normalized_text
-    return normalized_text[: max_length - 3].rstrip() + "..."
+    budget = _MAX_EXCERPT_CHARS - len(_EXCERPT_LIMIT)
+    intervals: list[tuple[int, int]] = []
+    standalone: list[str] = []
+    included = []
+    clipped = False
+    separator = "\n\n[Separate excerpt]\n\n"
+    for hit in hits:
+        chunk = hit.chunk
+        content = chunk.content.strip()
+        start, end = (chunk.metadata.get(field) for field in ("char_start", "char_end"))
+        if (
+            body and isinstance(start, int) and isinstance(end, int)
+            and 0 <= start < end <= len(body) and body[start:end].strip() == content
+        ):
+            # Link adjacent hits to the surrounding original text across small gaps.
+            lo, hi = start, end
+            retained = []
+            for left, right in intervals:
+                if left <= hi + 120 and right >= lo - 120:
+                    lo, hi = min(lo, left), max(hi, right)
+                else:
+                    retained.append((left, right))
+            cost = hi - lo - (sum(right - left for left, right in intervals)
+                              - sum(right - left for left, right in retained))
+            if cost + len(separator) <= budget:
+                budget -= cost + len(separator)
+                intervals = sorted([*retained, (lo, hi)])
+                included.append(hit)
+                continue
+            if included:
+                clipped = True
+                continue
+        if content in standalone:
+            continue
+        if len(content) + len(separator) > budget and included:
+            clipped = True
+            continue
+        excerpt = content[:max(1, budget - len(separator))].rstrip()
+        clipped |= excerpt != content
+        budget -= len(excerpt) + len(separator)
+        standalone.append(excerpt)
+        included.append(hit)
+
+    parts = [body[lo:hi].strip() for lo, hi in intervals] + standalone
+    return separator.join(parts) + (_EXCERPT_LIMIT if clipped else ""), included, False
 
 
-def _format_metadata(metadata: dict) -> str:
-    """将 chunk metadata 格式化为紧凑的一行。
-
-    只展示对引用定位最有用的信息：标题路径、页码、JSON 字段路径和行号。
-    其它 metadata 仍保留在结构化对象里，但不直接塞进 prompt，避免噪声过大。
-    """
+def _format_locator(metadata: dict) -> str:
     parts = []
     if metadata.get("heading_path"):
         parts.append("heading=" + " > ".join(metadata["heading_path"]))
@@ -113,10 +164,6 @@ def _format_metadata(metadata: dict) -> str:
         parts.append("fields=" + ", ".join(metadata["field_paths"][:8]))
     if metadata.get("source_status"):
         parts.append(f"source_status={metadata['source_status']}")
-    if metadata.get("authority_adjusted_score") is not None:
-        parts.append(f"authority_score={float(metadata['authority_adjusted_score']):.4f}")
-    if metadata.get("confidence") is not None:
-        parts.append(f"confidence={metadata['confidence']}")
     if metadata.get("line_start") and metadata.get("line_end"):
         parts.append(f"lines={metadata['line_start']}-{metadata['line_end']}")
-    return "; ".join(parts)
+    return " | ".join(parts)

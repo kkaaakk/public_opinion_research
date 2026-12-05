@@ -58,7 +58,8 @@ def test_formal_and_smoke_configs_share_one_schema_and_all_fields():
         "section_writer_model",
         "section_writer_model_max_tokens",
     } & Configuration.model_fields.keys()
-    assert smoke.enabled_plugins == []
+    assert formal.enabled_plugins == smoke.enabled_plugins == []
+    assert formal.search_api.value == smoke.search_api.value == "tavily"
     assert smoke.enabled_business_agents == [
         "public_signal",
     ]
@@ -141,10 +142,7 @@ def test_model_routing_has_distinct_tasks():
     assert "compression_model" not in summary
     assert summary["require_approval"] is True
     assert summary["final_report_model"] == "deepseek:deepseek-flash"
-    assert summary["summarization_model"].startswith("volcengine:")
-    assert summary["rag_query_rewrite_model"].startswith("volcengine:")
     assert summary["rolling_compaction_model"].startswith("volcengine:")
-    assert summary["research_model"] != summary["summarization_model"]
     assert summary["rag_vision_model"].startswith("volcengine:")
 
 
@@ -440,7 +438,7 @@ def test_preflight_reports_missing_credentials_and_conflicts(tmp_path, monkeypat
     messages = "\n".join(check.detail for check in report.errors)
     assert "TAVILY_API_KEY" in messages
     assert "DEEPSEEK_API_KEY" in messages
-    assert "APIFY_TOKEN" in messages
+    assert "APIFY_TOKEN" not in messages
 
     no_rag = _temp_config(
         tmp_path,

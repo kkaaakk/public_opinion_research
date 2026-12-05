@@ -53,14 +53,16 @@ def _chat_text(request, *, content, finish="stop"):
 
 def test_deepseek_chat_native_agent_tool_and_final_output_wire_contract(monkeypatch):
     from open_deep_research.runtime.sdk_runtime import MeteredModel
-    from open_deep_research.state import ManagerResult
-    from open_deep_research.workflow.manager import ReportAssignment
+    from open_deep_research.workflow.manager import ResearchAssignment
 
     model_ref = "deepseek:deepseek-flash"
     requests = []
     review = {
-        "research_complete": True,
         "confirmed_findings": ["Cited date"],
+        "question_conclusions": ["The date was cited."],
+        "key_evidence": ["Official notice"],
+        "risks": [],
+        "recommendations": [],
         "unresolved_claims": [],
         "conflicts": [],
         "research_gaps": [],
@@ -74,25 +76,24 @@ def test_deepseek_chat_native_agent_tool_and_final_output_wire_contract(monkeypa
         if len(requests) == 1:
             assert body["response_format"] == {"type": "json_object"}
             [function] = [tool["function"] for tool in body["tools"]]
-            assert function["strict"] is False and function["name"] == "report_agent"
+            assert function["strict"] is False and function["name"] == "public_signal"
             schema = function["parameters"]
-            assert "review" in schema["properties"]
-            assert set(schema["$defs"]["ResearchReview"]["properties"]) == set(review)
+            assert list(schema["properties"]) == ["task"]
             reply = _chat_text(request, content=None, finish="tool_calls")
             reply["choices"][0]["message"].update(
                 reasoning_content="Synthetic reasoning fixture.",
                 tool_calls=[{
-                    "id": "call-report",
+                    "id": "call-research",
                     "type": "function",
                     "function": {
-                        "name": "report_agent",
-                        "arguments": json.dumps({"review": review, "feedback": None}),
+                        "name": "public_signal",
+                        "arguments": json.dumps({"task": "Check the public notice"}),
                     },
                 }],
             )
         elif len(requests) == 2:
             assert not body.get("tools") and not body.get("response_format")
-            assert "Cited date" in json.dumps(body["messages"])
+            assert "Check the public notice" in json.dumps(body["messages"])
             reply = _chat_text(request, content=markdown)
         else:
             assert len(requests) == 3 and body["response_format"] == {"type": "json_object"}
@@ -100,10 +101,10 @@ def test_deepseek_chat_native_agent_tool_and_final_output_wire_contract(monkeypa
                 item.get("reasoning_content") == "Synthetic reasoning fixture."
                 for item in body["messages"]
             )
-            assert {"role": "tool", "tool_call_id": "call-report", "content": markdown} in body["messages"]
+            assert {"role": "tool", "tool_call_id": "call-research", "content": markdown} in body["messages"]
             reply = _chat_text(
                 request,
-                content=json.dumps({"approved": True, "report_id": "candidate", "reason": "Reviewed"}),
+                content=json.dumps(review),
             )
         return httpx2.Response(200, json=reply)
 
@@ -112,13 +113,13 @@ def test_deepseek_chat_native_agent_tool_and_final_output_wire_contract(monkeypa
     async def scenario():
         async with sdk_models.sdk_model(model_ref) as provider:
             model = MeteredModel(provider, model_ref)
-            report = Agent(name="report_agent", model=model, instructions="Write Markdown.")
+            specialist = Agent(name="public_signal", model=model, instructions="Collect public evidence.")
             agent = Agent(
                 name="manager",
                 model=model,
-                output_type=ManagerResult,
-                tools=[report.as_tool(
-                    "report_agent", "Draft a report", parameters=ReportAssignment, max_turns=1
+                output_type=ResearchReview,
+                tools=[specialist.as_tool(
+                    "public_signal", "Collect evidence", parameters=ResearchAssignment, max_turns=1
                 )],
             )
             return await Runner.run(
@@ -127,7 +128,7 @@ def test_deepseek_chat_native_agent_tool_and_final_output_wire_contract(monkeypa
             )
 
     result = asyncio.run(scenario())
-    assert result.final_output == ManagerResult(approved=True, report_id="candidate", reason="Reviewed")
+    assert result.final_output == ResearchReview.model_validate(review)
 
 
 def test_openai_plan_and_review_validate_and_bill_each_structured_attempt(monkeypatch, budget_db):
@@ -137,8 +138,11 @@ def test_openai_plan_and_review_validate_and_bill_each_structured_attempt(monkey
             {"action": "ready", "questions": [], "brief_md": "not Markdown"},
             {"action": "ready", "questions": [], "brief_md": brief},
             {
-                "research_complete": False,
                 "confirmed_findings": [],
+                "question_conclusions": ["Unverified."],
+                "key_evidence": [],
+                "risks": [],
+                "recommendations": [],
                 "unresolved_claims": ["Date unknown"],
                 "conflicts": [],
                 "research_gaps": ["Official recall notice"],
