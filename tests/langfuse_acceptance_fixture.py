@@ -185,7 +185,10 @@ def main():
                             assistant_message(
                                 ResearchResult(
                                     report="PRIVATE_RESPONSE_SENTINEL " + role,
-                                    findings=["Verified recall timing"],
+                                    evidence_refs=[
+                                        result["result_ref"] for output in outputs.values()
+                                        if "result_ref" in (result := json.loads(output))
+                                    ],
                                     evidence_gaps=[],
                                 ).model_dump_json()
                             )

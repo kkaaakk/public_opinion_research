@@ -1,26 +1,24 @@
+"""The executor preserves useful and empty tool results and surfaces failures."""
+
 import pytest
 
-from open_deep_research.runtime.tool_executor import _has_evidence
+from open_deep_research.runtime.tool_executor import _result_text, _ToolRejected
 
 
-@pytest.mark.parametrize(
-    "tool,domain,observation,expected",
-    [
-        ("get-actor-run", "social_media", '{"status":"SUCCEEDED"}', False),
-        ("get-dataset-items", "social_media", "[]", False),
-        ("get-dataset-items", "social_media", '[{"text":"A cited post"}]', True),
-        ("get-dataset-items", "social_media", '{"structured_content":{"items":[]}}', False),
-        ("apify__get-dataset-items", "social_media", '{"structured_content":{"items":[{"text":"A cited post"}]}}', True),
-        ("find-tools", "enterprise_information", '{"tools":["fetch"]}', False),
-        ("get-company", "enterprise_information", '{"structured_content":{"name":"Verified company"}}', True),
-        ("get-company", "enterprise_information", '{"structured_content":{"error":"quota exceeded"}}', False),
-        ("web_search", "web_search", '{"result_ref":"TOOL_fixture","preview":"Truncated"}', False),
-        ("rag_search", "rag", "No relevant local knowledge was found.", False),
-        ("rag_search", "rag", "[SOURCE: internal.md] Known policy.", True),
-        ("load_skill", "core", "Use this reference.", False),
-        ("web_search", "web_search", "No valid search results", False),
-        ("web_search", "web_search", "Source https://example.test/report", True),
-    ],
-)
-def test_evidence_status_depends_on_actual_tool_observations(tool, domain, observation, expected):
-    assert _has_evidence(tool, domain, observation) is expected
+@pytest.mark.parametrize(("tool", "observation"), [
+    ("get-dataset-items", "[]"),
+    ("rag_search", "No relevant local knowledge was found."),
+    ("load_skill", "Use this reference."),
+    ("web_search", "Source https://example.test/report"),
+])
+def test_successful_tool_output_is_available_for_the_agent_to_assess(tool, observation):
+    assert _result_text(tool, observation) == observation
+
+
+@pytest.mark.parametrize(("tool", "error"), [
+    ("get-company", '{"isError":true,"message":"quota exceeded"}'),
+    ("rag_search", "Local RAG search failed: service unavailable."),
+])
+def test_tool_failures_are_distinct_from_missing_evidence(tool, error):
+    with pytest.raises(_ToolRejected):
+        _result_text(tool, error)

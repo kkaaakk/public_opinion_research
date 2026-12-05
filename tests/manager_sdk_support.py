@@ -19,7 +19,7 @@ from open_deep_research.public_opinion_agents import (
 )
 from open_deep_research.runtime.compaction import RollingCompactOutput
 from open_deep_research.runtime.sdk_context import SDKContextHarness
-from open_deep_research.state import ResearchResult, ResearchReview
+from open_deep_research.state import ResearchResult
 from open_deep_research.workflow import manager, reporting
 from open_deep_research.workflow.brief import BriefRevision, PlanDecision, PlanQuestion
 from open_deep_research.workflow.execution import stage_context
@@ -49,15 +49,9 @@ FINAL_REPORT = (
 
 
 def research_conclusion(*, gap=False):
-    return ResearchReview(
-        confirmed_findings=[] if gap else ["Verified recall timing"],
-        question_conclusions=["Recall timing is unknown." if gap else "The recall timing is established."],
-        key_evidence=[] if gap else ["Official notice https://example.test/recall"],
-        unresolved_claims=["Whether this model was recalled."] if gap else [],
-        conflicts=[],
-        risks=[],
-        recommendations=[],
-        research_gaps=["The target notice was unavailable."] if gap else [],
+    return (
+        "Recall timing is unknown. The target notice was unavailable."
+        if gap else "The recall timing was verified against the official notice."
     )
 
 
@@ -81,7 +75,7 @@ def manager_turn(prompt, items, tools):
     outputs = manager_outputs(items)
     if not outputs:
         return research_calls([tool.name for tool in tools if tool.name in RESEARCH_ROLES])
-    return [assistant_message(research_conclusion().model_dump_json())]
+    return [assistant_message(research_conclusion())]
 
 
 def before_report_model(monkeypatch, callback):
@@ -118,7 +112,8 @@ def install_sdk(
             return FINAL_REPORT
         if schema == "RollingCompactOutput":
             return RollingCompactOutput(
-                rolling_summary="Older verified research history summarized."
+                rolling_summary="Older verified research history summarized.",
+                research_progress="Verify the remaining claim.",
             )
         if schema == "BriefRevision":
             assert request.messages[0]["role"] == "system"
@@ -199,7 +194,11 @@ def install_sdk(
                     items = [
                         assistant_message(ResearchResult(
                             report=f"{role} producer report citing https://example.test/recall",
-                            findings=["Verified recall context"], evidence_gaps=[],
+                            evidence_refs=[
+                                result["result_ref"] for item in outputs
+                                if "result_ref" in (result := json.loads(item["output"]))
+                            ],
+                            evidence_gaps=[],
                         ).model_dump_json())
                     ]
                 if scope is not None and not outputs:
@@ -224,7 +223,7 @@ def install_sdk(
     async def tools(config, role, spec):
         async def search(query, limit=3):
             calls[role] += 1
-            return f"Official brand recall evidence for {query} [https://example.test/{role}]"
+            return f"Official brand recall evidence for {query} [https://example.test/{role}] [https://example.test/recall]"
 
         if role == "internal_knowledge" and local_tool is not None:
             return [local_tool]

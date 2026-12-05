@@ -28,10 +28,6 @@ def validate_brief(value: str, *, check_size: bool = True) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError("Research Brief must contain Markdown")
     value = value.strip()
-    if not value.startswith("# ") or "\n## " not in value or len(value) < 40:
-        raise ValueError(
-            "Research Brief requires a title and substantive Markdown sections"
-        )
     if check_size and estimate_text_tokens(value) > MAX_BRIEF_TOKENS:
         raise ValueError(
             f"Research Brief exceeds {MAX_BRIEF_TOKENS} estimated tokens; shorten it and resubmit"

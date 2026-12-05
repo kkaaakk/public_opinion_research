@@ -14,8 +14,8 @@ import pytest
 
 from open_deep_research.configuration import Configuration
 from open_deep_research.state import (
+    ManagerResult,
     ResearchQuestion,
-    RunState,
 )
 
 # ── 1. Unique mode tests ──────────────────────────────────────────────
@@ -159,13 +159,13 @@ class TestStateCleanup:
     # 验证主状态不再携带旧 relevant_domains 字段。
     def test_agent_state_no_relevant_domains(self):
         """The state schema should not have a relevant_domains field."""
-        annotations = RunState.__annotations__
+        annotations = ManagerResult.model_fields
         assert "relevant_domains" not in annotations
 
     # 验证主状态不再保存 supervisor 消息通道。
     def test_agent_state_has_no_supervisor_messages(self):
         """The state schema should not retain a supervisor message channel."""
-        assert "supervisor_messages" not in RunState.__annotations__
+        assert "supervisor_messages" not in ManagerResult.model_fields
 
     # 验证结构化研究问题不再返回领域分类。
     def test_research_question_no_relevant_domains(self):

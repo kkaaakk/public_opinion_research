@@ -1,4 +1,4 @@
-"""The report receives exactly the committed research needed for delivery."""
+"""The report uses committed research, bounded evidence and metered text generation."""
 
 import asyncio
 
@@ -10,101 +10,71 @@ from open_deep_research.budget import BudgetExceeded
 from open_deep_research.configuration import Configuration
 from open_deep_research.llm.errors import ModelInvocationError
 from open_deep_research.llm.generation import ModelOutputError
-from open_deep_research.runtime.agent_memory import tool_result_reference
-from open_deep_research.state import (
-    ApprovedBrief,
-    ResearchArtifact,
-    ResearchResult,
-    ResearchReview,
-    ReviewedResearch,
+from open_deep_research.runtime.agent_memory import (
+    research_result_reference,
+    tool_result_reference,
 )
+from open_deep_research.state import ApprovedBrief, ManagerResult
 from open_deep_research.workflow import reporting
 from open_deep_research.workflow.execution import (
     ExecutionControlError,
     RunCancellationRequested,
 )
 from open_deep_research.workflow.reporting import (
-    _load_research,
     generate_report,
+    mark_unverified_citations,
     report_input,
-    validate_report,
 )
 
 BRIEF = ApprovedBrief("# Approved scope\nResearch the recall date.", "brief")
-ARTIFACT = ResearchArtifact(
-    id="RESEARCH_11111111111111111111", role="public_signal", task="Read the recall notice",
-    evidence_collected=True, tool_refs=[],
-    result=ResearchResult(
-        report="The recall date is 29 November. https://example.test/notice",
-        findings=["29 November"], evidence_gaps=[],
-    ),
-)
-REVIEW = ReviewedResearch(
-    research_version="EVIDENCE_fixture",
-    conclusion=ResearchReview(
-        confirmed_findings=["Recall date"], question_conclusions=["Date: 29 November"],
-        key_evidence=["https://example.test/notice"], unresolved_claims=[], conflicts=[],
-        risks=[], recommendations=[], research_gaps=["Reach is unknown."],
-    ),
-)
+ROLE = "public_signal"
+URL = "https://example.test/notice"
+RAW = {"invocation_id": "specialist", "tool_name": "web_search", "call_id": "lookup", "output": "Original URL: " + URL}
+TOOL_REF = tool_result_reference("run", ROLE, RAW)
+ARTIFACT = {
+    "invocation_id": "manager",
+    "call_id": "assignment",
+    "result": {
+        "report": f"The recall date is 29 November. {URL}",
+        "evidence_refs": [TOOL_REF],
+        "evidence_gaps": ["Reach is unknown."],
+    },
+    "evidence_sources": {TOOL_REF: ROLE},
+}
+REF = research_result_reference("run", ROLE, ARTIFACT)
+RESEARCH = ManagerResult(conclusion="The recall date is 29 November. Reach is unknown.", research_refs=[REF])
 REPORT_CONFIG = {"configurable": {"final_report_model": "openai:fixture"}}
-VALID_REPORT = (
-    "# Recall report\n\n## Findings\nDate verified by https://example.test/notice."
-    "\n\n## Limitations\nReach is unknown."
-)
+VALID_REPORT = f"Date verified by {URL}. Reach is unknown."
 
 
 @pytest.fixture
 def report_checkpoint(monkeypatch):
     async def load(run_id, role, ref):
-        assert (run_id, role, ref) == ("run", ARTIFACT.role, ARTIFACT.id)
-        return ARTIFACT.model_dump(mode="json")
+        assert run_id == "run"
+        return {(ROLE, REF): ARTIFACT, (ROLE, TOOL_REF): RAW}.get((role, ref))
 
     monkeypatch.setattr(reporting, "load_memory", load)
-    return {
-        "review": REVIEW.model_dump(mode="json"),
-        "artifacts": [{"id": ARTIFACT.id, "role": ARTIFACT.role}],
-    }
+    return RESEARCH
 
 
-@pytest.mark.parametrize(("first", "instruction"), [
-    pytest.param("   ", "complete report as nonempty Markdown", id="empty"),
-    pytest.param("Plain prose", "substantive text under at least two headings", id="markdown"),
-    pytest.param(VALID_REPORT.replace(" by https://example.test/notice", ""),
-                 "Cite the exact URLs or evidence reference IDs", id="missing-citation"),
-    pytest.param(VALID_REPORT.replace("example.test", "unverified.test"),
-                 "Remove unsupported references", id="invalid-citation"),
-])
-def test_report_repairs_recoverable_output_with_a_second_model_call(
-    monkeypatch, report_checkpoint, first, instruction,
-):
-    requests = install_sequence(monkeypatch, Reply(first), Reply(VALID_REPORT))
-    with observe_model_usage() as usage:
-        result = asyncio.run(generate_report("run", BRIEF, report_checkpoint, REPORT_CONFIG))
-    assert result == VALID_REPORT
-    assert len(requests) == usage["model_calls"] == 2
-    assert "Corrections for this attempt" not in requests[0].prompt
-    assert instruction in requests[1].prompt
-    assert all("2000–4000" in request.prompt and not request.tools for request in requests)
-
-
-def test_only_truncation_shortens_the_report_within_the_shared_attempt_limit(monkeypatch, report_checkpoint):
+def test_empty_report_retries_and_truncation_shortens_the_shared_attempt_limit(monkeypatch, report_checkpoint):
     requests = install_sequence(
-        monkeypatch, Reply(""), Reply("Partial report", status="length"), Reply(VALID_REPORT),
+        monkeypatch, Reply("   "), Reply("Partial report", status="length"), Reply(VALID_REPORT),
     )
-    assert asyncio.run(generate_report("run", BRIEF, report_checkpoint, REPORT_CONFIG)) == VALID_REPORT
-    assert len(requests) == 3
-    assert "2000–4000" in requests[0].prompt and "2000–4000" in requests[1].prompt
-    assert "1200–2000" in requests[2].prompt
-    assert "complete report as nonempty Markdown" in requests[2].prompt
+    with observe_model_usage() as usage:
+        report = asyncio.run(generate_report("run", BRIEF, report_checkpoint, REPORT_CONFIG))
+    assert report == VALID_REPORT
+    assert len(requests) == usage["model_calls"] == 3
+    assert requests[0].prompt == requests[1].prompt
+    assert "2000–4000" in requests[1].prompt and "1200–2000" in requests[2].prompt
+    assert all(not request.tools for request in requests)
 
 
-@pytest.mark.parametrize(("first", "expected"), [
-    pytest.param(BudgetExceeded("model_calls"), BudgetExceeded, id="budget"),
-    pytest.param(RunCancellationRequested("Run cancelled"), RunCancellationRequested, id="cancel"),
-    pytest.param(ExecutionControlError("Ownership lost"), ExecutionControlError, id="ownership"),
-    pytest.param(Reply("Filtered report", status="content_filter"), ModelOutputError, id="filter"),
-    pytest.param(RuntimeError("Unknown provider failure"), ModelInvocationError, id="unknown"),
+@pytest.mark.parametrize("first,expected", [
+    (BudgetExceeded("model_calls"), BudgetExceeded),
+    (RunCancellationRequested(), RunCancellationRequested),
+    (ModelInvocationError("PermissionDenied"), ModelInvocationError),
+    (Reply("refused", status="content_filter"), ModelOutputError),
 ])
 def test_report_does_not_retry_terminal_errors(monkeypatch, report_checkpoint, first, expected):
     requests = install_sequence(monkeypatch, first)
@@ -114,94 +84,82 @@ def test_report_does_not_retry_terminal_errors(monkeypatch, report_checkpoint, f
 
 
 def test_unavailable_committed_research_stops_before_any_model_call(monkeypatch, report_checkpoint):
-    async def absent(*args):
+    async def absent(*_args):
         return None
 
     monkeypatch.setattr(reporting, "load_memory", absent)
     requests = install_sequence(monkeypatch)
-    with pytest.raises(ExecutionControlError, match="Committed research artifact"):
+    with pytest.raises(ExecutionControlError, match="Committed research result"):
         asyncio.run(generate_report("run", BRIEF, report_checkpoint, REPORT_CONFIG))
     assert not requests
 
 
 def test_report_input_preserves_brief_conclusion_and_deduplicates_evidence():
-    repeat = ARTIFACT.model_copy(update={"id": "RESEARCH_22222222222222222222"})
-    prompt, output, sources, require_sources = report_input(
-        BRIEF, REVIEW, [ARTIFACT, repeat], {}, Configuration(), "2000–4000",
+    repeat = "RESEARCH_" + "2" * 20
+    prompt, output, sources = report_input(
+        BRIEF, RESEARCH, {REF: ARTIFACT, repeat: ARTIFACT}, {}, Configuration(), "2000–4000",
     )
-    assert BRIEF.markdown in prompt and REVIEW.conclusion.model_dump_json() in prompt
-    assert prompt.count(ARTIFACT.result.report) == 1
-    assert sources == {ARTIFACT.id, repeat.id, "https://example.test/notice"}
-    assert require_sources and output > 0
+    assert BRIEF.markdown in prompt and RESEARCH.conclusion in prompt
+    assert prompt.count(ARTIFACT["result"]["report"]) == 1
+    assert sources == {REF, repeat}
+    assert URL not in sources and output > 0
 
 
-def test_only_accepted_cited_originals_are_loaded(monkeypatch):
-    from open_deep_research.workflow import reporting
-
-    raw = {"invocation_id": "invocation", "tool_name": "web_search", "call_id": "call", "output": "Verbatim original."}
-    ref = tool_result_reference("run", ARTIFACT.role, raw)
-    uncited = "TOOL_" + "a" * 64
-    unaccepted = "TOOL_" + "b" * 64
-    artifact = ARTIFACT.model_copy(update={"tool_refs": [ref, uncited]})
-    review = REVIEW.model_copy(update={
-        "conclusion": REVIEW.conclusion.model_copy(update={"key_evidence": [f"Notice {ref}", f"Unknown {unaccepted}"]})
-    })
-    checkpoint = {
-        "review": review.model_dump(mode="json"),
-        "artifacts": [{"id": artifact.id, "role": artifact.role}],
-    }
+def test_only_authorized_originals_are_loaded(monkeypatch):
+    forged = "TOOL_" + "a" * 64
+    artifact = {**ARTIFACT, "result": {**ARTIFACT["result"], "evidence_refs": [TOOL_REF, forged]}}
+    ref = research_result_reference("run", ROLE, artifact)
+    research = ManagerResult(conclusion=f"Notice {TOOL_REF}. Unverified {forged}", research_refs=[ref])
     calls = []
 
     async def load(run_id, role, identity):
         calls.append((run_id, role, identity))
-        return {artifact.id: artifact.model_dump(mode="json"), ref: raw}[identity]
+        return {ref: artifact, TOOL_REF: RAW}[identity]
 
     monkeypatch.setattr(reporting, "load_memory", load)
-    stored_review, artifacts, extracts = asyncio.run(_load_research("run", checkpoint))
-    assert calls == [("run", ARTIFACT.role, artifact.id), ("run", ARTIFACT.role, ref)]
-    assert stored_review == review and artifacts == [artifact]
-    assert extracts == {ref: "Verbatim original."}
-    prompt, _, sources, _ = report_input(BRIEF, review, artifacts, extracts, Configuration(), "1200–2000")
-    assert raw["output"] in prompt and ref in sources and unaccepted not in sources
+    artifacts, extracts = asyncio.run(reporting._load_research("run", research))
+    assert calls == [("run", ROLE, ref), ("run", ROLE, TOOL_REF)]
+    assert artifacts == {ref: artifact} and extracts == {TOOL_REF: RAW["output"]}
+    prompt, _, sources = report_input(BRIEF, research, artifacts, extracts, Configuration(), "1200–2000")
+    assert RAW["output"] in prompt and {TOOL_REF, URL} <= sources and forged not in sources
 
 
 def test_report_input_caps_long_evidence_without_dropping_brief_or_conclusion():
-    long = ARTIFACT.model_copy(update={"result": ARTIFACT.result.model_copy(update={"report": "Evidence " * 10000})})
+    long = {**ARTIFACT, "result": {**ARTIFACT["result"], "report": "Evidence " * 10000}}
     cfg = Configuration(context_capacity_tokens=6000, final_report_model_max_tokens=3000)
-    prompt, cap, _, _ = report_input(BRIEF, REVIEW, [long], {}, cfg, "2000–4000")
-    assert BRIEF.markdown in prompt and REVIEW.conclusion.model_dump_json() in prompt
-    assert "Evidence excerpt bounded" in prompt and cap == 3000
+    prompt, cap, _ = report_input(BRIEF, RESEARCH, {REF: long}, {}, cfg, "2000–4000")
+    assert BRIEF.markdown in prompt and RESEARCH.conclusion in prompt
+    assert "Excerpt limited" in prompt and cap == 3000
     with pytest.raises(ModelOutputError, match="context window"):
-        report_input(BRIEF, REVIEW, [long], {}, Configuration(context_capacity_tokens=512), "2000–4000")
+        report_input(BRIEF, RESEARCH, {REF: long}, {}, Configuration(context_capacity_tokens=512), "2000–4000")
 
 
-def test_report_validation_checks_known_sources_and_allows_source_free_gaps():
-    body = "# Results\n\n## Conclusion\nUnknown.\n\n## Coverage\nNo official notice."
-    validate_report(body, set())
-    with pytest.raises(ModelOutputError, match="missing a source"):
-        validate_report(body, {"https://example.test/notice"}, require_citation=True)
-    with pytest.raises(ModelOutputError, match="unknown source"):
-        validate_report(body + " See [notice](https://unverified.test/x).", set())
-    with pytest.raises(ModelOutputError, match="closed code fences"):
-        validate_report(body + "\n\x60\x60\x60python\nfragment")
-    validate_report(
-        body + " See [notice](https://example.test/notice).",
-        {"https://example.test/notice"},
-        require_citation=True,
+def test_unknown_citations_are_marked_without_another_model_call(monkeypatch, report_checkpoint):
+    draft = f"已核对[通知]({URL})。另见[传言](https://unverified.test/x) 和 TOOL_invented。"
+    requests = install_sequence(monkeypatch, Reply(draft))
+    result = asyncio.run(generate_report("run", BRIEF, report_checkpoint, REPORT_CONFIG))
+    assert result == f"已核对[通知]({URL})。另见传言（来源未核实） 和 （来源未核实）。"
+    assert len(requests) == 1
+    assert mark_unverified_citations(f"（{URL}）", {URL}) == f"（{URL}）"
+    assert mark_unverified_citations(f"[Notice](<{URL}/(draft)>)", {URL + "/(draft)"}) == f"[Notice](<{URL}/(draft)>)"
+    assert mark_unverified_citations("[Notice][a]\n\n[a]: https://unverified.test/x", {URL}) == (
+        "[Notice][a]\n\n[a]（来源未核实）"
     )
 
 
-def test_context_only_evidence_does_not_force_a_citation_in_a_gap_report():
-    gap = REVIEW.model_copy(update={
-        "conclusion": REVIEW.conclusion.model_copy(update={
-            "confirmed_findings": [],
-            "question_conclusions": ["The target recall date could not be verified."],
-            "key_evidence": [],
-        }),
-    })
-    _, _, supplied, required = report_input(BRIEF, gap, [ARTIFACT], {}, Configuration(), "2000–4000")
-    assert "https://example.test/notice" in supplied and not required
-    validate_report(
-        "# Recall inquiry\n\n## Conclusion\nDate unverified.\n\n## Coverage\nThe notice was unavailable.",
-        supplied, require_citation=required,
-    )
+def test_unavailable_optional_original_is_marked_and_report_delivers(monkeypatch):
+    async def load(_run_id, role, ref):
+        return ARTIFACT if (role, ref) == (ROLE, REF) else None
+
+    monkeypatch.setattr(reporting, "load_memory", load)
+    requests = install_sequence(monkeypatch, Reply(f"Research {REF}. Original {TOOL_REF}."))
+    report = asyncio.run(generate_report("run", BRIEF, RESEARCH, REPORT_CONFIG))
+    assert report == f"Research {REF}. Original （来源未核实）."
+    assert len(requests) == 1
+
+
+def test_gap_report_can_deliver_without_sources_or_headings(monkeypatch):
+    requests = install_sequence(monkeypatch, Reply("No source verified the target recall date."))
+    research = ManagerResult(conclusion="The target notice was unavailable.", research_refs=[])
+    assert asyncio.run(generate_report("run", BRIEF, research, REPORT_CONFIG)) == "No source verified the target recall date."
+    assert len(requests) == 1

@@ -3,17 +3,17 @@
 ## Current architecture and migration boundary
 
 The FastAPI and CLI Run API enqueue `por.run`, `por.events` and `por.lifecycle`.
-`por.run` owns image intake, Plan and native clarification/approval. An approved
+`por.run` owns image intake, metered Brief planning and native clarification/approval. An approved
 Brief enters the Manager Agent via official DBOSRunner 0.3.0. Public Signal and
 Internal Knowledge are native SDK Agent Tools on OpenAI Agents SDK 0.24.0.
-The Manager reviews evidence and returns the native structured research conclusion.
-The root commits the conclusion and evidence references, then generates Markdown in
-a separate metered Step and validates and delivers it. Read [the migration audit](docs/audits/manager-agent-finalization.md),
+The Manager returns text. The Harness adds the successful specialist references to
+`ManagerResult`. The root commits it, then generates and delivers Markdown in
+separate metered and delivery steps. Read [the migration audit](docs/audits/manager-agent-finalization.md),
 [the execution architecture](docs/architecture/agent-loop.md) and
 [deployment](docs/architecture/dbos-deployment.md) before changing those boundaries.
 
-The application version is `por-manager-v10` and SDK Runtime is `sdk-manager-v9`.
-Older journals, including v5 through v9, require their matching release to drain
+The application version is `por-manager-v11` and SDK Runtime is `sdk-manager-v10`.
+Older journals, including v5 through v10, require their matching release to drain
 or recover. Existing historical records remain available through read-only
 projections. The DBOS journal and native status own execution. Lifecycle handles
 terminal confirmation, cancellation and authorized rewind, once per failure
@@ -23,21 +23,20 @@ and physical call receipts.
 
 `@business_tool` declares the SDK FunctionTool and trusted domain.
 `ToolManager` discovers and binds the catalog. `ToolExecutor` owns permission, tool invocation, observation and
-`por.manager_tool`. It uses BudgetManager to admit physical business calls and
-writes valuable or oversized tool results to Run-scoped `agent_memory` before
-returning evidence text or the bounded view of an ordinary large result with its reference.
-DBOS journals the parent result. A committed Manager Tool replays its result.
+`por.manager_tool`. It uses BudgetManager to admit physical calls and saves
+successful tool results and native specialist outputs once in Run-scoped
+`agent_memory`. Memory reads use the existing reference. DBOS journals the
+outcome and reference for the parent tool. A committed tool replays its result.
 An uncommitted tool runs the whole child SDK Runner again and counts each actual
 attempt. The child has independent Context. Apify Actor
 status and dataset reads are normal SDK tools. The single specialist invocation
 is the recovery unit.
 
-RunState carries the approved Brief and evidence by SDK call ID. Each specialist invocation starts a
-fresh native SDK Run. It saves its full artifact in `agent_memory` before the
-parent Step commits. The Manager accepts checked artifacts from committed Steps
-and builds the visibility index for the two paged memory tools. L2 protects readable
-references that would disappear from covered history, summary or research progress.
-The input filter checkpoints changed Manager windows and compaction state in
+The Workflow passes the approved Brief explicitly. Every Agent call owns a fresh
+Harness for tool results, reference grants and compaction. The model input filter
+applies first pages and old-turn masking before L2. L2 protects readable references
+that would disappear from covered history, summary or research progress.
+The input filter checkpoints the Manager's masking cursor and summary state in
 `por.agent_context`. Each model and tool settles its own receipt. A cancellation
 request blocks new calls under the request row lock and lets admitted calls
 return. Harness joins callbacks the SDK may leave running after an exceptional

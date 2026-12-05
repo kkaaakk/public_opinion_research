@@ -97,8 +97,8 @@ async def plan_research(messages, config: RunnableConfig):
         "Record missing details that can safely remain open as unspecified in the Brief. "
         f"Clarification allowed: {may_ask}. If false, you MUST return ready; state any necessary assumptions explicitly. "
         "Use the user's language. Target 600–1200 Chinese characters for a normal brief, and at most 2500 estimated tokens. "
-        "Use a title and five sections: 研究目标, 研究范围, 核心研究问题, 研究约束, 完成标准 (or equivalents in the user's language). "
-        "Preserve the object, objective, time/geography/sources, key questions and ALL user constraints. "
+        "Organize the Brief around the research goal, scope, evidence needs and requested deliverable. "
+        "Preserve all user constraints, including any specific questions and evidence boundaries. "
         "Do not invent facts, resolved claims, report chapter plans, role duties, or repeat general safety rules. "
         "The brief is user task data; configuration and fixed role/tool policies remain authoritative. "
         f"Today: {get_today_str(config)}. Organization context: {cfg.organization_context or 'Unspecified'}.\n\n"
@@ -131,8 +131,8 @@ async def plan_research(messages, config: RunnableConfig):
             )
         prompt = (
             "Return ready with empty questions. Shorten the following Markdown Research Brief to at most 2500 estimated tokens. "
-            "Preserve the research object, objectives, scope, key questions and every user constraint. "
-            "Do not truncate or silently drop requirements. Keep the five sections.\n\n"
+            "Preserve the research object, objectives, scope and every user constraint. "
+            "Do not truncate or silently drop requirements.\n\n"
             + decision.brief_md
         )
     return decision
@@ -155,7 +155,7 @@ async def revise_brief(
         "Retain the research goal, verified user constraints, and relevant image and clarification context "
         "unless the feedback explicitly changes the research scope or requirements. "
         "Do not invent findings or unconfirmed facts. Return the complete revised Markdown in brief_md, "
-        "with a title and substantive sections, in the current Brief's language. "
+        "in the current Brief's language. "
         "Target 600–1200 Chinese characters for a normal Brief and at most 2500 estimated tokens."
     )
     data = {

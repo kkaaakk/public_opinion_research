@@ -1,7 +1,7 @@
 """Reports use the same model allowance and preserve the configured context bound."""
 
 import pytest
-from test_role_reports_propagation import ARTIFACT, BRIEF, REVIEW
+from test_role_reports_propagation import ARTIFACT, BRIEF, REF, RESEARCH
 
 from open_deep_research.budget import BudgetExceeded, BudgetManager
 from open_deep_research.configuration import Configuration
@@ -23,6 +23,6 @@ def test_report_model_uses_the_same_run_allowance_as_research(budget_db):
 @pytest.mark.parametrize("limit", ["max_input_tokens", "max_output_tokens"])
 def test_report_assignment_uses_the_context_window_and_fixed_output_config(limit):
     cfg = Configuration(budget_enabled=True, final_report_model_max_tokens=3000, **{limit: 1})
-    expected = report_input(BRIEF, REVIEW, [ARTIFACT], {}, cfg.model_copy(update={"budget_enabled": False}), "2000–4000")
-    assert report_input(BRIEF, REVIEW, [ARTIFACT], {}, cfg, "2000–4000") == expected
+    expected = report_input(BRIEF, RESEARCH, {REF: ARTIFACT}, {}, cfg.model_copy(update={"budget_enabled": False}), "2000–4000")
+    assert report_input(BRIEF, RESEARCH, {REF: ARTIFACT}, {}, cfg, "2000–4000") == expected
     assert expected[1] == 3000

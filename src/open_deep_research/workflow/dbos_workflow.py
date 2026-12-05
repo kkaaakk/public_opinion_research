@@ -22,7 +22,7 @@ from open_deep_research.observability.telemetry import (
     correlation,
     dbos_scope,
 )
-from open_deep_research.state import ApprovedBrief, RunState
+from open_deep_research.state import ApprovedBrief, ManagerResult
 from open_deep_research.web.run_data import (
     RunConflict,
     db_time,
@@ -427,18 +427,17 @@ async def run_workflow(run_id):
         brief = await prepare_research(run_id, request, messages, config)
         if not isinstance(brief, ApprovedBrief):
             return brief
-        state = RunState(brief)
         async with observe_stage(
             run_id, "manager_research", config, timeout=request["data"]["run_seconds"]
         ):
-            conclusion = await run_manager(run_id, state, config)
-            research, interrupted = await owned_io(commit_research, stage_scope(), state, conclusion)
+            conclusion = await run_manager(run_id, brief, config)
+            research, interrupted = await owned_io(commit_research, stage_scope(), conclusion)
             if interrupted is not None:
                 raise interrupted
             await publish_stage(stage_scope())
 
         async with observe_stage(run_id, "generate_final_report", config):
-            markdown = await generate_report(run_id, brief, research, config)
+            markdown = await generate_report(run_id, brief, ManagerResult.model_validate(research), config)
             await publish_stage(stage_scope())
 
         async with observe_stage(run_id, REPORT_STAGE, config):
@@ -448,7 +447,7 @@ async def run_workflow(run_id):
             await publish_stage(stage_scope(), report=report)
         return {
             "report": {"final": report},
-            "review": research["review"],
+            "research": research,
         }
     except Exception as exc:
         if isinstance(persisted_control_error(exc), RunCancellationRequested):

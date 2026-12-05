@@ -24,8 +24,22 @@ def tool_result_reference(run_id: str, role: str, result: dict) -> str:
     return "TOOL_" + digest((run_id, role, result))
 
 
+def research_result_reference(run_id: str, role: str, result: dict) -> str:
+    return "RESEARCH_" + digest((run_id, role, result))[:20]
+
+
 def references_in(text: str) -> set[str]:
     return set(_REF_IN_TEXT.findall(text))
+
+
+def page(content: str, offset: int, limit: int) -> dict:
+    end = min(offset + limit, len(content))
+    return {
+        "offset": offset,
+        "next_offset": end if end < len(content) else None,
+        "total_chars": len(content),
+        "content": content[offset:end],
+    }
 
 
 def _load(run_id: str, role: str, ref: str) -> dict | None:

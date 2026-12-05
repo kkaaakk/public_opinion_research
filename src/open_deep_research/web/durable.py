@@ -64,6 +64,7 @@ from open_deep_research.workflow.dbos_config import (
     LIFECYCLE,
     MANAGER_JOURNAL_VERSIONS,
     REPORT_AGENT_JOURNAL_VERSIONS,
+    REPORT_STEP_JOURNAL_VERSIONS,
     RUN_BUDGET_VERSIONS,
     SDK_VERSION,
     SETTLEMENT_GRACE_SECONDS,
@@ -282,7 +283,7 @@ class RunClient:
         if not generation:
             return False
         if historical is None:
-            historical = self.native(run_id).app_version != VERSION
+            historical = self.native(run_id).app_version not in REPORT_STEP_JOURNAL_VERSIONS
         applied = applied or self._retry_receipt(run_id, generation, historical=historical)
         if generation <= applied["generation"]:
             return False
@@ -686,6 +687,7 @@ class RunClient:
         data = req["data"]
         version = data["version"]
         manager_journal = version in MANAGER_JOURNAL_VERSIONS
+        historical_lifecycle = version not in REPORT_STEP_JOURNAL_VERSIONS
         legacy_settlement = native.app_version not in MANAGER_JOURNAL_VERSIONS | {
             "por-resume-v1", "por-role-recovery-v1"
         }
@@ -695,7 +697,7 @@ class RunClient:
             old = self.client.get_event(run_id + ":events", "projection", 0) or {}
         with self.engine.connect() as db:
             generation = retry_generation(db, run_id)
-            confirmed = self._lifecycle_outcome(run_id, generation) if version == VERSION else None
+            confirmed = None if historical_lifecycle else self._lifecycle_outcome(run_id, generation)
             historical_unsettled = False
             pending_usage = False
             if confirmed:
@@ -722,10 +724,10 @@ class RunClient:
                 )
             )
 
-        applied = self._retry_receipt(run_id, generation, historical=version != VERSION)
+        applied = self._retry_receipt(run_id, generation, historical=historical_lifecycle)
         errors = (
             stage_errors(self.client, run_id, version)
-            if version != VERSION and version in NATIVE_RESULT_VERSIONS and terminal
+            if not confirmed and version != VERSION and version in NATIVE_RESULT_VERSIONS and terminal
             else [old["error"]]
             if old.get("error")
             else []
@@ -800,7 +802,7 @@ class RunClient:
             if not complete:
                 usage["usage_complete"] = False
         settled_at = native.completed_at or native.updated_at or 0
-        retry_requested = self._retry_pending(run_id, generation, applied, historical=version != VERSION)
+        retry_requested = self._retry_pending(run_id, generation, applied, historical=historical_lifecycle)
         if retry_requested and native.status == "ERROR" and not req["cancel_requested"]:
             status = "running" if view["current_step"] else "queued"
         return dict(
@@ -1185,7 +1187,9 @@ class RunClient:
             req = read_request(run_id, owner, db=db, lock=True)
             native = self.native(run_id)
             generation = retry_generation(db, run_id)
-            recovering = self._retry_pending(run_id, generation, historical=native.app_version != VERSION)
+            recovering = self._retry_pending(
+                run_id, generation, historical=native.app_version not in REPORT_STEP_JOURNAL_VERSIONS,
+            )
             if not req["cancel_requested"] and (
                 native.status not in NATIVE_TERMINAL or recovering
             ):

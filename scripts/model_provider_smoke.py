@@ -15,7 +15,7 @@ from openai.types.responses import ResponseFunctionToolCall
 
 from open_deep_research.llm.generation import generate_structured, generate_text
 from open_deep_research.models.sdk import sdk_model
-from open_deep_research.state import ResearchQuestion, ResearchReview, Summary
+from open_deep_research.state import ResearchQuestion, ResearchResult, Summary
 
 LOGGER = logging.getLogger(__name__)
 DEFAULT_VOLCENGINE_MODEL = "doubao-seed-2-0-mini-260428"
@@ -56,7 +56,7 @@ async def smoke_deepseek() -> None:
         ref, "Create a brief about electric vehicle safety.", ResearchQuestion, max_tokens=1024, on_usage=brief.append,
     )
     await generate_structured(
-        ref, "Review this evidence and mark complete: Verified sales increased.", ResearchReview,
+        ref, "Summarize the supplied example and list any evidence gaps. Sales increased.", ResearchResult,
         max_tokens=1024, on_usage=review.append,
     )
     LOGGER.info(

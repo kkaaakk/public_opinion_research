@@ -185,15 +185,15 @@ SDK 原生 MCP 声明提供服务方 Schema、协议状态和结构化结果。`
 ## 6. 业务 Agent 中的工具执行
 
 1. `ToolManager.bind` 按当前 `ToolContext` 绑定 `ToolExecutor.invoke`。Manager 调用经过 `por.manager_tool`。实际执行时，`_perform` 复检领域、通过 BudgetManager 原子准入，再调用 SDK 声明。SDK 校验 Python 工具参数、填充默认值并运行原函数。MCP 回调校验服务方 Schema 后发起 SDK 请求。
-2. Executor 根据完整结果判断取证状态并执行 L1，运行时保留模型可见全文或预览、引用和状态。同一 SDK 调用 ID 通过 Future 共享实际执行结果。普通工具错误返回 SDK，数据库、预算和取消等执行控制异常继续传播。
+2. Executor 保存成功的工具结果，在 Harness 登记引用。同一 SDK 调用 ID 通过 Future 共享实际执行结果。普通工具错误返回 SDK，数据库、预算和取消等执行控制异常继续传播。
 3. Manager 的 `Agent.as_tool()` 回调在 `por.manager_tool` 内启动独立的专业 Harness 和 Executor。SDK Runner 管理专业 Agent 的推理、并行工具调用和结构化成果。
-4. 专业调用校验 SDK 最终输出并生成两字段 `SpecialistSettlement`。确认退出后把完整成果写入 `agent_memory`，随后由父 Step 提交成果和模型可见回执。DBOS 重放后 Manager 通过同一接收逻辑重建已接受引用。Step 未提交时，整个专业 Agent 从第一轮重跑，新的物理调用分别准入。 [恢复边界](dbos-deployment.md#故障恢复和用户重试)
+4. Executor 直接接收 SDK 的默认专业输出，以一条 `RESEARCH_...` 记录保存成果。父 Step 提交结果引用，重放时 Harness 从该引用重建可见性。Step 未提交时，整个专业 Agent 从第一轮重跑，新的物理调用分别准入。 [恢复边界](dbos-deployment.md#故障恢复和用户重试)
 
 Harness 在退出时关闭新准入，使用 `finish_owned` 保护有界等待。已宣布但尚未执行的 SDK 调用结为取消。超时时，Executor 返回仍在途的调用 ID，供子调用向父级和根报告未确认退出。此状态包括工具体已结束但仍在提交账本或 Step 的调用。 [取消与终态](dbos-deployment.md#故障恢复和用户重试)
 
 ### L1 工具原文与成果查询
 
-有证据价值或超过 `memory.tool_result_max_chars` 的成功业务结果写入一条不可变原文。证据判断依据本地工具领域、工具名和完整结果。Tavily、RAG、企查查和实际社交数据集可提供证据。Actor 启动、状态、发现工具和 Skill 指令属于执行信息，大结果仍可引用。引用以 Run、角色、调用实例、SDK 工具调用 ID 和原文为输入生成。
+成功普通工具结果以 `TOOL_...` 保存完整原文。专业成果保留报告、证据引用和证据缺口，与校验过的来源授权一同保存。input filter 为首次返回建立全文或第一页视图，在达到压缩阈值时将旧轮次结果改为引用与描述。SDK 原始历史保留完整输出。
 
 | 内部工具 | 输入与返回 | 可见性 |
 | --- | --- | --- |

@@ -14,12 +14,13 @@ from open_deep_research.ids import stable_id
 from open_deep_research.runtime import agent_memory
 from open_deep_research.runtime.agent_memory import (
     load_memory,
+    research_result_reference,
     save_memory,
     tool_result_reference,
 )
-from open_deep_research.runtime.sdk_context import SDKContextHarness
+from open_deep_research.runtime.sdk_context import ObservedToolResult, SDKContextHarness
 from open_deep_research.runtime.tool_executor import ToolExecutor
-from open_deep_research.state import ResearchArtifact, ResearchResult
+from open_deep_research.state import ResearchResult
 from open_deep_research.tools import business_tool
 from open_deep_research.tools.memory import (
     RESULT_PAGE_CHARS,
@@ -104,7 +105,7 @@ def test_agent_memory_writes_are_immutable_and_scoped(memory_db):
 @pytest.mark.parametrize("domain,size", [
     ("web_search", 10), ("web_search", 500), ("core", 10), ("core", 500),
 ])
-def test_tool_executor_saves_business_or_large_results_once(memory_db, domain, size):
+def test_tool_executor_saves_every_success_once_and_pages_the_model_view(memory_db, domain, size):
     original = "evidence " * size + "https://example.test/source"
 
     @business_tool(domain=domain)
@@ -120,19 +121,14 @@ def test_tool_executor_saves_business_or_large_results_once(memory_db, domain, s
         failure = await _invoke(harness, lookup.name, "failed", fail=True)
         assert failure == "Error executing tool: provider unavailable"
         assert harness.results["failed"].result_ref is None
-        assert harness.results["lookup"].evidence == (domain == "web_search")
-        if domain == "core" and size == 10:
-            assert output == original and not memory_db.writes
-            return
-        visible = json.loads(output)
+        assert output == original
+        record = harness.results["lookup"]
+        visible = json.loads(record.model_output)
         ref = visible["result_ref"]
-        assert harness.results["lookup"].model_output == output
-        if size == 500 and domain == "core":
-            assert visible["offloaded"] and visible["preview"] == original[:30]
-            assert visible["source_urls"] == ["https://example.test/source"]
-            assert len(output) < len(original)
-        else:
-            assert visible["output"] == original
+        assert record.result_ref == ref
+        assert visible["content"] == original[:120]
+        assert visible["next_offset"] == (120 if len(original) > 120 else None)
+        assert visible["read_with"] == "get_tool_result"
         first = json.loads(await _invoke(harness, "get_tool_result", "page1", result_ref=ref, limit=60))
         rest = json.loads(await _invoke(harness, "get_tool_result", "page2", result_ref=ref, offset=first["next_offset"]))
         assert first["content"] + rest["content"] == original
@@ -143,7 +139,7 @@ def test_tool_executor_saves_business_or_large_results_once(memory_db, domain, s
     asyncio.run(scenario())
 
 
-def test_first_read_marks_an_extreme_evidence_cap_and_retains_the_original(memory_db):
+def test_first_page_of_large_evidence_retains_the_original(memory_db):
     full = "Verifiable opening and source https://example.test/notice\n" + "原文" * 15000
 
     @business_tool(domain="web_search")
@@ -152,10 +148,9 @@ def test_first_read_marks_an_extreme_evidence_cap_and_retains_the_original(memor
 
     async def scenario():
         harness = _harness("public_signal", lookup)
-        visible = json.loads(await _invoke(harness, lookup.name, "long-page"))
-        assert visible["output"].startswith("Verifiable opening")
-        assert visible["output"].endswith("[TRUNCATED: evidence exceeded the model-visible tool output limit.]")
-        assert len(visible["output"]) <= 24000
+        assert await _invoke(harness, lookup.name, "long-page") == full
+        visible = json.loads(harness.results["long-page"].model_output)
+        assert visible["content"] == full[:120] and visible["next_offset"] == 120
         stored = await load_memory("run", "public_signal", visible["result_ref"])
         assert stored["output"] == full
 
@@ -176,18 +171,24 @@ def test_original_visibility_requires_own_call_or_accepted_evidence(memory_db):
         kept = second.results["same-sdk-call"].result_ref
         assert lost != kept and len(memory_db.rows) == 2
 
-        accepted = {stable_id("RESEARCH", kept): ("internal_knowledge", (kept,))}
+        parent = _harness("manager")
+        parent.results["accepted"] = ObservedToolResult(
+            "accepted", "internal_knowledge", "{}", 1, status="succeeded",
+            result_ref=stable_id("RESEARCH", kept), evidence_sources={kept: "internal_knowledge"},
+        )
+        parent.model_turn = 2
         readers = (
             (_harness("public_signal"), False),
             (_harness("manager", run_id="another-run"), False),
             (_harness("internal_knowledge", attempt="follow-up"), True),
-            (_harness("manager"), True),
+            (parent, True),
         )
         for reader, permitted in readers:
-            reader.accepted_artifacts = accepted.copy()
+            if reader.role != "manager":
+                reader.inherit_memory(parent)
             denied = await _invoke(reader, "get_tool_result", "orphan", result_ref=lost)
             assert "unavailable" in denied
-            output = await _invoke(reader, "get_tool_result", "accepted", result_ref=kept)
+            output = await _invoke(reader, "get_tool_result", "read-accepted", result_ref=kept)
             if permitted:
                 assert "[SOURCE: policy.md]" in json.loads(output)["content"]
             else:
@@ -198,29 +199,31 @@ def test_original_visibility_requires_own_call_or_accepted_evidence(memory_db):
 
 
 def test_accepted_research_is_paged_from_business_storage(memory_db):
-    result = ResearchArtifact(
-        id=stable_id("RESEARCH", "public notice"),
-        role="public_signal",
-        task="Verify when shipments began",
-        result=ResearchResult(
-            report="Long notice [https://example.test/notice]\n" * 500,
-            findings=["Shipment dates differ"], evidence_gaps=["Confirm the regional date"],
-        ),
-        evidence_collected=True,
+    role = "public_signal"
+    result = ResearchResult(
+        report="Long notice [https://example.test/notice]\n" * 500,
+        evidence_refs=[], evidence_gaps=["Confirm the regional date"],
     )
+    value = {"result": result.model_dump(mode="json"), "evidence_sources": {}}
+    ref = research_result_reference("run", role, value)
 
     async def scenario():
-        await save_memory("run", result.role, result.id, result.model_dump(mode="json"))
+        await save_memory("run", role, ref, value)
         reader = _harness("internal_knowledge")
-        rejected = await _invoke(reader, "get_research_result", "unaccepted", result_id=result.id)
+        rejected = await _invoke(reader, "get_research_result", "unaccepted", result_id=ref)
         assert "unavailable" in rejected
-        reader.accepted_artifacts[result.id] = (result.role, ())
+        parent = _harness("manager")
+        parent.results["accepted"] = ObservedToolResult(
+            "accepted", role, "{}", 1, status="succeeded", result_ref=ref,
+        )
+        parent.model_turn = 2
+        reader.inherit_memory(parent)
         for section in ("full", "markdown"):
             offset, pages = 0, []
             while offset is not None:
                 output = await _invoke(
                     reader, "get_research_result", f"{section}-{offset}",
-                    result_id=result.id, section=section, offset=offset,
+                    result_id=ref, section=section, offset=offset,
                 )
                 page = json.loads(output)
                 assert page["offset"] == offset and len(page["content"]) <= RESULT_PAGE_CHARS
@@ -230,10 +233,11 @@ def test_accepted_research_is_paged_from_business_storage(memory_db):
             if section == "full":
                 assert json.loads("".join(pages)) == result.model_dump(mode="json")
             else:
-                assert "".join(pages) == result.result.report
+                assert "".join(pages) == result.report
+            assert page["evidence_gaps"] == result.evidence_gaps
         beyond = await _invoke(
             reader, "get_research_result", "beyond",
-            result_id=result.id, section="markdown", offset=len(result.result.report) + 1,
+            result_id=ref, section="markdown", offset=len(result.report) + 1,
         )
         assert "Offset exceeds" in beyond and len(memory_db.writes) == 1
 

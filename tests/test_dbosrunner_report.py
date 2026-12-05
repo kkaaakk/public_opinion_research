@@ -78,7 +78,7 @@ def test_truncated_report_resumes_at_shorter_attempt_without_new_research(native
     assert after_usage["manager_research"] == usage["manager_research"]
     assert after_usage[REPORT_STAGE] == (4, 40)
     assert done["report"].startswith(fixture.FINAL_REPORT + "\n\n---")
-    assert client.retrieve_workflow(run_id).get_result()["review"] == checkpoint["output"]["review"]
+    assert client.retrieve_workflow(run_id).get_result()["research"] == checkpoint["output"]
     events = case.client.read_events(run_id, case.owner, 0, 10000)
     assert sum(event["type"] == "agent_report" for event in events) == 2
     assert sum(event["type"] == "research_review" for event in events) == 1
@@ -110,14 +110,12 @@ def test_wrapped_connection_error_uses_bounded_metered_retry(native_case, monkey
     assert not done["usage"]["usage_complete"]
 
 
-def test_mixed_report_errors_share_limit_and_replay_corrections_on_authorized_rewind(native_case, monkeypatch):
+def test_report_removes_unsupported_links_and_delivers_after_an_empty_response(native_case, monkeypatch):
     case = native_case
     prompts = []
     replies = iter((
         Reply(" "),
         Reply(fixture.FINAL_REPORT.replace("https://example.test", "https://unverified.test")),
-        Reply("Invalid Markdown"),
-        Reply(fixture.FINAL_REPORT),
     ))
 
     def reply(request):
@@ -127,36 +125,19 @@ def test_mixed_report_errors_share_limit_and_replay_corrections_on_authorized_re
     _observe_report(monkeypatch, reply)
     run = case.create()
     run_id = run["run_id"]
-    failed = case.wait(run, lambda r: r["events_complete"])
-    assert failed["status"] == "failed" and failed["settlement"] == "settled"
-    assert failed["current_step"] == REPORT_STAGE and failed["retry_safe"]
-    assert not failed["report"] and len(prompts) == 3
-    assert all("2000–4000" in prompt for prompt in prompts)
-    assert "complete report as nonempty Markdown" in prompts[1]
-    assert "Remove unsupported references" in prompts[2]
-    assert not any(event["type"] == "report" for event in case.client.read_events(run_id, case.owner, 0, 10000))
-
-    client = native_client()
-    steps = client.list_workflow_steps(run_id)
-    attempts = [step for step in steps if step["function_name"] == "por.generate_report"]
-    conclusion = next(step["output"] for step in steps if step["function_name"] == "por.research_conclusion")
-    assert [step["output"] for step in attempts[:-1]] == [
-        {"status": "empty"}, {"status": "invalid_citation"},
-    ]
-    assert attempts[-1]["error"] is not None
-    target = dbos_workflow.failure_target(case.client.native(run_id), steps)
-    assert target["start_step"] == attempts[-1]["function_id"] and target["requires_model"]
-    assert _usage_by_stage(run_id)[REPORT_STAGE] == (3, 30)
-
-    retry_observed_failure(case, run, "mixed-report-retry", failed)
-    done = case.wait(run, lambda r: r["status"] == "completed" and r["events_complete"])
-    assert done["generation"] == 1 and done["report"].startswith(fixture.FINAL_REPORT)
-    assert len(prompts) == 4 and prompts[-1] == prompts[-2]
-    assert done["usage"]["model_calls"] == failed["usage"]["model_calls"] + 1
-    assert done["usage"]["tool_calls"] == failed["usage"]["tool_calls"]
-    assert _usage_by_stage(run_id)[REPORT_STAGE] == (4, 40)
+    done = case.wait(run, lambda r: r["events_complete"])
+    assert done["status"] == "completed" and done["settlement"] == "settled"
+    assert done["generation"] == 0
+    assert "recall notice（来源未核实）" in done["report"] and "unverified.test" not in done["report"]
+    assert len(prompts) == 2 and prompts[0] == prompts[1]
+    steps = native_client().list_workflow_steps(run_id)
+    attempts = [step["output"] for step in steps if step["function_name"] == "por.generate_report"]
+    assert [attempt["status"] for attempt in attempts] == ["empty", "completed"]
+    assert _usage_by_stage(run_id)[REPORT_STAGE] == (2, 20)
     assert case.calls == {"public_signal": 1, "internal_knowledge": 1}
-    assert client.retrieve_workflow(run_id).get_result()["review"] == conclusion["review"]
+    events = case.client.read_events(run_id, case.owner, 0, 10000)
+    assert sum(event["type"] == "report" for event in events) == 1
+    assert events[-1]["type"] == "done" and events[-1]["status"] == "completed"
 
 
 def test_cannot_deliver_partial_report_when_budget_runs_out(native_case, monkeypatch):
@@ -195,7 +176,7 @@ def test_gap_report_is_valid_and_committed_report_survives_delivery_retry(native
     def conclude_gap(prompt, items, tools):
         if not fixture.manager_outputs(items):
             return original_turn(prompt, items, tools)
-        return [assistant_message(fixture.research_conclusion(gap=True).model_dump_json())]
+        return [assistant_message(fixture.research_conclusion(gap=True))]
 
     monkeypatch.setattr(fixture, "manager_turn", conclude_gap)
     original = dbos_workflow.render_report

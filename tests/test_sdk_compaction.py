@@ -138,7 +138,7 @@ def test_compaction_summarizes_older_turns_and_keeps_recent_raw(monkeypatch):
     harness.run_id = "run"
     harness.results["call-0"] = ObservedToolResult(
         "call-0", "search", "{}", 1,
-        status="succeeded", evidence=True, result_ref=ref,
+        status="succeeded", result_ref=ref,
     )
 
     async def summarize(*_args, **_kwargs):
@@ -175,10 +175,20 @@ def test_compaction_preserves_only_visible_references_from_the_slice_and_prior_p
         "TOOL_" + digit * 64 for digit in "abcdef0"
     )
     public, internal = ("RESEARCH_" + digit * 20 for digit in "ab")
-    harness.accepted_artifacts = {
-        public: ("public_signal", (public_tool, unseen, embedded)),
-        internal: ("internal_knowledge", (internal_tool,)),
-    }
+    parent = harness if role == "manager" else _harness()
+    parent.run_id = "run"
+    parent.role = "manager"
+    parent.model_turn = 2
+    parent.results["public"] = ObservedToolResult(
+        "public", "public_signal", "{}", 1, status="succeeded", result_ref=public,
+        evidence_sources={ref: "public_signal" for ref in (public_tool, unseen, embedded)},
+    )
+    parent.results["internal"] = ObservedToolResult(
+        "internal", "internal_knowledge", "{}", 1, status="succeeded", result_ref=internal,
+        evidence_sources={internal_tool: "internal_knowledge"},
+    )
+    if parent is not harness:
+        harness.inherit_memory(parent)
     harness.results["call-1"] = ObservedToolResult(
         "call-1", "load_skill", "{}", 2, status="succeeded", result_ref=own,
     )
@@ -246,6 +256,40 @@ def test_reference_repair_respects_both_limits_without_advancing_cursor(monkeypa
         asyncio.run(harness._compact_history(data, agent))
     assert len(calls) == 1 and ref in calls[0]
     assert harness.history_summary is previous
+
+
+def test_history_masks_only_old_outputs_before_asking_for_a_summary(monkeypatch):
+    harness, data = _input(payload_size=1)
+    for turn, index in enumerate((3, 6, 9)):
+        item = data.input[index]
+        item["output"] = f"Source {turn}. " + "full evidence " * 300
+        call = ObservedToolResult(
+            item["call_id"], "search", "{}", turn + 1, status="succeeded",
+            result_ref="TOOL_" + str(turn) * 64,
+        )
+        harness.results[call.tool_call_id] = call
+        harness.set_tool_view(call, item["output"])
+    original = json.dumps(data.input)
+    agent = SimpleNamespace(tools=[])
+    paged = harness._estimate(harness._tool_view(data), agent)
+    masked = harness._estimate(harness._tool_view(data, shadow_before=7), agent)
+    capacity = int((paged + masked) / (2 * harness.config.memory.compact_threshold)) + 128
+    harness.config = harness.config.model_copy(update={"context_capacity_tokens": capacity})
+
+    async def unexpected(*_args, **_kwargs):
+        pytest.fail("The first pages and old-turn masking already fit")
+
+    monkeypatch.setattr(sdk_context, "summarize_history", unexpected)
+    result = asyncio.run(harness._compact_history(data, agent))
+    assert json.dumps(data.input) == original
+    for index in (3, 6, 9):
+        assert result.input[index - 1] == data.input[index - 1]
+        assert result.input[index]["call_id"] == data.input[index]["call_id"]
+    old = json.loads(result.input[3]["output"])
+    assert old["result_ref"] == "TOOL_" + "0" * 64 and old["description"].startswith("Source 0")
+    recent = json.loads(result.input[9]["output"])
+    assert recent["content"] == data.input[9]["output"][:harness.config.memory.tool_result_max_chars]
+    assert recent["next_offset"] == harness.config.memory.tool_result_max_chars
 
 
 def test_compaction_preserves_call_and_output_pairing(monkeypatch):
@@ -484,7 +528,7 @@ def test_context_step_replays_window_without_rebilling_summary(monkeypatch, budg
         if isinstance(payload, SDKContextLimitExceeded):
             raise payload
         assert set(payload) == {
-            "model_input", "summary", "summary_failed_at"
+            "shadow_before", "summary", "summary_failed_at"
         }
         return payload
 

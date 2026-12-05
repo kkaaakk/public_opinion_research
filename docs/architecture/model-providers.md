@@ -28,9 +28,9 @@ Run 快照不存储调用凭据。
 
 ## 结果与恢复
 
-结构化任务用 `AgentOutputSchema` 生成 Schema 并做 Pydantic 校验。Manager 的 `ResearchReview` 由原生 Agent 最终输出解析。对已返回的无效 JSON、空输出、
+普通 LLM 的澄清和 Brief 决策用 `AgentOutputSchema` 生成 Schema 并做 Pydantic 校验。专业 Agent 通过原生 `output_type` 解析 `ResearchResult`。Manager 返回文本。对已返回的无效 JSON、空输出、
 预期函数参数缺失或截断，有重试配置的结构化任务才发起下一次请求。拒绝、控制错误
-和传输失败向调用方报告。SDK HTTP 自动重试关闭。报告 Step 对连接异常、截断、空输出、Markdown 结构和引用错误使用同一个三次尝试上限。连接重试复用当前要求，截断重试依次缩短篇幅，其余可修正错误补充对应的提示。拒绝和控制错误直接向执行层报告。
+和传输失败向调用方报告。SDK HTTP 自动重试关闭。报告 Step 对连接异常、截断和空输出使用同一个三次尝试上限。截断重试依次缩短篇幅。未知证据引用做未核实标记。拒绝和控制错误直接向执行层报告。
 
 SDK 0.24.0 会省略部分终止状态。共享 HTTPX 响应钩子保留 Chat `finish_reason`
 及 Responses `status` / `incomplete_details`。模型返回不完整、拒绝、空白或缺少

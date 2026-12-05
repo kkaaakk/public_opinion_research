@@ -1026,8 +1026,10 @@ def test_heimao_and_qichacha_share_tool_ledger_and_saved_originals(
     def recover(call):
         visible = outputs(call)
         reference = json.loads(visible["risk"])
-        assert risk_url in reference["output"]
-        assert json.loads(reference["output"])["structured_content"] == risk_data
+        original = memory["fixture-run", "public_signal", reference["result_ref"]]["output"]
+        assert risk_url in original
+        assert json.loads(original)["structured_content"] == risk_data
+        assert reference["content"] == original[:2400]
         return [
             function_call(
                 "get_tool_result",

@@ -31,13 +31,7 @@ from open_deep_research.runtime import (
 )
 from open_deep_research.runtime.agent_tool import specialist_tool
 from open_deep_research.runtime.sdk_context import SDKContextHarness
-from open_deep_research.state import (
-    ApprovedBrief,
-    ResearchResult,
-    ResearchReview,
-    ReviewedResearch,
-    RunState,
-)
+from open_deep_research.state import ResearchResult
 from open_deep_research.tools import business_tool
 from open_deep_research.tools import manager as tools_manager
 from open_deep_research.web import durable, observations, run_data
@@ -191,23 +185,17 @@ def domain_facts(journal, monkeypatch):
 
         return DBOS.run_step({"name": "por.commit_stage"}, publish)
 
-    def commit_research(scope, state, conclusion):
+    def commit_research(scope, result):
         def publish():
-            review = ReviewedResearch(research_version=state.research_version, conclusion=conclusion)
-            scoped = scope.for_tool("research_review", review.research_version)
+            version = "sqlite-research"
+            scoped = scope.for_tool("research_review", version)
             with transactions.domain_engine().begin() as db:
                 transactions.stage_event(db, scoped, "step_completed")
                 transactions.stage_event(
-                    db, scoped, "research_review", review=conclusion.model_dump(mode="json"),
-                    research_version=review.research_version,
+                    db, scoped, "research_review",
+                    research_version=version, review={"conclusion": result.conclusion},
                 )
-            return {
-                "review": review.model_dump(mode="json"),
-                "artifacts": [
-                    {"id": artifact.id, "role": artifact.role}
-                    for artifact in state.research_results.values()
-                ],
-            }
+            return result.model_dump(mode="json")
 
         return DBOS.run_step({"name": "por.research_conclusion"}, publish)
 
@@ -253,20 +241,13 @@ def _call(name, call_id, arguments=None):
 
 
 def _conclusion():
-    return ResearchReview(
-        confirmed_findings=["Public dates corroborate the internal timeline."],
-        question_conclusions=["The observed timeline is supported by the public notice."],
-        key_evidence=["Public notice https://example.test/news"],
-        unresolved_claims=["Reach is unverified."],
-        conflicts=[], risks=[], recommendations=[],
-        research_gaps=["Representative sample only."],
-    ).model_dump_json()
+    return "Public dates corroborate the internal timeline. Reach is unverified."
 
 
-def _evidence(task):
+def _evidence(task, refs=()):
     return ResearchResult(
         report=f"{task} report with cited evidence [https://example.test/{task}]",
-        findings=[f"Verified: {task}"],
+        evidence_refs=list(refs),
         evidence_gaps=[],
     ).model_dump_json()
 
@@ -712,7 +693,7 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
             outputs = _outputs(data)
             if prompt.startswith(manager.MANAGER_PROMPT):
                 assert {tool.name for tool in call["tools"]} == {"public_signal", "internal_knowledge", "get_research_result", "get_tool_result"}
-                assert call["output_schema"].name() == "ResearchReview"
+                assert call["output_schema"] is None
                 if not outputs:
                     return [
                         _call("public_signal", "public-left", {"task": "left"}),
@@ -722,20 +703,23 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
                 if "public-gap" not in outputs:
                     for key in ("public-left", "public-right", "internal"):
                         result = json.loads(outputs[key])
-                        assert result["evidence_collected"] and result["result_id"].startswith("RESEARCH_")
-                        assert "report" not in result
+                        assert result["result_id"].startswith("RESEARCH_")
+                        assert len(result["evidence_refs"]) == 1
+                        assert "report with cited evidence" in result["content"]
                     return [_call("public_signal", "public-gap", {"task": "timeline"})]
-                assert json.loads(outputs["public-gap"])["summary"] == ["Verified: timeline"]
+                assert "timeline report" in json.loads(outputs["public-gap"])["content"]
                 return _conclusion()
 
             assert call["output_schema"].name() == "ResearchResult"
             assignment = data[0]["content"]
-            task = assignment.split("Manager's current evidence assignment:\n", 1)[1].splitlines()[0]
+            task = assignment.split("Manager's evidence assignment:\n", 1)[1].splitlines()[0]
             if task == "timeline":
-                assert assignment.count("RESEARCH_") == 2
-                assert all(report not in assignment for report in ("left report", "right report", "company report"))
+                prior = prompt.split("Previously available research: ", 1)[1].split(".", 1)[0]
+                assert len(prior.split(", ")) == 2 and prior.count("RESEARCH_") == 2
+                assert all(report not in rendered for report in ("left report", "right report", "company report"))
             if outputs:
-                return _evidence(task)
+                ref = json.loads(outputs["shared-inner-id"])["result_ref"]
+                return _evidence(task, (ref, "TOOL_" + "0" * 64))
             name = "rag_search" if task == "company" else "web_search"
             assert {tool.name for tool in call["tools"]} == {name, "get_research_result", "get_tool_result"}
             return [_call(name, "shared-inner-id", {"query": task})]
@@ -810,7 +794,7 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
 
         result = await asyncio.wait_for(handle.get_result(), timeout=30)
         assert result["report"]["final"].startswith(REPORT)
-        assert result["review"]["conclusion"] == json.loads(_conclusion())
+        assert result["research"]["conclusion"] == _conclusion()
         assert (plan_calls, report_calls) == (2, 1)
         assert set(contexts) == {"left", "right", "company", "timeline"}
         left, right = contexts["left"], contexts["right"]
@@ -831,7 +815,11 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
         assert names.count("_model_call_step") == 3
         assert names.index("por.research_conclusion") < names.index("por.generate_report")
         checkpoint = next(step["output"] for step in steps if step["function_name"] == "por.research_conclusion")
-        assert len(checkpoint["artifacts"]) == 4 and checkpoint["review"] == result["review"]
+        assert len(checkpoint["research_refs"]) == 4 and checkpoint == result["research"]
+        assert all(
+            step["output"]["output"] is None and step["output"]["ref"].startswith("RESEARCH_")
+            for step in steps if step["function_name"] == "por.manager_tool"
+        )
         assert "por.agent_tool" not in names
         assert ("deliver_report", "completed") in publications
         delivery = await _delivered(journal, run)
@@ -878,7 +866,7 @@ def test_manager_can_deliver_with_shared_call_limit(journal, domain_facts, monke
 
     @business_tool(domain="web_search")
     async def web_search(context: ToolContext, query: str) -> str:
-        return f"Official evidence for {query}"
+        return f"Official evidence for {query} https://example.test/news"
 
     async def catalog(_config):
         return [web_search]
@@ -893,7 +881,10 @@ def test_manager_can_deliver_with_shared_call_limit(journal, domain_facts, monke
             return json.dumps({"action": "ready", "questions": [], "brief_md": BRIEF})
         outputs = _outputs(call["input"])
         if not prompt.startswith(manager.MANAGER_PROMPT):
-            return _evidence("recall") if outputs else [_call("web_search", "search", {"query": "recall"})]
+            return (
+                _evidence("recall", (json.loads(outputs["search"])["result_ref"],))
+                if outputs else [_call("web_search", "search", {"query": "recall"})]
+            )
         if not outputs:
             return [_call("public_signal", "public", {"task": "Verify the recall"})]
         return _conclusion()
@@ -926,7 +917,7 @@ async def _wait_plan(client, run, revision):
             await asyncio.sleep(0.05)
 
 
-@pytest.mark.parametrize("case", ["malformed", "invalid-markdown", "missing-citation", "unknown-source", "empty"])
+@pytest.mark.parametrize("case", ["empty-manager", "empty-report"])
 def test_native_delivery_fails_closed(journal, domain_facts, monkeypatch, case):
     request, _, _, _ = domain_facts
     request["data"]["config"]["configurable"]["enabled_business_agents"] = ["public_signal"]
@@ -945,18 +936,14 @@ def test_native_delivery_fails_closed(journal, domain_facts, monkeypatch, case):
             return json.dumps({"action": "ready", "questions": [], "brief_md": BRIEF})
         if ref == "openai:report":
             assert not call["tools"]
-            return {
-                "invalid-markdown": "# One heading\nInsufficient.",
-                "missing-citation": REPORT.replace("[Notice](https://example.test/news).", ""),
-                "unknown-source": REPORT.replace("example.test", "invented.test"),
-                "empty": "",
-            }[case]
+            assert case == "empty-report"
+            return ""
         outputs = _outputs(input_items)
         if not prompt.startswith(manager.MANAGER_PROMPT):
-            task = input_items[0]["content"].split("Manager's current evidence assignment:\n", 1)[1].splitlines()[0]
+            task = input_items[0]["content"].split("Manager's evidence assignment:\n", 1)[1].splitlines()[0]
             return _evidence(task) if outputs else [_call("web_search", task, {"query": task})]
-        if case == "malformed":
-            return '{"unexpected": true}'
+        if case == "empty-manager":
+            return ""
         if not outputs:
             return [_call("public_signal", "initial", {"task": "first"})]
         return _conclusion()
@@ -988,7 +975,7 @@ def test_native_delivery_fails_closed(journal, domain_facts, monkeypatch, case):
 
 def _specialist(search, *, script=None, coordination=False):
     config = Configuration(budget_enabled=False)
-    parent = SDKContextHarness(role="manager", task_id="manager")
+    parent = SDKContextHarness(role="manager", task_id="manager", config=config)
 
     async def infer(call):
         assert [item.name for item in call["tools"]] == [search.name]
@@ -1114,7 +1101,7 @@ def test_parallel_specialist_calls_keep_independent_contexts(monkeypatch, budget
                     await asyncio.wait_for(entered.wait(), timeout=2)
                 finally:
                     release.set()
-                    await asyncio.gather(*tasks)
+                    left_output, right_output = await asyncio.gather(*tasks)
             left, left_scope = children["left"]
             right, right_scope = children["right"]
             assert left is not right and left.tool_executor is not right.tool_executor
@@ -1124,8 +1111,8 @@ def test_parallel_specialist_calls_keep_independent_contexts(monkeypatch, budget
             assert all(ctx.context is original for ctx in contexts)
             assert left.results["same-inner"].model_output == "left"
             assert right.results["same-inner"].model_output == "right"
-            assert parent.results["left"].artifact["result"]["findings"] == ["Verified: left"]
-            assert parent.results["right"].artifact["result"]["findings"] == ["Verified: right"]
+            assert isinstance(left_output, ResearchResult) and left_output.report.startswith("left report")
+            assert isinstance(right_output, ResearchResult) and right_output.report.startswith("right report")
             assert budget_db.usage()["tool_calls"] == 2
         finally:
             stage_context.reset(token)
@@ -1183,7 +1170,7 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
     from types import SimpleNamespace
 
     bodies, models, admissions, outcomes, children = [], [], [], [], []
-    memory = {}
+    memory, writes = {}, []
     checkpoint = None
     commit = False
     serializer = RunJSON()
@@ -1194,9 +1181,8 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
         if checkpoint is not None:
             return serializer.deserialize(checkpoint)
         result = await invoke()
-        artifact = result["artifact"]
-        assert memory["run", "public_signal", artifact["id"]] == artifact
-        assert "args" not in result and "observation" not in result
+        assert ("run", "public_signal", result["ref"]) in memory
+        assert result["output"] is None and result["status"] == "succeeded"
         if not commit:
             raise ExecutionControlError("Journal commit lost")
         checkpoint = serializer.serialize(result)
@@ -1218,6 +1204,7 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
         if ref.startswith("RESEARCH_"):
             assert children[-1].results["same-inner"].status == "succeeded"
             assert len(admissions) == len(outcomes)
+        writes.append((run, role, ref))
         memory.setdefault((run, role, ref), value)
 
     monkeypatch.setattr(tool_executor, "DBOS", SimpleNamespace(
@@ -1225,6 +1212,8 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
     ))
     monkeypatch.setattr(sdk_context, "DBOS", tool_executor.DBOS)
     monkeypatch.setattr(agent_memory, "_save", save)
+    monkeypatch.setattr(agent_memory, "_load", lambda run, role, ref: memory.get((run, role, ref)))
+    monkeypatch.setattr(tool_executor, "publish_agent_report", lambda *args: None)
     monkeypatch.setattr(budget.BudgetManager, "admit_tool", admit)
     monkeypatch.setattr(budget.BudgetManager, "admit_agent", lambda *_: None)
     monkeypatch.setattr(budget.BudgetManager, "settle_tool", finish)
@@ -1242,34 +1231,31 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
         models.append(bool(outputs))
         if outputs:
             original = json.loads(outputs["same-inner"])
-            assert original["output"] == "Cited evidence"
-            return _evidence("repeated")
+            assert original["content"] == "Cited evidence"
+            return ResearchResult(
+                report="Cited evidence. " * 300,
+                evidence_refs=[original["result_ref"]], evidence_gaps=["One source remains unavailable."],
+            ).model_dump_json()
         assert len(call["input"]) == 1 and call["input"][0]["content"] == "Approved assignment"
         return [_call(search.name, "same-inner")]
 
     async def dispatch():
-        parent, declaration = _specialist(search, script=infer, coordination=True)
-        original = parent.context
-        context = ToolContext(
-            context=original,
-            tool_name=declaration.name,
-            tool_call_id="outer",
-            tool_arguments='{"task":"assignment"}',
-        )
         token = stage_context.set(
             StageContext("run", "manager", "manager_research", 0, Configuration())
         )
         try:
+            parent, declaration = _specialist(search, script=infer, coordination=True)
+            original = parent.context
+            context = ToolContext(
+                context=original,
+                tool_name=declaration.name,
+                tool_call_id="outer",
+                tool_arguments='{"task":"assignment"}',
+            )
             sdk_tool = tools_manager.ToolManager.bind([declaration])[0]
             result = await sdk_tool.on_invoke_tool(context, context.tool_arguments)
-            state = RunState(ApprovedBrief(BRIEF, "brief-version"))
-            research = manager._ManagerResearch(state, {})
-            monkeypatch.setattr(manager, "publish_manager_result", lambda _: None)
-            await research._accept(parent)
-            artifact = state.research_results["outer"]
-            assert parent.accepted_artifacts[artifact.id] == ("public_signal", tuple(artifact.tool_refs))
-        finally:
             assert context.context is original
+        finally:
             stage_context.reset(token)
         return result, parent.results["outer"], len(admissions)
 
@@ -1284,12 +1270,16 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
         second, second_record, second_budget = await dispatch()
         replay, replay_record, replay_budget = await dispatch()
         assert second == replay
-        assert second_record.artifact == replay_record.artifact
-        artifact = replay_record.artifact
-        [tool_ref] = artifact["tool_refs"]
-        assert {artifact["id"], tool_ref}.isdisjoint(lost)
-        assert len(memory) == 4
-        assert memory["run", "public_signal", artifact["id"]] == artifact
+        assert isinstance(replay, ResearchResult)
+        assert second_record.result_ref == replay_record.result_ref
+        assert second_record.evidence_sources == replay_record.evidence_sources
+        [tool_ref] = replay_record.evidence_sources
+        assert {replay_record.result_ref, tool_ref}.isdisjoint(lost)
+        assert len(writes) == len(memory) == 4
+        page = json.loads(replay_record.model_output)
+        assert page["content"] == replay.report[:2400] and page["next_offset"] == 2400
+        assert page["evidence_refs"] == [tool_ref] and page["evidence_gaps"] == replay.evidence_gaps
+        assert memory["run", "public_signal", replay_record.result_ref]["result"] == replay.model_dump(mode="json")
         assert replay_record.status == "succeeded"
         assert (second_budget, replay_budget) == (2, 2)
 

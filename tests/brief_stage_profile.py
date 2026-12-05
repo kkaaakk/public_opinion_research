@@ -19,7 +19,7 @@ from budget_support import observe_model_usage
 from langchain_core.messages import HumanMessage
 from sdk_model_support import install_inference, run_report_model
 from test_research_brief import BRIEF
-from test_role_reports_propagation import ARTIFACT, REVIEW
+from test_role_reports_propagation import ARTIFACT, RAW, REF, RESEARCH, TOOL_REF
 
 from open_deep_research.configuration import Configuration
 from open_deep_research.state import ApprovedBrief
@@ -56,14 +56,14 @@ async def measure(kind):
                 cfg,
             )
         else:
-            prompt, _, sources, required = reporting.report_input(
-                ApprovedBrief(BRIEF, "profile"), REVIEW, [ARTIFACT], {},
+            prompt, _, sources = reporting.report_input(
+                ApprovedBrief(BRIEF, "profile"), RESEARCH, {REF: ARTIFACT}, {TOOL_REF: RAW["output"]},
                 Configuration.from_runnable_config(cfg), "2000–4000",
             )
             report = await run_report_model(
                 cfg["configurable"]["final_report_model"], prompt=prompt
             )
-            reporting.validate_report(report, sources, require_citation=required)
+            reporting.mark_unverified_citations(report, sources)
     return dict(seconds=time.perf_counter() - start, usage=usage)
 
 

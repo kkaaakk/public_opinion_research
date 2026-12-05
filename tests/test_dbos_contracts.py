@@ -263,20 +263,25 @@ def test_approved_brief_reaches_two_specialists_report_and_history(native_case):
         "por.run", "por.events", "por.lifecycle",
     }
     state = client.retrieve_workflow(run_id).get_result()
-    assert state["review"]["conclusion"]["question_conclusions"]
+    assert state["research"]["conclusion"]
     steps = client.list_workflow_steps(run_id)
     tool_steps = [step for step in steps if step["function_name"] == "por.manager_tool"]
     assert len(tool_steps) == 2 and all(step["output"] for step in tool_steps)
     assert result["settlement"] == "settled"
-    assert {entry["role"]: entry["content"] for entry in result["role_reports"]} == {
-        record["tool_name"]: record["artifact"]["result"]["report"]
-        for step in tool_steps
-        if (record := step["output"])["tool_name"] in RESEARCH_ROLES
-    }
+    records = [step["output"] for step in tool_steps]
+    assert {record["ref"] for record in records} == set(state["research"]["research_refs"])
+    assert all(record["output"] is None for record in records)
     history = case.client.list_history("alice", 10, 0)["items"]
     assert [(item["run_id"], item["status"]) for item in history] == [(run_id, "completed")]
     with domain_engine().connect() as db:
         calls = db.scalar(text("SELECT count(*) FROM por_domain.model_attempts WHERE run_id=:r"), {"r": run_id})
+        persisted = {
+            record["name"]: db.scalar(text(
+                "SELECT value FROM por_domain.agent_memory WHERE run_id=:r AND role=:role AND ref=:ref"
+            ), {"r": run_id, "role": record["name"], "ref": record["ref"]})["result"]["report"]
+            for record in records
+        }
+    assert {entry["role"]: entry["content"] for entry in result["role_reports"]} == persisted
     assert result["usage"]["model_calls"] == calls
     assert result["usage"]["tool_calls"] == len(RESEARCH_ROLES)
 

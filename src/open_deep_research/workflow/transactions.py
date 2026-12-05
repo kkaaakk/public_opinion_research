@@ -17,7 +17,8 @@ from functools import lru_cache
 from dbos import SQLAlchemyDatasource
 from sqlalchemy import text
 
-from open_deep_research.state import ReviewedResearch
+from open_deep_research.ids import stable_id
+from open_deep_research.state import ManagerResult
 from open_deep_research.web.run_data import (
     RunJSON,
     digest,
@@ -125,47 +126,40 @@ def _commit_stage(scope, status, report, error):
     return {"stage": scope.name, "status": status}
 
 
-def publish_manager_result(publications):
-    """Publish the committed SDK batch's business results on the existing relay."""
+def publish_agent_report(scope, role, ref, content):
+    """Publish the committed specialist result on the existing relay."""
     with domain_engine().begin() as db:
-        for scope, artifact in publications:
-            # The same accepted result can be replayed in a later recovery generation.
-            key = digest((scope.stage_id, artifact))
-            stage_event(db, scope, "step_completed", event_key=key)
-            if "role" in artifact:
-                stage_event(db, scope, "agent_report", event_key=key, **artifact)
-                stage_event(
-                    db, scope, "stream", event_key=key, node=scope.name,
-                    granularity="stage", **artifact,
-                )
+        key = digest((scope.stage_id, ref))
+        artifact = {"role": role, "content": content, "artifact_id": ref}
+        stage_event(db, scope, "step_completed", event_key=key)
+        stage_event(db, scope, "agent_report", event_key=key, **artifact)
+        stage_event(db, scope, "stream", event_key=key, node=scope.name, granularity="stage", **artifact)
 
 
-def _commit_research(scope, research):
+def _commit_research(scope, version, research):
     db = business_datasource().sql_session()
-    review = research["review"]
     stage_event(db, scope, "step_completed")
+    # Keep the review event readable by the existing timeline. These fields
+    # are a presentation projection, with no role in accepting the conclusion.
     stage_event(
-        db, scope, "research_review",
-        review=review["conclusion"], research_version=review["research_version"],
+        db, scope, "research_review", research_version=version,
+        review={
+            "confirmed_findings": ["综合研究结论（含证据局限）\n" + research["conclusion"]],
+            "unresolved_claims": [], "conflicts": [], "research_gaps": [],
+        },
     )
     return research
 
 
-def commit_research(scope, state, conclusion):
-    """Persist the final conclusion and the accepted specialist memory references."""
-    review = ReviewedResearch(research_version=state.research_version, conclusion=conclusion)
-    research = {
-        "review": review.model_dump(mode="json"),
-        "artifacts": [
-            {"id": item.id, "role": item.role}
-            for item in state.research_results.values()
-        ],
-    }
+def commit_research(scope, result: ManagerResult):
+    """Commit the Manager's return value for report generation and replay."""
+    version = stable_id("EVIDENCE", scope.stage_id, result.research_refs, length=32)
     return business_datasource().run_tx_step(
         {"name": "por.research_conclusion", "isolation_level": ISOLATION},
         _commit_research,
-        scope.for_tool("research_review", review.research_version),
-        research,
+        scope.for_tool("research_review", version),
+        version,
+        result.model_dump(mode="json"),
     )
 
 
