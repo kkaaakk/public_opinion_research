@@ -32,6 +32,17 @@ logger = logging.getLogger(__name__)
 
 # Double underscore keeps the server scope visible in prompts and journals.
 _SERVER_SEPARATOR = "__"
+_APIFY_DATASET_LIMIT = 12
+_SOCIAL_NOISE = frozenset({
+    "rawhtml", "html", "input", "request", "requestparams",
+    "searchparams", "queryparams", "tracking", "debug", "headers", "cookies",
+    "avatar", "avatarurl", "cover", "coverurl", "thumbnail", "thumbnailurl",
+    "downloadurl", "videofiles", "images", "playaddr", "downloadaddr",
+})
+_TEXT_FIELDS = frozenset({
+    "title", "description", "desc", "content", "body", "text", "caption",
+    "summary", "notecontent", "notetext", "posttext", "fulltext",
+})
 
 
 # 生成“服务名__工具名”格式的命名空间名称。
@@ -118,6 +129,12 @@ def build_mcp_tool(
             validator.validate(args)
         except ValidationError as exc:
             raise MCPToolError(_validation_message(context.tool_name, exc)) from exc
+        if server_name == "apify" and mcp_tool_name == "get-dataset-items":
+            if schema.get("properties", {}).get("limit", {}).get("type") in {"integer", "number"}:
+                limit = min(args.get("limit") or _APIFY_DATASET_LIMIT, _APIFY_DATASET_LIMIT)
+                bounded = {**args, "limit": limit}
+                if validator.is_valid(bounded):
+                    args = bounded
         return await _call_mcp_tool(server_name, server_factory, mcp_tool_name, args)
 
     return BusinessTool(
@@ -164,11 +181,11 @@ async def _call_mcp_tool(
         if interaction is not None:
             raise MCPToolError(interaction) from exc
         raise
-    return _normalise_result(server_name, mcp_tool_name, result)
+    return _normalise_result(server_name, mcp_tool_name, result, args)
 
 
 # 把 MCP 文本或结构化结果转成现有 executor 的文本契约。
-def _normalise_result(server_name: str, mcp_tool_name: str, result: Any) -> Any:
+def _normalise_result(server_name: str, mcp_tool_name: str, result: Any, args=None) -> Any:
     blocks: list[dict[str, Any]] = []
     unsupported_type: str | None = None
     for item in result.content or ():
@@ -194,9 +211,111 @@ def _normalise_result(server_name: str, mcp_tool_name: str, result: Any) -> Any:
         )
 
     structured = result.structuredContent
+    if server_name == "apify":
+        return _apify_result(mcp_tool_name, structured, blocks, (args or {}).get("datasetId"))
     if structured is not None:
-        return {"content": blocks, "structured_content": structured}
+        # Keep distinct accompanying text, if supplied, while removing the
+        # serialized copy that many MCP servers send for older clients.
+        unique = [block for block in blocks if _json_text(block["text"]) != structured]
+        return {"structured_content": structured, **({"content": unique} if unique else {})}
     return blocks
+
+
+def _json_text(text):
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _apify_result(name, structured, blocks, dataset_id):
+    candidates = [structured, *(_json_text(block["text"]) for block in blocks)]
+    for payload in candidates:
+        if isinstance(payload, dict) and isinstance(payload.get("data"), (dict, list)):
+            payload = {**payload, **payload["data"]} if isinstance(payload["data"], dict) else {
+                **payload, "items": payload["data"],
+            }
+        if name == "get-dataset-items":
+            if isinstance(payload, list):
+                payload = {"items": payload}
+            if isinstance(payload, dict) and isinstance(payload.get("items"), list):
+                result = {
+                    **{key: payload[key] for key in ("datasetId", "total", "count", "limit", "offset")
+                       if key in payload},
+                    "items": _social_records(payload["items"]),
+                }
+                if dataset_id:
+                    result.setdefault("datasetId", dataset_id)
+                return result
+        elif isinstance(payload, dict) and payload.get("status") and (payload.get("runId") or payload.get("id")):
+            dataset = ((payload.get("storages") or {}).get("datasets") or {}).get("default") or {}
+            return {
+                key: value for key, value in {
+                    "runId": payload.get("runId") or payload.get("id"),
+                    "actorId": payload.get("actorId"),
+                    "actorName": payload.get("actorName"),
+                    "actorStatus": payload["status"],
+                    "datasetId": payload.get("defaultDatasetId") or dataset.get("id"),
+                    "itemCount": dataset.get("itemCount"),
+                    "startedAt": payload.get("startedAt"),
+                    "finishedAt": payload.get("finishedAt"),
+                    "statusMessage": payload.get("statusMessage"),
+                    "exitCode": payload.get("exitCode"),
+                }.items() if value is not None
+            }
+    return structured if structured is not None else blocks
+
+
+def _social_records(records):
+    """Drop duplicate records while retaining separate posts and comment authors."""
+    selected = {}
+    for record in records:
+        cleaned = _social_fields(record)
+        if not cleaned:
+            continue
+        identity = None
+        if isinstance(cleaned, dict):
+            identity = next((
+                str(cleaned[key]) for key in (
+                    "commentId", "complaintId", "postId", "noteId", "awemeId", "id",
+                    "comment_id", "post_id", "note_id",
+                ) if cleaned.get(key)
+            ), None)
+        # A URL may identify a whole thread. Merge distinct records only when
+        # the Actor supplied a record ID, so comments sharing a URL survive.
+        key = ("id", identity) if identity is not None else ("content", json.dumps(cleaned, sort_keys=True))
+        if key not in selected:
+            selected[key] = cleaned
+        elif isinstance(cleaned, dict):
+            previous = selected[key]
+            for name, value in cleaned.items():
+                original = previous.get(name)
+                if isinstance(original, list) and isinstance(value, list):
+                    previous[name] = _social_records([*original, *value])
+                elif original is None or (
+                    isinstance(value, str) and isinstance(original, str) and len(value) > len(original)
+                ):
+                    previous[name] = value
+    return list(selected.values())
+
+
+def _social_fields(value):
+    if isinstance(value, list):
+        return _social_records(value)
+    if not isinstance(value, dict):
+        return value
+    fields, seen_text = {}, set()
+    for key, field in value.items():
+        normalized = key.casefold().replace("_", "").replace("-", "")
+        if normalized in _SOCIAL_NOISE or key.startswith("#") or field is None:
+            continue
+        if normalized in _TEXT_FIELDS and isinstance(field, str):
+            body = " ".join(field.split())
+            if not body or body in seen_text:
+                continue
+            seen_text.add(body)
+        fields[key] = _social_fields(field)
+    return fields
 
 
 # 从嵌套异常组中定位 MCP 交互要求，并生成可理解的结果。

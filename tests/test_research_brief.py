@@ -10,8 +10,7 @@ from pydantic import ValidationError
 from sdk_model_support import Reply, install_sequence
 
 from open_deep_research.llm.context import estimate_text_tokens
-from open_deep_research.llm.generation import ModelOutputError
-from open_deep_research.workflow import intake, reporting
+from open_deep_research.workflow import intake
 from open_deep_research.workflow.brief import (
     PlanDecision,
     PlanQuestion,
@@ -111,7 +110,7 @@ def test_no_further_questions_after_limit_skip_or_disabled(
     "decision",
     [
         dict(action="ask_user", questions=[], brief_md=""),
-        dict(action="ready", questions=[], brief_md="raw"),
+        dict(action="ready", questions=[], brief_md="  "),
         dict(action="ready", questions=ask()["questions"], brief_md=BRIEF),
     ],
 )
@@ -152,7 +151,7 @@ def test_choices_and_skip_are_validated():
 
 
 def test_invalid_model_decision_is_a_billed_failure(monkeypatch):
-    install_sequence(monkeypatch, Reply(ready("not Markdown"), 4, 2))
+    install_sequence(monkeypatch, Reply(ready("  "), 4, 2))
     with observe_model_usage() as usage:
         with pytest.raises(Exception):
             asyncio.run(intake.plan_research([], CFG))
@@ -177,7 +176,7 @@ def test_invalid_compaction_cannot_hide_extra_structured_retries(monkeypatch):
     install_sequence(
         monkeypatch,
         Reply(ready(BRIEF + "长" * 10000), 4, 2),
-        Reply(ready("invalid compacted brief"), 4, 2),
+        Reply(ready("  "), 4, 2),
     )
     cfg = deepcopy(CFG)
     cfg["configurable"]["max_structured_output_retries"] = 3
@@ -258,15 +257,6 @@ def test_multiple_choice_answers_remain_bounded_to_declared_options():
             validate_answers(questions, {"sources": answer}, False)
 
 
-@pytest.mark.parametrize("markdown,valid", [
-    ("# Report\nScope summary.\n\n## Evidence\nEvidence E1 supports this finding.", True),
-    ("# Title\nSingle section.", False),
-    ("  \n", False),
-    ("# Heading\n\n## Empty\n\n```\n# Fake\nEvidence\n```", False),
-])
-def test_report_requires_two_substantive_markdown_sections(markdown, valid):
-    if valid:
-        reporting.validate_report(markdown)
-    else:
-        with pytest.raises(ModelOutputError, match="substantive Markdown"):
-            reporting.validate_report(markdown)
+def test_brief_can_use_a_free_form_markdown_scope():
+    markdown = "- Verify the date from the published notice.\n- Record any limits."
+    assert PlanDecision.model_validate(ready(markdown)).brief_md == markdown

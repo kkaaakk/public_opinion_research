@@ -29,6 +29,7 @@ from open_deep_research.budget import BudgetExceeded, BudgetManager
 from open_deep_research.config_file import SMOKE_CONFIG_FILE
 from open_deep_research.configuration import Configuration
 from open_deep_research.mcp import tools as mcp_tools_module
+from open_deep_research.mcp.tool_wrapper import _normalise_result
 from open_deep_research.mcp.tools import MCPServerSpec
 from open_deep_research.preflight import ERROR, READY, run_preflight
 from open_deep_research.public_opinion_agents import get_public_opinion_agent_spec
@@ -43,6 +44,7 @@ from open_deep_research.tools.plugins import (
     load_plugin_tools,
     load_role_plugins,
 )
+from open_deep_research.tools.registry import has_external_research_tool
 from open_deep_research.workflow.execution import (
     StageContext,
     stage_context,
@@ -60,6 +62,48 @@ RETIRED_SOCIAL_TOOLS = {
     "get_trending_keywords",
     "get_public_opinion_snapshot",
 }
+
+
+def test_apify_result_keeps_original_posts_comments_and_provenance():
+    post = {
+        "id": "post-1",
+        "url": "https://example.test/post-1",
+        "text": "原文：车主收到召回通知。",
+        "content": "原文：车主收到召回通知。",
+        "createdAt": "2026-11-30",
+        "author": {"id": "author-1", "name": "车主 A", "avatarUrl": "https://cdn.test/avatar"},
+        "likes": 23,
+        "comments": [{"url": "https://example.test/post-1", "text": "评论原文 A", "publishedAt": "2026-12-01"}],
+        "requestParams": {"limit": 300, "tracking": "irrelevant checksums" * 12},
+    }
+    duplicate = {**post, "comments": [{"url": "https://example.test/post-1", "text": "评论原文 B"}]}
+    data = {"datasetId": "fixture-dataset", "items": [post, duplicate], "count": 2}
+    text_block = TextContent(type="text", text=json.dumps(data, ensure_ascii=False))
+    result = CallToolResult(content=[text_block], structuredContent=data)
+    compact = _normalise_result("apify", "get-dataset-items", result)
+    assert compact["datasetId"] == "fixture-dataset"
+    record, = compact["items"]
+    assert record["text"] == post["text"] and record["url"] == post["url"]
+    assert record["createdAt"] == post["createdAt"] and record["likes"] == 23
+    assert record["author"] == {"id": "author-1", "name": "车主 A"}
+    assert [comment["text"] for comment in record["comments"]] == ["评论原文 A", "评论原文 B"]
+    assert "requestParams" not in record and "content" not in record
+    previous = {"content": [text_block.model_dump()], "structured_content": data}
+    assert len(json.dumps(compact, ensure_ascii=False)) < len(json.dumps(previous, ensure_ascii=False)) / 2
+
+
+def test_apify_run_response_keeps_follow_up_ids_without_runtime_parameters():
+    raw = {
+        "runId": "run-1", "actorId": "actor-1", "status": "RUNNING",
+        "storages": {"datasets": {"default": {"id": "ds-1"}}},
+        "stats": {"memMaxBytes": 1024}, "summary": "RUNNING", "nextStep": "Poll",
+    }
+    result = CallToolResult(content=[], structuredContent=raw)
+    assert _normalise_result("apify", "get-actor-run", result) == {
+        "runId": "run-1", "actorId": "actor-1", "actorStatus": "RUNNING", "datasetId": "ds-1",
+    }
+
+
 APIFY_TOOL_NAMES = {
     "zen-studio/douyin-search-scraper",
     "zen-studio/rednote-search-scraper",
@@ -490,7 +534,7 @@ def test_bulk_plugin_validation_checks_every_recipient_role(tmp_path):
         ),
     ],
 )
-def test_preflight_does_not_count_unavailable_plugin_declarations(
+def test_preflight_only_rejects_configured_plugin_errors_without_external_search(
     tmp_path, offline_plugin_preflight, plugin_options, config_options, plugin_error
 ):
     options = {
@@ -507,17 +551,12 @@ def test_preflight_does_not_count_unavailable_plugin_declarations(
     report = run_preflight(
         _plugin_preflight_config(tmp_path, **config_options), check_database=False
     )
-    assert report.level == ERROR
-    assert any(
-        check.name == "conflict" and "no external research interface" in check.detail
-        for check in report.errors
-    )
-    plugin_errors = [check.detail for check in report.errors if check.name == "plugins"]
     if plugin_error is None:
-        assert not plugin_errors
+        assert not report.errors
     else:
-        [detail] = plugin_errors
-        assert plugin_error in detail
+        assert report.level == ERROR
+        [error] = report.errors
+        assert error.name == "plugins" and plugin_error in error.detail
 
 
 @pytest.mark.parametrize(
@@ -656,8 +695,8 @@ def test_load_skill_alone_does_not_satisfy_research_capability(tmp_path):
     _write_plugin(tmp_path, skills=[("xiaohongshu", "XHS", "Guidance.")])
     tools, _plugins = _load_fixture_tools(tmp_path)
 
-    assert not business_agent_module.has_external_research_tool(tools)
-    assert business_agent_module.has_external_research_tool(
+    assert not has_external_research_tool(tools)
+    assert has_external_research_tool(
         [*tools, BusinessTool(_tool_declaration(), domain="web_search")]
     )
 
@@ -983,7 +1022,10 @@ def test_heimao_and_qichacha_share_tool_ledger_and_saved_originals(
     def recover(call):
         visible = outputs(call)
         reference = json.loads(visible["risk"])
-        assert reference["offloaded"] and risk_url in reference["source_urls"]
+        original = memory["fixture-run", "public_signal", reference["result_ref"]]["output"]
+        assert risk_url in original
+        assert json.loads(original)["structured_content"] == risk_data
+        assert reference["content"] == original[:2400]
         return [
             function_call(
                 "get_tool_result",

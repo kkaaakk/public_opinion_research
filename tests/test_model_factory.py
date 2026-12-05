@@ -91,8 +91,6 @@ def test_default_model_routing() -> None:
     config = Configuration()
     doubao = "volcengine:doubao-seed-2-0-mini-260428"
     deepseek = "deepseek:deepseek-flash"
-    assert config.summarization_model == doubao
-    assert config.rag_query_rewrite_model == doubao
     assert config.rolling_compaction_model == doubao
     assert config.research_model == deepseek
     assert config.final_report_model == deepseek

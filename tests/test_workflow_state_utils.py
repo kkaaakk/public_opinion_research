@@ -5,7 +5,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from open_deep_research.state import ResearchReview
+from open_deep_research.state import ManagerResult
 from open_deep_research.web.observations import stage_errors, stage_results
 from open_deep_research.web.run_data import loads
 
@@ -25,23 +25,19 @@ def test_historical_review_deserializes_its_old_task_fields():
     }
 
 
-def test_live_review_requires_complete_schema_and_rejects_old_scheduling_fields():
-    data = {
-        "research_complete": True,
-        "confirmed_findings": ["Claim verified"],
-        "unresolved_claims": ["Spread uncertain"],
-        "conflicts": [],
-        "research_gaps": [],
-    }
-    review = ResearchReview.model_validate(data)
-    assert review.model_dump() == data
+def test_committed_manager_result_contains_text_and_harness_refs():
+    data = {"conclusion": "The claim is verified. Its spread is uncertain.", "research_refs": []}
+    result = ManagerResult.model_validate(data)
+    assert result.model_dump() == data
     with pytest.raises(ValidationError):
-        ResearchReview.model_validate({**data, "next_tasks": []})
+        ManagerResult.model_validate({**data, "next_tasks": []})
 
 
-def test_manager_v1_history_still_uses_its_native_root_and_relay_index():
+@pytest.mark.parametrize("version", ["por-manager-v1", "por-manager-v10"])
+def test_historical_run_still_uses_its_native_root_and_relay_index(version):
+    stages = ["manager_research", "generate_final_report"]
     facts = {
-        ("old", "completed_stages"): [("manager_research", {}), ("generate_final_report", {})],
+        ("old", "completed_stages"): stages if version.endswith("v10") else [(name, {}) for name in stages],
         ("old", "report"): "# Retained report",
         ("old", "failure"): {"step": "manager_research"},
         ("old:events", "delivery"): {"review": 2, "role_reports": {"public-evidence": 1}},
@@ -56,11 +52,11 @@ def test_manager_v1_history_still_uses_its_native_root_and_relay_index():
             return {"role": "public_signal", "content": "Retained evidence", "timestamp": "original"}
 
     client = HistoricalClient()
-    result = stage_results(client, "old", "por-manager-v1")
+    result = stage_results(client, "old", version)
     assert result["report"] == "# Retained report"
     assert result["completed_steps"] == [
         "manager_research", "generate_final_report", "public_signal_agent", "research_review",
     ]
     [evidence] = result["role_reports"]
     assert evidence["content"] == "Retained evidence"
-    assert stage_errors(client, "old", "por-manager-v1") == [{"step": "manager_research"}]
+    assert stage_errors(client, "old", version) == [{"step": "manager_research"}]

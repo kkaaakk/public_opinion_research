@@ -92,8 +92,8 @@ You have access to the configured research tools for this run:
 {retrieval_tool_prompt}
 {mcp_prompt}
 
-Use the tools only when they add evidence. When the retrieved evidence is sufficient,
-return your final role report as a normal assistant message; no completion tool exists.
+Use the available tools when they can help. When further work is unlikely to help,
+return your findings and any gaps as a normal assistant message.
 </Available Tools>{skills_section}
 
 <Input Contract>
@@ -117,7 +117,7 @@ return your final role report as a normal assistant message; no completion tool 
 </Execution Strategy>
 
 <Output Schema>
-Return a concise role report following this schema:
+Choose the structure for the assignment and include these details where relevant.
 {output_schema}
 </Output Schema>
 

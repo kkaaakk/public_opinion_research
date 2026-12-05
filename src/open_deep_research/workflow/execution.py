@@ -178,6 +178,7 @@ def persisted_control_error(error):
 def failure_kind(error):
     """Classify business failures without publishing exception contents."""
     from open_deep_research.llm.errors import ModelInvocationError
+    from open_deep_research.llm.generation import ModelOutputError
 
     control = persisted_control_error(error)
     if isinstance(control, RunCancellationRequested):
@@ -192,7 +193,7 @@ def failure_kind(error):
         return "timeout"
     if any(is_cancellation(cause) for cause in error_chain(error)):
         return "cancelled"
-    if isinstance(error, ModelInvocationError):
+    if isinstance(error, (ModelInvocationError, ModelOutputError)):
         return "model_error"
     if type(error).__name__ == "ToolCallError":
         return "tool_or_settlement_error"
@@ -258,7 +259,6 @@ class StageContext:
     config: Any
     expires_at: float | None = None
     owner_task: asyncio.Task | None = None
-    max_model_output_tokens: int | None = None
 
     def for_tool(self, name, call_id):
         return replace(

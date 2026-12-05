@@ -8,40 +8,23 @@ from typing import Any
 from dbos import DBOS
 
 from open_deep_research.configuration import Configuration, business_context
-from open_deep_research.llm.context import truncate_text_to_token_budget
 from open_deep_research.mcp.domain_filter import get_tool_domain
 from open_deep_research.public_opinion_agents import (
     get_public_opinion_agent_spec as get_public_opinion_agent_spec,
 )
-from open_deep_research.state import RunState
+from open_deep_research.state import ApprovedBrief
 from open_deep_research.time_utils import get_today_str
 from open_deep_research.tools import BusinessTool
 from open_deep_research.tools.manager import ToolManager
 from open_deep_research.tools.plugins import LOAD_SKILL_TOOL, build_skill_prompt
-from open_deep_research.tools.registry import (
-    build_dynamic_tool_prompt,
-    has_external_research_tool,
-)
+from open_deep_research.tools.registry import build_dynamic_tool_prompt
 
 
-def research_assignment(state: RunState, role: str, task: str) -> str:
-    """Attach the approved Brief and references to the specialist's accepted work."""
-    refs = [
-        f"{artifact.id} — {artifact.task}"
-        for artifact in reversed(tuple(state.research_results.values()))
-        if artifact.role == role
-    ]
-    prior, bounded = truncate_text_to_token_budget("\n".join(refs), 4096)
-    if bounded:
-        prior += "\n[Older or longer evidence remains in the accepted research artifacts.]"
+def research_assignment(brief: ApprovedBrief, arguments: dict[str, str]) -> str:
+    """Give the specialist its assignment and the approved research scope."""
     return (
-        f"Manager's current evidence assignment:\n{task}\n\n"
-        f"Approved Brief version {state.brief.version}:\n{state.brief.markdown}\n\n"
-        f"Prior results from this specialist:\n{prior or 'None'}\n\n"
-        "Read prior research with get_research_result. When a tool returns a preview, "
-        "use get_tool_result for the original passages or Skill instructions you need. "
-        "Return the Markdown report with evidence and citations, a findings list, "
-        "and an evidence_gaps list. Cite only evidence available for this assignment."
+        f"Manager's evidence assignment:\n{arguments['task']}\n\n"
+        f"Approved Brief:\n{brief.markdown}"
     )
 
 
@@ -116,15 +99,6 @@ async def discover_role_tools(config, role, spec):
 
 def role_system_prompt(config, configurable, role, spec, tools):
     """Build the producer prompt from its admitted capabilities."""
-    if not has_external_research_tool(tools):
-        required = sorted(spec.allowed_domains - {"core"})
-        raise ValueError(
-            f"Public Opinion agent '{role}' ({spec.display_name}) requires "
-            f"tool domains: {', '.join(required)}. Missing tools — ensure RAG is "
-            "enabled (rag_enabled=true) and/or web search is configured "
-            "(search_api=tavily)."
-        )
-
     return spec.format_system_prompt(
         retrieval_tool_prompt=_role_tool_prompt(configurable, spec, tools),
         mcp_prompt=configurable.mcp_prompt or "",

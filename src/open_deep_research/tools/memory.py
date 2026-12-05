@@ -5,7 +5,12 @@ from typing import Annotated, Literal
 from agents.tool_context import ToolContext
 from pydantic import Field
 
-from open_deep_research.runtime.agent_memory import load_memory, tool_result_reference
+from open_deep_research.runtime.agent_memory import (
+    load_memory,
+    page,
+    research_result_reference,
+    tool_result_reference,
+)
 from open_deep_research.runtime.sdk_context import AgentContext
 from open_deep_research.runtime.tool_executor import _ToolRejected
 from open_deep_research.tools import business_tool
@@ -16,24 +21,18 @@ Offset = Annotated[int, Field(ge=0)]
 Reference = Annotated[str, Field(min_length=1, max_length=90)]
 
 
-def page(content: str, offset: int, limit: int) -> dict:
+def _requested_page(content: str, offset: int, limit: int) -> dict:
     if offset > len(content):
         raise _ToolRejected("Offset exceeds this result's length.")
-    end = min(offset + limit, len(content))
-    return {
-        "offset": offset,
-        "next_offset": end if end < len(content) else None,
-        "total_chars": len(content),
-        "content": content[offset:end],
-    }
+    return page(content, offset, limit)
 
 
 @business_tool(
     domain="core",
     internal=True,
     description_override=(
-        "Read an accepted result by ID in this Run. Use section=markdown for the report "
-        "or evidence body. Offsets count characters. Continue at next_offset."
+        "Read an accepted research result by ID in this Run. Use section=markdown "
+        "for the evidence body. Offsets count characters. Continue at next_offset."
     ),
 )
 async def get_research_result(
@@ -44,23 +43,29 @@ async def get_research_result(
 ) -> dict:
     harness = context.context.harness
     unavailable = "Result is unavailable for this Run and role."
-    if harness.run_id is None or not result_id.startswith(("RESEARCH_", "REPORT_")):
+    if harness.run_id is None or not result_id.startswith("RESEARCH_"):
         raise _ToolRejected(unavailable)
-    source = harness.memory_source(result_id)
-    if source is None:
+    producer = harness.memory_source(result_id)
+    if producer is None:
         raise _ToolRejected(unavailable)
-    producer, _ = source
     artifact = await load_memory(harness.run_id, producer, result_id)
-    if artifact is None or artifact["id"] != result_id:
+    if artifact is None or research_result_reference(harness.run_id, producer, artifact) != result_id:
         raise _ToolRejected(unavailable)
+    result = artifact["result"]
+    refs = list(dict.fromkeys(
+        ref for ref in result["evidence_refs"]
+        if ref in artifact["evidence_sources"] and harness.memory_source(ref) is not None
+    ))
     if section == "markdown":
-        content = artifact["markdown"] if "markdown" in artifact else artifact["result"]["report"]
+        content = result["report"]
     else:
-        content = dumps(artifact)
+        content = dumps(dict(result, evidence_refs=refs))
     return {
         "result_id": result_id,
         "section": section,
-        **page(content, offset, RESULT_PAGE_CHARS),
+        "evidence_refs": refs,
+        "evidence_gaps": result["evidence_gaps"],
+        **_requested_page(content, offset, RESULT_PAGE_CHARS),
     }
 
 
@@ -82,20 +87,18 @@ async def get_tool_result(
     unavailable = "Tool result is unavailable for this Run and role."
     if harness.run_id is None or not result_ref.startswith("TOOL_"):
         raise _ToolRejected(unavailable)
-    source = harness.memory_source(result_ref)
-    if source is None:
+    producer = harness.memory_source(result_ref)
+    if producer is None:
         raise _ToolRejected(unavailable)
-    producer, invocation_id = source
     stored = await load_memory(harness.run_id, producer, result_ref)
     if (
         stored is None
         or tool_result_reference(harness.run_id, producer, stored) != result_ref
-        or (invocation_id is not None and stored["invocation_id"] != invocation_id)
     ):
         raise _ToolRejected(unavailable)
     return {
         "result_ref": result_ref,
         "tool_name": stored["tool_name"],
         "call_id": stored["call_id"],
-        **page(stored["output"], offset, limit),
+        **_requested_page(stored["output"], offset, limit),
     }

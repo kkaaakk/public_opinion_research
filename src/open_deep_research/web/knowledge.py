@@ -61,6 +61,7 @@ class KnowledgeStatus(BaseModel):
     multimodal_provider: str
     vision_enabled: bool
     vision_model: str
+    # Kept in the API response for existing clients.
     query_rewrite_enabled: bool
     index_state: Literal["unknown", "ready", "empty", "building"]
     chunk_count: int | None
@@ -162,7 +163,7 @@ def knowledge_status(raw: Request, response: Response) -> dict:
             multimodal_provider=pipeline.multimodal_provider,
             vision_enabled=pipeline.vision_enabled,
             vision_model=pipeline.vision_model,
-            query_rewrite_enabled=config.rag_query_rewrite_enabled,
+            query_rewrite_enabled=False,
             index_state=state,
             chunk_count=len(indexer.chunks) if indexer is not None else None,
             document_count=len(indexer.documents) if indexer is not None else None,

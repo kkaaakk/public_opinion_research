@@ -190,7 +190,10 @@ def test_new_run_creates_one_empty_budget_in_the_enqueue_transaction(monkeypatch
     ]
 
 
-@pytest.mark.parametrize("version", ["por-manager-v5", "por-manager-v6", "por-manager-v7", "por-manager-v8"])
+@pytest.mark.parametrize("version", [
+    "por-manager-v5", "por-manager-v6", "por-manager-v7", "por-manager-v8", "por-manager-v9",
+    "por-manager-v10",
+])
 def test_terminal_projection_uses_the_versioned_budget_row(
     budget_db, monkeypatch, version
 ):
@@ -234,7 +237,10 @@ def test_terminal_projection_uses_the_versioned_budget_row(
     )
     snapshot = store._outcome(request, native)
     assert snapshot["status"] == "failed" and snapshot["settlement"] == "settled"
-    assert snapshot["completed_steps"] == ["plan_research", "research_review", "report_agent"]
+    stages = ["plan_research", "research_review"]
+    if version != "por-manager-v10":
+        stages.append("report_agent")
+    assert snapshot["completed_steps"] == stages
     assert (
         snapshot["usage"]["model_calls"] == 2
         and snapshot["usage"]["input_tokens"] == 7
@@ -246,6 +252,35 @@ def test_terminal_projection_uses_the_versioned_budget_row(
     assert not any(
         "SELECT usage FROM por_domain.model_attempts" in sql for sql in budget_db.sql
     )
+
+
+def test_v10_history_keeps_the_lifecycle_outcome_for_a_cooperatively_cancelled_run(budget_db, monkeypatch):
+    from types import SimpleNamespace
+
+    from open_deep_research.budget import empty_budget_usage
+    from open_deep_research.web import durable
+
+    cancelled = {
+        "status": "cancelled", "settlement": "settled", "error": {},
+        "usage": dict(empty_budget_usage(), usage_complete=True),
+    }
+    store = object.__new__(durable.RunClient)
+    store.engine = budget_db
+    store.client = SimpleNamespace(
+        get_event=lambda run, key, timeout: cancelled if (run, key) == ("run:lifecycle", "outcome") else None,
+        retrieve_workflow=lambda _run: SimpleNamespace(get_result=lambda: {"cancelled": True}),
+    )
+    monkeypatch.setattr(durable, "retry_generation", lambda *_args: 0)
+    version = "por-manager-v10"
+    snapshot = store._outcome(
+        {
+            "id": "run", "data": {"version": version, "created": 1}, "cancel_requested": True,
+            "owner": "owner", "session": "session",
+        },
+        SimpleNamespace(app_version=version, status="SUCCESS", completed_at=1000, updated_at=1000),
+    )
+    assert snapshot["status"] == "cancelled" and snapshot["settlement"] == "settled"
+    assert snapshot["usage"] == cancelled["usage"]
 
 
 RUNNING = ("por.commit_stage", False, {"stage": "plan_research", "status": "running"})

@@ -101,6 +101,8 @@ class CrossEncoderReranker(Reranker):
         scores = self.model.predict(
             [(query, _reranker_document_text(result)) for result in results],
             show_progress_bar=False,
+            # The relevance gate uses the zero point of the raw logits.
+            activation_fn=lambda logits: logits,
         )
         reranked_results = [
             result.model_copy(update={"rerank_score": float(score)})

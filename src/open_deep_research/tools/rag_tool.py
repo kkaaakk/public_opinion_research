@@ -8,10 +8,6 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from open_deep_research.configuration import Configuration
-from open_deep_research.rag.query_rewriter import (
-    api_key_for_model,
-    maybe_rewrite_query_with_model,
-)
 from open_deep_research.rag.service import (
     build_rag_pipeline_config,
     get_or_create_rag_pipeline,
@@ -48,26 +44,13 @@ async def search_rag_context(query: str, config: RunnableConfig = None) -> Answe
         return AnswerReadyContext(query=query, context="Local RAG retrieval is disabled in configuration.")
     if not configurable.rag_knowledge_base_paths:
         return AnswerReadyContext(query=query, context="No local RAG document paths are configured.")
+    if not query.strip():
+        return AnswerReadyContext(query=query, context="No relevant local knowledge results: provide a query.")
 
     try:
         pipeline_config = build_rag_pipeline_config(configurable)
         pipeline = get_or_create_rag_pipeline(pipeline_config)
-        retrieval_query = await asyncio.to_thread(
-            maybe_rewrite_query_with_model,
-            query,
-            enabled=configurable.rag_query_rewrite_enabled,
-            model_name=configurable.rag_query_rewrite_model,
-            max_tokens=configurable.rag_query_rewrite_max_tokens,
-            api_key=api_key_for_model(
-                configurable.rag_query_rewrite_model, config or {}
-            ),
-            config=config,
-        )
-        return await asyncio.to_thread(
-            pipeline.query,
-            retrieval_query,
-            original_query=query,
-        )
+        return await asyncio.to_thread(pipeline.query, query)
     except Exception as exc:
         raise RAGRetrievalError(
             f"Local RAG search failed ({type(exc).__name__}); "

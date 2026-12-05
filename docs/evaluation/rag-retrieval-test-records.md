@@ -16,7 +16,7 @@
 
 ### 运行方式
 
-从仓库根目录运行，使用锁定依赖的根虚拟环境。下面的全量命令供后续正式实验使用。评测默认读取 `config.yaml`，支持现有 YAML `extends`、`--config` 和可重复的 `--set rag_FIELD=YAML`。配置中的知识路径、分块、模型和设备、向量库、关键词后端、RRF、结构化加权、重排、Authority、K、OCR/Vision 和 Query Rewrite 开关都随运行记录保存。每次新运行在 `.tmp/rag-evaluation/indexes/` 使用独立目录，远程 Milvus Collection 与 Elasticsearch Index 使用独立名字。
+从仓库根目录运行，使用锁定依赖的根虚拟环境。下面的全量命令供后续正式实验使用。评测默认读取 `config.yaml`，支持现有 YAML `extends`、`--config` 和可重复的 `--set rag_FIELD=YAML`。配置中的知识路径、分块、模型和设备、向量库、关键词后端、RRF、结构化加权、重排、Authority、K 和 OCR/Vision 都随运行记录保存。每次新运行在 `.tmp/rag-evaluation/indexes/` 使用独立目录，远程 Milvus Collection 与 Elasticsearch Index 使用独立名字。
 
 ```powershell
 .venv/Scripts/python.exe scripts/validate_por_dataset.py --check-loader
@@ -25,20 +25,19 @@
 .venv/Scripts/python.exe tests/evaluate_rag_retrieval.py find --split dev --scope pipeline
 .venv/Scripts/python.exe tests/evaluate_rag_retrieval.py run --split dev --scope pipeline --title "V0 dev"
 .venv/Scripts/python.exe tests/evaluate_rag_retrieval.py run --split test --scope tool --title "V0 tool"
-.venv/Scripts/python.exe tests/evaluate_rag_retrieval.py run --split test --scope tool --set rag_query_rewrite_enabled=false --force --title "V0 tool without rewrite"
 .venv/Scripts/python.exe tests/evaluate_rag_retrieval.py compare $beforeRunId $afterRunId
 .venv/Scripts/python.exe tests/evaluate_rag_retrieval.py history
 ```
 
-- `pipeline` 对实际文档处理、索引、检索、重排、筛选及引用格式化计分。`tool` 调用 `rag_search` 使用的同一查询函数，按配置包含 Query Rewrite 和已有的回退。比较改写开关用相同题集、K 和 `--scope tool` 分别运行。Vision 在配置开启时可用于两种范围的索引构建。
-- `--smoke` 允许用 `--limit` 或重复 `--question-id` 选择少量开发题。它也允许显式指定哈希向量。以下示例通过真实 Loader、索引和工具入口运行，使用本地确定性后端并关闭 OCR/Vision 和远程改写。测试集运行要求完整评测。
+- `pipeline` 对实际文档处理、索引、检索、重排、筛选及引用格式化计分。`tool` 经 `rag_search` 的生产查询入口运行。Vision 在配置开启时可用于两种范围的索引构建。历史查询改写实验使用记录对应的代码版本复现。
+- `--smoke` 允许用 `--limit` 或重复 `--question-id` 选择少量开发题。它也允许显式指定哈希向量。以下示例通过真实 Loader、索引和工具入口运行，使用本地确定性后端。测试集运行要求完整评测。
 - `--cases` 供原文件名/关键词题集复跑，模型参数从同一生产配置或显式覆盖取得。POR 的两个题集通过 `--split` 运行。
 
 ```powershell
 $env:PYTHON_DOTENV_DISABLED = '1'
 $env:LANGSMITH_TRACING = 'false'
 $env:OPENAI_AGENTS_DISABLE_TRACING = '1'
-.venv/Scripts/python.exe tests/evaluate_rag_retrieval.py run --scope tool --split dev --smoke --question-id D001 --question-id D004 --question-id D006 --question-id D008 --question-id D025 --set rag_embedding_provider=hash --set rag_vectorstore_provider=memory --set rag_reranker_provider=simple --set rag_multimodal_enabled=false --set rag_query_rewrite_enabled=false
+.venv/Scripts/python.exe tests/evaluate_rag_retrieval.py run --scope tool --split dev --smoke --question-id D001 --question-id D004 --question-id D006 --question-id D008 --question-id D025 --set rag_embedding_provider=hash --set rag_vectorstore_provider=memory --set rag_reranker_provider=simple --set rag_multimodal_enabled=false --set rag_vision_enabled=false
 ```
 
 ### 证据与指标
@@ -67,6 +66,39 @@ $env:OPENAI_AGENTS_DISABLE_TRACING = '1'
 - 每次新运行使用唯一 ID。正常完成后原子写入带校验摘要的结果。失败和中断记录保留，外部强行终止时可能只有 `running` 记录。复用要求版本、完整数据、范围和评测指纹一致，且文件摘要、逐题数量和状态均验证通过。Smoke、部分运行和供应商失败后的降级记录不参与正式复用。
 - `compare` 仅接受完整成功、相同数据/题集/范围/K 和评分口径的记录。返回整体、分类、延迟、建索引与可用模型用量的数值差，以及按最终可见证据判定的新增和已修复失败样本。`history` 从完整 JSON 生成本节总表，保留下面的历史实验。
 - 后续调用可直接导入 `tests.evaluate_rag_retrieval.evaluation_inputs` 和 `run_evaluation`，以及 `tests.rag_eval_records.dataset_fingerprint`、`build_fingerprint`、`find_reusable_record`、`load_record` 和 `compare_records`。CLI 的 `find` 有结果时退出 0，无匹配时输出 JSON `null` 并退出 1。
+
+### PR #89 验收对照
+
+使用冻结 `dataset-v1` 的完整 `test/pipeline` 120 题和 Top 4。合成摘要为 `b0017ecb387d3ba9ef918e1f05096e9211fde3d7352211467aeeab86b910f82d`。改造前代码取自 `b36a75ee611a77a7e2aa44fd0c10e2004b3988b3` 的归档。三组本地运行使用同一 Milvus Lite、MiniLM、BGE 模型缓存，以及 Tesseract 5.5.3.20260724 的 eng 和 chi_sim 语言数据。Vision 关闭。2026-12-04 的历史记录启用了 Vision 配置，另列为参考。
+
+| 记录 | Run ID | 评测指纹 |
+| --- | --- | --- |
+| 既有历史记录 | `20261204T133150Z-3d64733dbe074ebea9c16def90264074` | `b5901c2a5cb98732c93595b0804167410bac60ff2ba9af70d4fe5fc43d2a1d6b` |
+| 同条件改造前基线 | `20261205T005502Z-0d3588776ee8400caecd5f6bb4a3c70f` | `b92242a28ea811dbe6a12c4aad6fe5667b5a82c992febe4c2862068d4d74719a` |
+| 本轮初测 | `20261205T005002Z-c9e74e79abcc46178021a886472dbefd` | `dca19b9ce2c92c4a07cb7a8d75fb033831afa7cc2dc790ed115d98b7f6e1a9e7` |
+| 修复后复测 | `20261205T011119Z-fa9c9bd6afe74803af1a5e6689e5d78b` | `1dd465efb218581769f369aace991265b89c0d0f027778fe12457c025d0c54fd` |
+
+基线与本轮的评分源码指纹不同。现有 `compare` 拒绝直接比较这两类记录。使用现行 `score_view` 复算两份基线已保存的分块和可见摘录，文档与证据聚合值均与各自原记录一致。本轮初测与修复后复测可通过现有 `compare` 比较。结构化分块视图度量保留的排名分块，可见证据视图按实际来源块和定位计分。
+
+| 指标 | 同条件改造前 | 本轮初测 | 修复后 |
+| --- | ---: | ---: | ---: |
+| 结构化分块文档 Recall@4 | 88.07% | 79.20% | 82.72% |
+| 结构化分块证据 Recall@4 | 70.40% | 65.14% | 66.97% |
+| 可见文档 Recall@4 | 88.07% | 84.40% | 84.40% |
+| 可见证据 Hit Rate@4 | 79.82% | 64.22% | 64.22% |
+| 可见证据 Recall@4 | 68.64% | 57.11% | 57.11% |
+| 可见证据 Precision@4 | 23.39% | 28.52% | 28.52% |
+| 可见证据 MRR@4 | 0.6904 | 0.6131 | 0.6147 |
+| 可见完整证据率@4 | 59.63% | 50.46% | 50.46% |
+| 可见排除来源命中率@4 | 3.33% | 6.67% | 6.67% |
+| 索引构建耗时 | 60.25 秒 | 49.29 秒 | 50.91 秒 |
+| 首题后检索均值／P95 | 7.13／9.99 秒 | 6.56／10.56 秒 | 5.81／8.32 秒 |
+
+三组各完成 120 题，每组生成 3,013 个分块，账本记录的模型请求均为 0。初测与改造前对照在本机部分并行，耗时仅供复现参考。历史记录的可见证据 Recall@4 为 70.41%。
+
+初测中 T008 等 22 题的结构化分块名次倒置，修复后为 0 题。T046 的排除来源由第 1 位降到第 3 位，修复恢复了权威性罚分在 sigmoid 分数尺度上的效果。
+
+修复后有 114 题返回至少一个完整索引单元，有 78 题返回至少一个合并分块来源。T011 和 T012 的目标文字可在可见原文中找到，现行评分依照首个分块的定位和摘录边界给出未命中。另有 T040、T062 等样本未返回此前含所需证据的文档。修复后的可见证据 Recall@4 比同条件基线低 11.53 个百分点。11 道无答案题均返回候选，端到端证据缺口报告留待人工验收。详细本地记录保存在 `.tmp/pr89-acceptance/rag-runs/`。
 
 ## 本页速览
 

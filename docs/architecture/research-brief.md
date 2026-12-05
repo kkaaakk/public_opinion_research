@@ -37,15 +37,12 @@ The exact approved version is required to enter research.
 
 `ask_user` requires 1–4 displayable questions, unique bounded IDs, kinds `single`,
 `multiple`, or `text`. Choice questions have 2–8 unique options; text questions
-have no options. Its `brief_md` must be empty. `ready` requires readable Markdown
-with a title and substantive sections and no questions. No duplicate objective,
-scope, constraints or research-question JSON fields exist.
+have no options. Its `brief_md` must be empty. `ready` carries nonempty Markdown
+with an empty list of clarification questions.
 
-The prompt recommends five sections (objective, scope, core questions, constraints,
-completion criteria) and 600–1200 Chinese characters. Headings are not parsed as a
-machine control protocol. `validate_brief` enforces a title/sections, substantive
-content, and at most **2500 estimated tokens** using `estimate_text_tokens`.
-The counter is an application approximation, not a provider tokenizer claim.
+The prompt asks for the research goal, scope, evidence needs, constraints and requested
+deliverable. The model can choose the Markdown layout. `validate_brief` accepts
+nonempty text up to **2500 estimated tokens**, using the application counter.
 An overlong generated Brief gets at most one additional shortening invocation;
 another oversize or invalid result fails explicitly. No string truncation or raw
 query fallback can bypass validation. The shortening prompt preserves all user
@@ -186,16 +183,9 @@ matching release; they are not migrated or replayed by this release.
 
 ## Review and reporting
 
-The Manager reviews completed evidence and chooses any follow-up assignments.
-When it finishes collecting, it sends a structured Review to Report Agent.
-The app binds that Review to the accepted evidence version. Report Agent draws
-on the full approved Brief, current research, organization context and revision
-feedback. It combines analysis, risk assessment and response strategy in Markdown.
+The Manager decides how to research the Brief and returns a synthesized conclusion. The Harness supplies committed specialist references, and the root commits the combined Manager result.
 
-The Manager reads the candidate and returns its structured final decision.
-The root checks the approval, evidence version, Review and report structure
-before publishing. Lifecycle applies authorized recovery on the original
-Run ID and the relay retains its Stream. [Research and delivery](agent-loop.md#研究复核与终稿)
+An independent Step generates Markdown from the locked Brief, the committed conclusion, the specialist reports and their authorized originals within the model's context window. It checks provider completion and marks unsupported citations before delivery. Lifecycle applies authorized recovery on the original Run ID and the relay retains its Stream. [Research and delivery](agent-loop.md#研究复核与终稿)
 
 ## Deployment and rollback
 

@@ -23,7 +23,6 @@ from open_deep_research.config_file import (
     load_configuration,
 )
 from open_deep_research.configuration import Configuration, RetrievalMode, SearchAPI
-from open_deep_research.mcp.domain_filter import DOMAIN_REGISTRY
 from open_deep_research.models.providers import (
     ModelConfigurationError,
     credential_env_name,
@@ -131,17 +130,12 @@ def run_preflight(
     report.add(READY, "configuration", f"Loaded {path.resolve()}")
 
     _check_models(report, configuration)
-    web_available = _check_retrieval(report, configuration)
+    _check_retrieval(report, configuration)
     _check_rag(report, configuration)
-    plugin_research_roles = _check_plugins(report, configuration)
+    _check_plugins(report, configuration)
     _check_optional_mcp(report, configuration)
     _check_budget_and_timeouts(report, configuration)
-    _check_conflicts(
-        report,
-        configuration,
-        web_available=web_available,
-        plugin_research_roles=plugin_research_roles,
-    )
+    _check_config_secrets(report, configuration)
     _check_observability(report, configuration)
     if check_database:
         _check_database(report)
@@ -153,14 +147,11 @@ def _check_models(report: PreflightReport, configuration: Configuration) -> None
     routes = {
         "research_model": configuration.research_model,
         "final_report_model": configuration.final_report_model,
-        "summarization_model": configuration.summarization_model,
     }
     if configuration.memory.compression_enabled:
         routes["rolling_compaction_model"] = configuration.rolling_compaction_model
     if configuration.rag_vision_enabled or configuration.rag_query_image_enabled:
         routes["rag_vision_model"] = configuration.rag_vision_model
-    if configuration.rag_query_rewrite_enabled and rag_requested(configuration):
-        routes["rag_query_rewrite_model"] = configuration.rag_query_rewrite_model
     for field_name, model_ref in routes.items():
         try:
             ref = parse_model_ref(model_ref)
@@ -205,17 +196,17 @@ def _credential_ref(ref) -> str | None:
     return env_name
 
 
-def _check_retrieval(report: PreflightReport, configuration: Configuration) -> bool:
-    """Validate the built-in web interface and report its configured availability."""
+def _check_retrieval(report: PreflightReport, configuration: Configuration) -> None:
+    """Validate a configured built-in web interface."""
     if configuration.search_api == SearchAPI.NONE:
-        return False
+        return
     if configuration.retrieval_mode == RetrievalMode.RAG_ONLY:
         report.add(
             READY,
             "retrieval",
             "Web search is not used by the selected retrieval mode.",
         )
-        return False
+        return
     if configuration.search_api != SearchAPI.TAVILY:
         report.add(
             ERROR,
@@ -223,24 +214,17 @@ def _check_retrieval(report: PreflightReport, configuration: Configuration) -> b
             "The verified Agents SDK research path requires search_api=tavily; "
             "native OpenAI/Anthropic web search is not wired for SDK roles.",
         )
-        return False
+        return
     if not os.getenv("TAVILY_API_KEY"):
         report.add(ERROR, "retrieval", "TAVILY_API_KEY is required for tavily search.")
-        return False
+        return
     report.add(READY, "retrieval", "Tavily search is configured.")
-    return True
 
 
 def _check_rag(report: PreflightReport, configuration: Configuration) -> None:
     """Validate index sources, embedding/vector/reranker backends and OCR."""
     active = rag_requested(configuration)
     if not active:
-        if "internal_knowledge" in (configuration.enabled_business_agents or []):
-            report.add(
-                ERROR,
-                "rag:role",
-                "internal_knowledge is enabled but local RAG is not active.",
-            )
         report.add(READY, "rag", "Local RAG is disabled for this configuration.")
         return
 
@@ -253,13 +237,8 @@ def _check_rag(report: PreflightReport, configuration: Configuration) -> None:
             "Configured knowledge paths do not exist: " + ", ".join(missing),
         )
     elif not _has_indexable_file(paths):
-        level = (
-            ERROR
-            if "internal_knowledge" in (configuration.enabled_business_agents or [])
-            else WARNING
-        )
         report.add(
-            level,
+            WARNING,
             "rag:paths",
             "Configured knowledge paths contain no indexable files.",
         )
@@ -354,12 +333,12 @@ def _check_rag(report: PreflightReport, configuration: Configuration) -> None:
             report.add(READY, "rag:ocr", "OCR is explicitly disabled.")
 
 
-def _check_plugins(report: PreflightReport, configuration: Configuration) -> set[str]:
-    """Validate plugin declarations and return roles with configured public evidence."""
+def _check_plugins(report: PreflightReport, configuration: Configuration) -> None:
+    """Validate configured plugin declarations."""
     enabled = list(configuration.enabled_plugins or [])
     if not enabled:
         report.add(READY, "plugins", "No plugins are enabled.")
-        return set()
+        return
     role_domains = {
         role: domains
         for role, domains in public_opinion_role_domains().items()
@@ -369,7 +348,7 @@ def _check_plugins(report: PreflightReport, configuration: Configuration) -> set
         loaded = load_plugins_for_roles(configuration, role_domains)
     except (ValueError, KeyError) as exc:
         report.add(ERROR, "plugins", str(exc))
-        return set()
+        return
 
     loaded_roles = sum(bool(plugins.plugins) for plugins in loaded.values())
     if not loaded_roles:
@@ -378,23 +357,13 @@ def _check_plugins(report: PreflightReport, configuration: Configuration) -> set
             "plugins",
             "Enabled plugins are not authorized for any enabled business role.",
         )
-        return set()
+        return
     report.add(
         READY,
         "plugins",
         f"Validated plugin configuration for {', '.join(sorted(enabled))} "
         f"across {loaded_roles} role(s).",
     )
-    external_domains = {
-        domain.name for domain in DOMAIN_REGISTRY if domain.external_research
-    }
-    # Manifest tool names reference the existing catalog. Built-in availability
-    # is checked separately and ToolManager still resolves actual tool names.
-    return {
-        role
-        for role, plugins in loaded.items()
-        if any(server.domain in external_domains for server in plugins.servers)
-    }
 
 
 def _check_optional_mcp(report: PreflightReport, configuration: Configuration) -> None:
@@ -506,37 +475,8 @@ def _check_budget_and_timeouts(
         )
 
 
-def _check_conflicts(
-    report: PreflightReport,
-    configuration: Configuration,
-    *,
-    web_available: bool,
-    plugin_research_roles: set[str],
-) -> None:
-    """Reject feature combinations that would silently disable each other."""
-    agents = set(configuration.enabled_business_agents or [])
-    if "internal_knowledge" in agents and not rag_requested(configuration):
-        report.add(
-            ERROR,
-            "conflict",
-            "internal_knowledge requires rag_enabled=true with retrieval_mode "
-            "rag_only or hybrid.",
-        )
-    if "public_signal" in agents and not (
-        web_available or "public_signal" in plugin_research_roles
-    ):
-        report.add(
-            ERROR,
-            "conflict",
-            "public_signal has no external research interface; enable Tavily "
-            "or enable a public research plugin for public_signal.",
-        )
-    if not {"public_signal", "internal_knowledge"} & agents:
-        report.add(
-            ERROR,
-            "conflict",
-            "Enable at least one evidence specialist for report delivery.",
-        )
+def _check_config_secrets(report: PreflightReport, configuration: Configuration) -> None:
+    """Keep credentials out of the versioned configuration and Run snapshots."""
     sensitive = [
         name
         for name in ("dbhub_dsn", "feishu_app_secret", "rag_milvus_token")
@@ -558,8 +498,6 @@ def _check_conflicts(
             + ", ".join(sensitive)
             + "); move them to .env.",
         )
-    if not report.errors:
-        report.add(READY, "conflict", "No conflicting feature combinations.")
 
 
 def _check_observability(

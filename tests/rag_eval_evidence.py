@@ -84,6 +84,8 @@ def fold(text: str) -> str:
 
 def _visible_text(excerpt: str, body: str) -> tuple[str, bool, bool]:
     """Use the actual excerpt and recover only its whitespace/offset alignment."""
+    if excerpt and body.startswith(excerpt):
+        return excerpt, True, excerpt != body
     flattened = " ".join(body.split())
     if excerpt == flattened:
         return body, True, False
@@ -137,7 +139,8 @@ def result_views(
         if not block.startswith(source_lines):
             continue
         _, marker, after = block[len(source_lines) :].partition("EXCERPT:\n")
-        excerpt = after.partition("\n")[0]
+        excerpt = after.rstrip().removesuffix("[Additional matched sources omitted at the response limit.]").rstrip()
+        visible_excerpt = excerpt.removesuffix("[Excerpt truncated at the source limit.]").rstrip()
         if not marker or not excerpt or not citation.excerpt.startswith(excerpt):
             continue
         match = by_chunk.get((citation.source, citation.chunk_id))
@@ -147,7 +150,7 @@ def result_views(
             {
                 **match,
                 "rank": citation.citation_id,
-                "content": excerpt,
+                "content": visible_excerpt,
             }
         )
     return {"internal": internal, "delivered": delivered}

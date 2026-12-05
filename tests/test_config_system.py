@@ -58,7 +58,8 @@ def test_formal_and_smoke_configs_share_one_schema_and_all_fields():
         "section_writer_model",
         "section_writer_model_max_tokens",
     } & Configuration.model_fields.keys()
-    assert smoke.enabled_plugins == []
+    assert formal.enabled_plugins == smoke.enabled_plugins == []
+    assert formal.search_api.value == smoke.search_api.value == "tavily"
     assert smoke.enabled_business_agents == [
         "public_signal",
     ]
@@ -141,10 +142,7 @@ def test_model_routing_has_distinct_tasks():
     assert "compression_model" not in summary
     assert summary["require_approval"] is True
     assert summary["final_report_model"] == "deepseek:deepseek-flash"
-    assert summary["summarization_model"].startswith("volcengine:")
-    assert summary["rag_query_rewrite_model"].startswith("volcengine:")
     assert summary["rolling_compaction_model"].startswith("volcengine:")
-    assert summary["research_model"] != summary["summarization_model"]
     assert summary["rag_vision_model"].startswith("volcengine:")
 
 
@@ -425,7 +423,7 @@ def _temp_config(
     return path
 
 
-def test_preflight_reports_missing_credentials_and_conflicts(tmp_path, monkeypatch):
+def test_preflight_reports_missing_credentials(tmp_path, monkeypatch):
     for name in (
         "TAVILY_API_KEY",
         "APIFY_TOKEN",
@@ -440,16 +438,23 @@ def test_preflight_reports_missing_credentials_and_conflicts(tmp_path, monkeypat
     messages = "\n".join(check.detail for check in report.errors)
     assert "TAVILY_API_KEY" in messages
     assert "DEEPSEEK_API_KEY" in messages
-    assert "APIFY_TOKEN" in messages
+    assert "APIFY_TOKEN" not in messages
 
-    no_rag = _temp_config(
+
+@pytest.mark.parametrize("roles", [[], ["public_signal", "internal_knowledge"]])
+def test_preflight_allows_research_without_configured_evidence_sources(tmp_path, monkeypatch, roles):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
+    monkeypatch.setenv("ARK_API_KEY", "fixture")
+    path = _temp_config(
         tmp_path,
         rag_enabled=False,
         retrieval_mode="web_only",
+        search_api="none",
         enabled_plugins=[],
+        enabled_business_agents=roles,
     )
-    report = run_preflight(no_rag, check_database=False)
-    assert any("internal_knowledge" in check.detail for check in report.errors)
+    report = run_preflight(path, check_database=False)
+    assert not report.errors
 
 
 def test_preflight_accepts_smoke_configuration_without_external_plugins(monkeypatch):
@@ -493,10 +498,6 @@ def test_explicit_plugins_require_credentials_and_can_supply_public_research(
     missing = run_preflight(path, check_database=False)
     assert any(
         check.name == "plugins" and any(key in check.detail for key in credentials)
-        for check in missing.errors
-    )
-    assert any(
-        check.name == "conflict" and "no external research interface" in check.detail
         for check in missing.errors
     )
 

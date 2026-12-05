@@ -74,17 +74,7 @@ PUBLIC_OPINION_AGENT_ALIASES = {
     "social_sentiment": "public_signal",
     "competitor_impact": "public_signal",
 }
-DEFAULT_REPORT_STRUCTURE = """Use this structure to create a report on the user-provided topic:
-
-1. Introduction (no research needed)
-   - Brief overview of the topic area
-
-2. Main Body Sections:
-   - Each section should focus on a sub-topic of the user-provided topic
-
-3. Conclusion
-   - Aim for 1 structural element (either a list or table) that distills the main body sections
-   - Provide a concise summary of the report"""
+DEFAULT_REPORT_STRUCTURE = ""
 LEGACY_RAG_KNOWLEDGE_BASE_PATH = "examples/rag_data"
 LEGACY_RAG_VECTORSTORE_PATH = ".rag_index"
 LEGACY_RAG_MILVUS_URI = ".rag_index/milvus.db"
@@ -235,7 +225,7 @@ class Configuration(BaseModel):
             "x_oap_ui_config": {
                 "type": "text",
                 "default": DEFAULT_PUBLIC_OPINION_AGENTS,
-                "description": "Evidence specialists to enable. Report Agent is always available.",
+                "description": "Evidence specialists to enable for research.",
             }
         },
     )
@@ -739,36 +729,6 @@ class Configuration(BaseModel):
             }
         }
     )
-    rag_query_rewrite_enabled: bool = Field(
-        default=True,
-        metadata={
-            "x_oap_ui_config": {
-                "type": "boolean",
-                "default": True,
-                "description": "Whether to rewrite RAG tool queries into standalone retrieval queries before vector/BM25 search."
-            }
-        }
-    )
-    rag_query_rewrite_model: str = Field(
-        default="volcengine:doubao-seed-2-0-mini-260428",
-        metadata={
-            "x_oap_ui_config": {
-                "type": "text",
-                "default": "openai:gpt-4.1-mini",
-                "description": "Model used to rewrite RAG tool queries before retrieval."
-            }
-        }
-    )
-    rag_query_rewrite_max_tokens: int = Field(
-        default=256,
-        metadata={
-            "x_oap_ui_config": {
-                "type": "number",
-                "default": 256,
-                "description": "Maximum output tokens for RAG query rewriting."
-            }
-        }
-    )
     rag_json_text_fields: Optional[List[str]] = Field(
         default=None,
         optional=True,
@@ -788,39 +748,6 @@ class Configuration(BaseModel):
                 "min": 32,
                 "max": 2048,
                 "description": "Embedding vector width for the built-in hash embedding backend."
-            }
-        }
-    )
-    # 模型配置：为研究、压缩、摘要和最终报告分别选择模型与输出上限。
-    summarization_model: str = Field(
-        default="volcengine:doubao-seed-2-0-mini-260428",
-        metadata={
-            "x_oap_ui_config": {
-                "type": "text",
-                "default": "openai:gpt-4.1-mini",
-                "description": "Model for summarizing research results from Tavily search results"
-            }
-        }
-    )
-    summarization_model_max_tokens: int = Field(
-        default=8192,
-        metadata={
-            "x_oap_ui_config": {
-                "type": "number",
-                "default": 8192,
-                "description": "Maximum output tokens for summarization model"
-            }
-        }
-    )
-    max_content_length: int = Field(
-        default=50000,
-        metadata={
-            "x_oap_ui_config": {
-                "type": "number",
-                "default": 50000,
-                "min": 1000,
-                "max": 200000,
-                "description": "Maximum character length for webpage content before summarization"
             }
         }
     )
@@ -855,11 +782,11 @@ class Configuration(BaseModel):
         }
     )
     final_report_model_max_tokens: int = Field(
-        default=10000,
+        default=8192,
         metadata={
             "x_oap_ui_config": {
                 "type": "number",
-                "default": 10000,
+                "default": 8192,
                 "description": "Maximum output tokens for final report model"
             }
         }
@@ -1030,7 +957,7 @@ class Configuration(BaseModel):
             "x_oap_ui_config": {
                 "type": "textarea",
                 "default": DEFAULT_REPORT_STRUCTURE,
-                "description": "Markdown structure for final report synthesis.",
+                "description": "Optional structure guidance for the final report.",
             }
         },
     )
@@ -1100,8 +1027,6 @@ class Configuration(BaseModel):
         _apply_rag_path_compatibility(self)
         if self.max_structured_output_retries < 1:
             raise ValueError("max_structured_output_retries must be at least 1.")
-        if self.max_content_length <= 0:
-            raise ValueError("max_content_length must be greater than 0.")
         if self.rag_enabled and self.retrieval_mode == RetrievalMode.WEB_ONLY:
             raise ValueError(
                 "retrieval_mode must be rag_only or hybrid when rag_enabled is true."
@@ -1146,15 +1071,10 @@ class Configuration(BaseModel):
         for field_name in (
             "research_model",
             "final_report_model",
-            "summarization_model",
             "rolling_compaction_model",
         ):
             if not str(getattr(self, field_name)).strip():
                 raise ValueError(f"{field_name} must not be empty.")
-        if self.rag_query_rewrite_enabled and not self.rag_query_rewrite_model.strip():
-            raise ValueError(
-                "rag_query_rewrite_model must not be empty when query rewrite is enabled."
-            )
         if self.rag_chunk_size <= 0:
             raise ValueError("rag_chunk_size must be greater than 0.")
         if self.rag_chunk_overlap < 0:
@@ -1171,8 +1091,6 @@ class Configuration(BaseModel):
             raise ValueError("rag_rrf_rank_constant must be greater than 0.")
         if not 0 <= self.rag_structured_metadata_weight <= 1:
             raise ValueError("rag_structured_metadata_weight must be between 0 and 1.")
-        if self.rag_query_rewrite_max_tokens <= 0:
-            raise ValueError("rag_query_rewrite_max_tokens must be greater than 0.")
         if self.rag_milvus_metric_type.strip().upper() not in {"COSINE", "IP", "L2"}:
             raise ValueError("rag_milvus_metric_type must be COSINE, IP, or L2.")
         if self.rag_multimodal_provider.strip().lower() not in {

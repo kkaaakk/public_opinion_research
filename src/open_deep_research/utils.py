@@ -23,7 +23,6 @@ from open_deep_research.models import get_api_key_for_model
 from open_deep_research.search.tavily import (
     TAVILY_SEARCH_DESCRIPTION,
     get_tavily_api_key,
-    summarize_webpage,
     tavily_search,
     tavily_search_async,
 )

@@ -1,52 +1,34 @@
-"""Contracts for the Manager's business-only state."""
-
-from dataclasses import fields
+"""Contracts for the state that remains at the research boundary."""
 
 import open_deep_research.state as state_module
-from open_deep_research.state import (
-    ApprovedBrief,
-    ResearchArtifact,
-    ResearchResult,
-    RunState,
-)
-
-
-def artifact(identity, *, role="public_signal", report="Cited evidence"):
-    return ResearchArtifact(
-        id=identity,
-        role=role,
-        task="Confirm the timeline",
-        evidence_collected=True,
-        result=ResearchResult(report=report, findings=["Timeline verified"], evidence_gaps=[]),
-    )
-
-
-def test_run_state_contains_only_business_artifacts():
-    assert {field.name for field in fields(RunState)} == {
-        "brief", "research_results", "review", "report", "report_approval",
-    }
+from open_deep_research.runtime.sdk_context import ObservedToolResult, SDKContextHarness
+from open_deep_research.state import ManagerResult
 
 
 def test_legacy_state_channels_are_removed():
     for name in (
         "DeepResearchState", "WorkflowState", "RuntimeState", "AgentInputState",
         "ResearchTask", "agents_reducer", "workflow_reducer", "runtime_reducer",
+        "ReportArtifact", "ResearchArtifact", "RunState",
     ):
         assert not hasattr(state_module, name)
 
 
-def test_an_evidence_version_is_order_independent_and_bound_to_the_brief():
-    brief = ApprovedBrief("Approved content", "brief-2")
-    early = artifact("public-v1")
-    later = artifact("public-v2", report="A distinct follow-up with citations")
-    knowledge = artifact("internal-v1", role="internal_knowledge")
-    results = {"early-call": early, "knowledge-call": knowledge, "later-call": later}
-    state = RunState(brief, results)
-    replay = RunState(brief, dict(reversed(tuple(results.items()))))
-    assert state == replay
-    assert state.research_version == replay.research_version
-    assert state.research_version != RunState(brief, {"early-call": early}).research_version
-    assert state.research_version != RunState(ApprovedBrief(brief.markdown, "brief-1"), results).research_version
-    assert state.research_results["early-call"].result.report == "Cited evidence"
-    assert state.research_results["later-call"].result.report == later.result.report
-    assert not RunState(brief).research_results
+def test_manager_uses_successful_specialist_references_in_stable_turn_order():
+    manager = SDKContextHarness(role="manager", task_id="manager")
+    early, later, failed = ("RESEARCH_" + n * 20 for n in "123")
+    manager.results["later"] = ObservedToolResult(
+        "later", "public_signal", "{}", 2, status="succeeded", result_ref=later,
+    )
+    manager.results["failed"] = ObservedToolResult(
+        "failed", "public_signal", "{}", 1, status="failed", result_ref=failed,
+    )
+    manager.results["early"] = ObservedToolResult(
+        "early", "internal_knowledge", "{}", 1, status="succeeded", result_ref=early,
+    )
+    manager.results["page"] = ObservedToolResult(
+        "page", "get_research_result", "{}", 3, status="succeeded", result_ref=early, internal=True,
+    )
+    result = ManagerResult(conclusion="Some facts remain unresolved.", research_refs=manager.research_refs())
+    assert result.research_refs == [early, later]
+    assert set(result.model_dump()) == {"conclusion", "research_refs"}

@@ -502,7 +502,6 @@ def _print_report(report: PreflightReport) -> None:
         for name in (
             "research_model",
             "final_report_model",
-            "summarization_model",
             "manager_max_turns",
             "specialist_max_turns",
             "search_api",

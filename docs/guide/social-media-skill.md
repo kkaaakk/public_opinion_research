@@ -1,6 +1,6 @@
 # 社媒与黑猫投诉采集
 
-`social-research` 在 `config.yaml` 中默认启用，由 `public_signal` 使用。在 `.env` 设置 `APIFY_TOKEN`，通过 `uv run por doctor --config config.yaml` 检查插件清单、Skill 和凭据是否就绪。插件启用时，凭据缺失会使预检报错。执行时，必需的 MCP 服务发现失败会中止工具装配。 [插件清单](../../plugins/social-research/plugin.json) · [MCP 声明](../../plugins/social-research/mcp.json)
+默认公开取证使用 Tavily。在 `config.yaml` 的 `enabled_plugins` 加入 `social-research` 后，`public_signal` 可使用小红书、抖音、微博及黑猫投诉采集。在 `.env` 设置 `APIFY_TOKEN`，通过 `uv run por doctor --config config.yaml` 检查插件清单、Skill 和凭据是否就绪。插件启用时，凭据缺失会使预检报错。执行时，必需的 MCP 服务发现失败会中止工具装配。 [插件清单](../../plugins/social-research/plugin.json) · [MCP 声明](../../plugins/social-research/mcp.json)
 
 ## 工具与 Skills
 

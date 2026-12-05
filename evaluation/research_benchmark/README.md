@@ -4,6 +4,8 @@
 
 生产基线为 GitHub `main` 的 `bfa0f17db5745b77026f151af6fc1be0c42becd4`。评测以独立入口调用生产执行组件。工具数据来自 [固定案例](case.json)，公开链接使用 `.test` 域名，企业材料同样为虚构资料。[模型和预算配置](live_config.json) 可通过 `--config` 指定。每行原始数据记录配置、Git 树、实验时间、环境和状态。
 
+这些记录使用 v9 的报告 Agent 与审核边界。复现时使用包含同版脚本与依赖锁的 [v9 源码快照](https://github.com/kkaaakk/public_opinion_research/tree/b36a75ee611a77a7e2aa44fd0c10e2004b3988b3)。
+
 ## 初始化
 
 在仓库根目录使用 PowerShell。Compose 复用仓库 PostgreSQL 17.6 镜像和测试约定，每个评测批次使用临时数据库。恢复实验为每个样本独立建库。默认地址仅绑定本机，可通过 `--postgres-port` 改端口，或把 `TEST_DBOS_DATABASE_URL` 指向有建库权限的本地 PostgreSQL。测试数据库名称由脚本生成并在退出时清理。

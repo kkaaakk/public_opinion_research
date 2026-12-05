@@ -1,90 +1,196 @@
-"""Report execution, publication, and native retry contracts."""
+"""Report delivery and authorized rewind on a real PostgreSQL DBOS journal."""
 
-
-import json
-from dataclasses import replace
-
+import httpx
 import manager_sdk_support as fixture
 import pytest
-from agents.testing import assistant_message, function_call
+from agents.testing import assistant_message
 from dbos_support import retry_observed_failure
-from sdk_model_support import Reply
+from sdk_model_support import Reply, install_inference
+from sqlalchemy import text
 
-from open_deep_research.models import sdk
-from open_deep_research.runtime.sdk_runtime import MeteredModel
-from open_deep_research.state import ManagerResult
-from open_deep_research.workflow.dbos_config import native_client
+from open_deep_research.workflow import dbos_workflow
+from open_deep_research.workflow.dbos_config import domain_engine, native_client
 from open_deep_research.workflow.execution import stage_context
 
+pytestmark = pytest.mark.integration
+REPORT_STAGE = "generate_final_report"
 
-@pytest.mark.integration
-@pytest.mark.parametrize(
-    "first_reply", [Reply(""), Reply("Partial synthesis", status="length")]
-)
-def test_incomplete_synthesis_retries_last_response_without_repeating_roles(
-    native_case, monkeypatch, first_reply
-):
+
+def _observe_report(monkeypatch, respond):
+    def dispatch(request):
+        scope = stage_context.get()
+        if scope is not None and scope.name == REPORT_STAGE:
+            assert not request.tools and request.schema_name is None
+            return respond(request)
+        return None
+
+    install_inference(monkeypatch, dispatch)
+
+
+def _usage_by_stage(run_id):
+    with domain_engine().connect() as db:
+        rows = db.execute(text("""
+            SELECT stage_id, count(*), sum((CAST(usage AS jsonb)->>'total_tokens')::int)
+            FROM por_domain.model_attempts WHERE run_id=:r GROUP BY stage_id
+        """), {"r": run_id}).all()
+    return {stage.rsplit(":", 1)[-1]: (calls, tokens or 0) for stage, calls, tokens in rows
+            if stage.endswith((REPORT_STAGE, "manager_research", "plan_research"))}
+
+
+def test_truncated_report_resumes_at_shorter_attempt_without_new_research(native_case, monkeypatch):
     case = native_case
-    calls, rejections = [], []
-    original_response = MeteredModel._response
+    prompts = []
+
+    def reply(request):
+        prompts.append(request.prompt)
+        if len(prompts) <= 3:
+            return Reply("Partial output must never be delivered", status="length")
+        return fixture.FINAL_REPORT
+
+    _observe_report(monkeypatch, reply)
+    run = case.create()
+    run_id = run["run_id"]
+    failed = case.wait(run, lambda r: r["events_complete"])
+    assert failed["status"] == "failed" and failed["settlement"] == "settled"
+    assert failed["retry_safe"] and failed["current_step"] == REPORT_STAGE
+    assert not failed["report"]
+    assert "The prior response was truncated" not in prompts[0]
+    assert "The prior response was truncated. Condense optional detail" in prompts[1]
+    assert prompts[1] == prompts[2]
+
+    client = native_client()
+    steps = client.list_workflow_steps(run_id)
+    checkpoint, = [step for step in steps if step["function_name"] == "por.research_conclusion"]
+    report_attempts = [step for step in steps if step["function_name"] == "por.generate_report"]
+    assert checkpoint["function_id"] < report_attempts[0]["function_id"]
+    target = dbos_workflow.failure_target(case.client.native(run_id), steps)
+    assert target["start_step"] == report_attempts[-1]["function_id"] and target["requires_model"]
+    usage = _usage_by_stage(run_id)
+    assert usage[REPORT_STAGE] == (3, 30)
+
+    retry_observed_failure(case, run, "report-retry", failed)
+    done = case.wait(run, lambda r: r["status"] == "completed" and r["events_complete"])
+    assert done["generation"] == 1 and done["settlement"] == "settled"
+    assert len(prompts) == 4 and prompts[-1] == prompts[-2]
+    assert case.calls == {"public_signal": 1, "internal_knowledge": 1}
+    assert len(case.models) == 2
+    assert done["usage"]["model_calls"] == failed["usage"]["model_calls"] + 1
+    assert done["usage"]["tool_calls"] == failed["usage"]["tool_calls"]
+    after_usage = _usage_by_stage(run_id)
+    assert after_usage["manager_research"] == usage["manager_research"]
+    assert after_usage[REPORT_STAGE] == (4, 40)
+    assert done["report"].startswith(fixture.FINAL_REPORT + "\n\n---")
+    assert client.retrieve_workflow(run_id).get_result()["research"] == checkpoint["output"]
+    events = case.client.read_events(run_id, case.owner, 0, 10000)
+    assert sum(event["type"] == "agent_report" for event in events) == 2
+    assert sum(event["type"] == "research_review" for event in events) == 1
+    assert sum(event["type"] == "report" for event in events) == 1
+    visible_outputs = [
+        event["output_chars"] for event in events
+        if event.get("event") == "tool" and event.get("status") == "returned"
+    ]
+    assert len(visible_outputs) == 2 and min(visible_outputs) > 0
+    assert "Partial output" not in str(events)
+    assert events[-1]["type"] == "done" and events[-1]["status"] == "completed"
+
+
+def test_wrapped_connection_error_uses_bounded_metered_retry(native_case, monkeypatch):
+    prompts = []
+
+    def reply(request):
+        prompts.append(request.prompt)
+        if len(prompts) == 1:
+            raise RuntimeError("Provider wrapper") from httpx.ConnectError("Fixture connection lost")
+        return fixture.FINAL_REPORT
+
+    _observe_report(monkeypatch, reply)
+    run = native_case.create()
+    done = native_case.wait(run, lambda r: r["events_complete"])
+    assert done["status"] == "completed" and done["generation"] == 0
+    assert len(prompts) == 2 and prompts[0] == prompts[1]
+    assert _usage_by_stage(run["run_id"])[REPORT_STAGE] == (2, 10)
+    assert not done["usage"]["usage_complete"]
+
+
+def test_report_removes_unsupported_links_and_delivers_after_an_empty_response(native_case, monkeypatch):
+    case = native_case
+    prompts = []
+    replies = iter((
+        Reply(" "),
+        Reply(fixture.FINAL_REPORT.replace("https://example.test", "https://unverified.test")),
+    ))
+
+    def reply(request):
+        prompts.append(request.prompt)
+        return next(replies)
+
+    _observe_report(monkeypatch, reply)
+    run = case.create()
+    run_id = run["run_id"]
+    done = case.wait(run, lambda r: r["events_complete"])
+    assert done["status"] == "completed" and done["settlement"] == "settled"
+    assert done["generation"] == 0
+    assert "recall notice（来源未核实）" in done["report"] and "unverified.test" not in done["report"]
+    assert len(prompts) == 2 and prompts[0] == prompts[1]
+    steps = native_client().list_workflow_steps(run_id)
+    attempts = [step["output"] for step in steps if step["function_name"] == "por.generate_report"]
+    assert [attempt["status"] for attempt in attempts] == ["empty", "completed"]
+    assert _usage_by_stage(run_id)[REPORT_STAGE] == (2, 20)
+    assert case.calls == {"public_signal": 1, "internal_knowledge": 1}
+    events = case.client.read_events(run_id, case.owner, 0, 10000)
+    assert sum(event["type"] == "report" for event in events) == 1
+    assert events[-1]["type"] == "done" and events[-1]["status"] == "completed"
+
+
+def test_cannot_deliver_partial_report_when_budget_runs_out(native_case, monkeypatch):
+    case = native_case
+    case.cfg["configurable"]["max_model_calls"] = 8
+    _observe_report(monkeypatch, lambda _: Reply("Truncated", status="length"))
+    run = case.create()
+    failed = case.wait(run, lambda r: r["events_complete"])
+    assert failed["status"] == "failed" and not failed["report"]
+    assert failed["usage"]["model_calls"] == 8
+    assert failed["error"]["kind"] == "budget_exhausted" and not failed["retry_safe"]
+    assert _usage_by_stage(run["run_id"])[REPORT_STAGE] == (1, 10)
+
+
+def test_gap_report_is_valid_and_committed_report_survives_delivery_retry(native_case, monkeypatch):
+    case = native_case
+    replacement = "# Recall inquiry\n\n## Conclusion\nThe target material could not be verified.\n\n## Limits\nNo source verified the target."
+    prompts = []
+    renders = []
+
+    def reply(request):
+        prompts.append(request.prompt)
+        assert "The target notice was unavailable." in request.prompt
+        assert "https://example.test/recall" in request.prompt
+        return replacement
+
+    def render(*args):
+        renders.append(1)
+        if len(renders) == 1:
+            raise RuntimeError("Fixture delivery failure after report commit")
+        return original(*args)
+
+    _observe_report(monkeypatch, reply)
     original_turn = fixture.manager_turn
 
-    async def response(model, identity, **kwargs):
-        result = await original_response(model, identity, **kwargs)
-        if stage_context.get().name != "report_agent":
-            return result
-        calls.append(identity)
-        if len(calls) != 1:
-            return result
-        sdk._completion.get().status = first_reply.status
-        return replace(result, output=[assistant_message(first_reply.content)])
-
-    def manager_turn(prompt, items, tools):
-        outputs = fixture.manager_outputs(items)
-        receipt = outputs.get("draft", "")
-        if not receipt.startswith("Error executing tool:"):
+    def conclude_gap(prompt, items, tools):
+        if not fixture.manager_outputs(items):
             return original_turn(prompt, items, tools)
-        if not rejections:
-            rejections.append(receipt)
-            failed = ManagerResult(approved=False, report_id="", reason="Report output incomplete.")
-            return [assistant_message(failed.model_dump_json())]
-        if "replacement" not in outputs:
-            return [fixture.report_call("replacement")]
-        result_id = json.loads(outputs["replacement"])["result_id"]
-        if "audit-replacement" not in outputs:
-            return [function_call(
-                "get_research_result", {"result_id": result_id, "section": "markdown"},
-                call_id="audit-replacement",
-            )]
-        approved = ManagerResult(approved=True, report_id=result_id, reason="Complete report reviewed.")
-        return [assistant_message(approved.model_dump_json())]
+        return [assistant_message(fixture.research_conclusion(gap=True))]
 
-    monkeypatch.setattr(MeteredModel, "_response", response)
-    monkeypatch.setattr(fixture, "manager_turn", manager_turn)
+    monkeypatch.setattr(fixture, "manager_turn", conclude_gap)
+    original = dbos_workflow.render_report
+    monkeypatch.setattr(dbos_workflow, "render_report", render)
     run = case.create()
-    failed = case.wait(
-        run,
-        lambda r: r["status"] == "failed"
-        and r["events_complete"],
-    )
-    assert failed["retry_safe"] and len(calls) == len(rejections) == 1
-    assert failed["current_step"] == "manager_research" and not failed["report"]
+    failed = case.wait(run, lambda r: r["events_complete"])
+    assert failed["status"] == "failed" and failed["current_step"] == "deliver_report"
+    assert not failed["report"]
     assert case.calls == {"public_signal": 1, "internal_knowledge": 1}
-    retry_observed_failure(case, run, "replace-incomplete-response", failed)
-    done = case.wait(
-        run,
-        lambda r: r["status"] == "completed"
-        and r["events_complete"],
-    )
-    assert len(calls) == 2 and calls[0] != calls[1]
+    retry_observed_failure(case, run, "deliver-committed", failed)
+    done = case.wait(run, lambda r: r["status"] == "completed" and r["events_complete"])
+    assert len(renders) == 2 and len(prompts) == 1
+    assert done["usage"] == failed["usage"]
     assert case.calls == {"public_signal": 1, "internal_knowledge": 1}
-    assert done["usage"]["model_calls"] == failed["usage"]["model_calls"] + 4
-    assert done["completed_steps"].count("manager_research") == 1
-    assert done["report"].startswith(fixture.FINAL_REPORT + "\n\n---")
-    report_steps = [
-        step["output"] for step in native_client().list_workflow_steps(run["run_id"])
-        if step["function_name"] == "por.manager_tool"
-        and step["output"]["tool_name"] == "report_agent"
-    ]
-    assert [record["status"] for record in report_steps] == ["failed", "succeeded"]
-    assert report_steps[-1]["observation"]["markdown"] == fixture.FINAL_REPORT
+    assert done["report"].startswith(replacement)

@@ -9,19 +9,16 @@
 
 extends: config.yaml
 
-# The Manager can request follow-up evidence, read the candidate pages, and audit them.
+# The Manager can request focused follow-up evidence before returning its conclusion.
 manager_max_turns: 10
 specialist_max_turns: 10
-max_content_length: 8000
 max_structured_output_retries: 2
 workflow_step_timeout_seconds: 900
 allow_clarification: false
 
-# Smaller Run ceilings for one narrow search. Each web_search summarizes up
-# to eight pages. Plan, nested summaries, research and report calls use the
-# same model limit. Input and output limits use settled provider tokens.
-# Output caps stay inherited from config.yaml: real deepseek-flash output also
-# carries reasoning tokens, so the formal 16384 caps are the ones smoke uses.
+# Smaller Run ceilings for a narrow search. Plan, research and report calls
+# share the model limit. Input and output limits use settled provider tokens.
+# Output caps inherit the formal research (16384) and report (8192) settings.
 # Process-level tracing only applies when this file starts its own Executor;
 # a shared Executor keeps the formal config.yaml tracing state.
 tracing_enabled: false
@@ -38,7 +35,6 @@ retrieval_mode: web_only
 rag_multimodal_enabled: false
 rag_vision_enabled: false
 rag_query_image_enabled: false
-rag_query_rewrite_enabled: false
 enabled_business_agents:
   - public_signal
 enabled_plugins: []

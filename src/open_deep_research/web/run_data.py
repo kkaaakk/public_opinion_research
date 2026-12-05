@@ -204,6 +204,7 @@ def sdk_observation(payload: dict) -> dict:
         "duration_ms",
         "batch_size",
         "context_chars",
+        "output_chars",
         "compacted_calls",
         "nodes",
         "edges",

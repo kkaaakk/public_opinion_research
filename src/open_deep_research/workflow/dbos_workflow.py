@@ -22,7 +22,7 @@ from open_deep_research.observability.telemetry import (
     correlation,
     dbos_scope,
 )
-from open_deep_research.state import ApprovedBrief, RunState
+from open_deep_research.state import ApprovedBrief, ManagerResult
 from open_deep_research.web.run_data import (
     RunConflict,
     db_time,
@@ -58,6 +58,7 @@ from open_deep_research.workflow.execution import (
 )
 from open_deep_research.workflow.transactions import (
     REPORT_STAGE,
+    commit_research,
     commit_stage,
     report_delivery_committed,
     stage_event,
@@ -415,7 +416,7 @@ def render_report(run_id, markdown, config):
 @dbos_scope
 async def run_workflow(run_id):
     from open_deep_research.workflow.manager import run_manager
-    from open_deep_research.workflow.reporting import require_approved_report
+    from open_deep_research.workflow.reporting import generate_report
 
     generation = await asyncio.to_thread(run_generation, run_id)
     try:
@@ -426,23 +427,27 @@ async def run_workflow(run_id):
         brief = await prepare_research(run_id, request, messages, config)
         if not isinstance(brief, ApprovedBrief):
             return brief
-        state = RunState(brief)
         async with observe_stage(
             run_id, "manager_research", config, timeout=request["data"]["run_seconds"]
         ):
-            decision = await run_manager(run_id, state, config)
+            conclusion = await run_manager(run_id, brief, config)
+            research, interrupted = await owned_io(commit_research, stage_scope(), conclusion)
+            if interrupted is not None:
+                raise interrupted
+            await publish_stage(stage_scope())
+
+        async with observe_stage(run_id, "generate_final_report", config):
+            markdown = await generate_report(run_id, brief, ManagerResult.model_validate(research), config)
             await publish_stage(stage_scope())
 
         async with observe_stage(run_id, REPORT_STAGE, config):
-            candidate = require_approved_report(state, decision)
             report = await DBOS.run_step_async(
-                {"name": "por.render_report"}, render_report, run_id, candidate.markdown, config
+                {"name": "por.render_report"}, render_report, run_id, markdown, config
             )
             await publish_stage(stage_scope(), report=report)
         return {
             "report": {"final": report},
-            "report_approval": decision.model_dump(mode="json"),
-            "review": candidate.review.model_dump(mode="json"),
+            "research": research,
         }
     except Exception as exc:
         if isinstance(persisted_control_error(exc), RunCancellationRequested):
@@ -637,7 +642,7 @@ def commit_status(step):
     return output.get("status") if isinstance(output, dict) else None
 
 
-MODEL_STEPS = {"por.llm", "_model_call_step"}
+MODEL_STEPS = {"por.llm", "_model_call_step", "por.generate_report"}
 
 
 def failure_target(workflow, steps=None):

@@ -18,6 +18,7 @@ from open_deep_research.llm.context import (
     resolve_context_capacity,
 )
 from open_deep_research.runtime import sdk_context
+from open_deep_research.runtime.agent_memory import tool_result_reference
 from open_deep_research.runtime.compaction import (
     RollingCompactOutput,
     summarize_history,
@@ -138,7 +139,7 @@ def test_compaction_summarizes_older_turns_and_keeps_recent_raw(monkeypatch):
     harness.run_id = "run"
     harness.results["call-0"] = ObservedToolResult(
         "call-0", "search", "{}", 1,
-        status="succeeded", evidence=True, result_ref=ref,
+        status="succeeded", result_ref=ref, description="County notice dated April 3.",
     )
 
     async def summarize(*_args, **_kwargs):
@@ -159,13 +160,13 @@ def test_compaction_summarizes_older_turns_and_keeps_recent_raw(monkeypatch):
     assert not any("call-0" in text or "call-1" in text for text in texts)
     assert harness.history_summary["covered_history_until"] == 7
     assert harness.history_summary["text"].startswith("older research summarized")
-    assert ref in harness.history_summary["text"]
+    assert f"{ref}: County notice dated April 3." in harness.history_summary["text"]
     assert harness.history_summary["progress"] == "sources checked; verify the next date"
     assert any("verify the next date" in text for text in texts)
     assert json.dumps(data.input) == before
 
 
-@pytest.mark.parametrize("role", ["manager", "public_signal", "internal_knowledge", "report_agent"])
+@pytest.mark.parametrize("role", ["manager", "public_signal", "internal_knowledge"])
 def test_compaction_preserves_only_visible_references_from_the_slice_and_prior_progress(
     monkeypatch, role
 ):
@@ -175,12 +176,20 @@ def test_compaction_preserves_only_visible_references_from_the_slice_and_prior_p
         "TOOL_" + digit * 64 for digit in "abcdef0"
     )
     public, internal = ("RESEARCH_" + digit * 20 for digit in "ab")
-    report = "REPORT_" + "c" * 20
-    harness.accepted_artifacts = {
-        public: ("public_signal", (public_tool, unseen, embedded)),
-        internal: ("internal_knowledge", (internal_tool,)),
-        report: ("report_agent", ()),
-    }
+    parent = harness if role == "manager" else _harness()
+    parent.run_id = "run"
+    parent.role = "manager"
+    parent.model_turn = 2
+    parent.results["public"] = ObservedToolResult(
+        "public", "public_signal", "{}", 1, status="succeeded", result_ref=public,
+        evidence_sources={ref: "public_signal" for ref in (public_tool, unseen, embedded)},
+    )
+    parent.results["internal"] = ObservedToolResult(
+        "internal", "internal_knowledge", "{}", 1, status="succeeded", result_ref=internal,
+        evidence_sources={internal_tool: "internal_knowledge"},
+    )
+    if parent is not harness:
+        harness.inherit_memory(parent)
     harness.results["call-1"] = ObservedToolResult(
         "call-1", "load_skill", "{}", 2, status="succeeded", result_ref=own,
     )
@@ -189,8 +198,8 @@ def test_compaction_preserves_only_visible_references_from_the_slice_and_prior_p
     )
     data.input[6]["output"] += " " + " ".join((own, public, internal, forged, failed, embedded + "f"))
     harness.history_summary = {
-        "text": f"Earlier candidate {report}",
-        "progress": f"Check originals {public_tool} and {internal_tool}",
+        "text": f"Earlier accepted findings\n{public}: Public notice research.\n{internal}: Internal policy research.",
+        "progress": f"{public_tool}: Published notice.\n{internal_tool}: Policy excerpt.",
         "covered_history_until": 4,
         "prefix_digest": digest(data.input[:4]),
         "version": 1,
@@ -204,12 +213,44 @@ def test_compaction_preserves_only_visible_references_from_the_slice_and_prior_p
     expected = {own, public, public_tool}
     if role != "public_signal":
         expected.update((internal, internal_tool))
-    if role in {"manager", "report_agent"}:
-        expected.add(report)
     memory = result.input[1]["content"]
     assert sdk_context.references_in(memory) == expected
     assert memory.count(own) == 1
+    assert f"{public_tool}: Published notice." in memory
     assert harness.history_summary["covered_history_until"] == 10
+
+
+def test_successive_compactions_retain_an_inherited_reference_description(monkeypatch):
+    harness = _harness()
+    harness.run_id = "run"
+    harness.config = harness.config.model_copy(update={"rolling_compaction_model_max_tokens": 115})
+    raw = {"output": "County notice dated April 3. " + "Further notice details. " * 60}
+    ref = tool_result_reference("run", "public_signal", raw)
+    parent = _harness()
+    parent.run_id = "run"
+    parent.role = "manager"
+    parent.model_turn = 2
+    parent.results["public"] = ObservedToolResult(
+        "public", "public_signal", "{}", 1, status="succeeded",
+        result_ref="RESEARCH_" + "a" * 20, evidence_sources={ref: "public_signal"},
+    )
+    harness.inherit_memory(parent)
+    reads = []
+
+    async def load(run_id, role, key):
+        reads.append((run_id, role, key))
+        return raw
+
+    monkeypatch.setattr(sdk_context, "load_memory", load)
+    first = RollingCompactOutput(rolling_summary="Opened the notice.", research_progress="Check the date.")
+    saved = asyncio.run(harness._retain_references(first, f"Read {ref}.", "", ""))
+    second = RollingCompactOutput(rolling_summary=f"Check {ref}.", research_progress="Continue verification.")
+    merged = asyncio.run(harness._retain_references(second, "Another research turn.", saved, first.research_progress))
+    for text, draft in [(saved, first), (merged, second)]:
+        assert f"{ref}: County notice dated April 3." in text
+        assert raw["output"] not in text
+        assert estimate_text_tokens(text + "\n" + draft.research_progress) <= 115
+    assert reads == [("run", "public_signal", ref)]
 
 
 @pytest.mark.parametrize("bound", ["summary", "model_input"])
@@ -218,7 +259,7 @@ def test_reference_repair_respects_both_limits_without_advancing_cursor(monkeypa
     harness.run_id = "run"
     ref = "TOOL_" + "a" * 64
     harness.results["call-1"] = ObservedToolResult(
-        "call-1", "load_skill", "{}", 2, status="succeeded", result_ref=ref,
+        "call-1", "load_skill", "{}", 2, status="succeeded", result_ref=ref, description="Skill guidance.",
     )
     data.input[6]["output"] += " " + ref
     previous = {
@@ -228,7 +269,7 @@ def test_reference_repair_respects_both_limits_without_advancing_cursor(monkeypa
     harness.history_summary = previous
     summary = RollingCompactOutput(rolling_summary="Compact", research_progress="Next")
     agent = SimpleNamespace(tools=[])
-    unrepaired = harness._render_input(data, 1, (0, 0), {
+    unrepaired = harness._render_input(data, 1, {
         "text": summary.rolling_summary, "progress": summary.research_progress, "covered_history_until": 10,
     })
     harness.config = harness.config.model_copy(update={
@@ -250,6 +291,40 @@ def test_reference_repair_respects_both_limits_without_advancing_cursor(monkeypa
         asyncio.run(harness._compact_history(data, agent))
     assert len(calls) == 1 and ref in calls[0]
     assert harness.history_summary is previous
+
+
+def test_history_masks_only_old_outputs_before_asking_for_a_summary(monkeypatch):
+    harness, data = _input(payload_size=1)
+    for turn, index in enumerate((3, 6, 9)):
+        item = data.input[index]
+        item["output"] = f"Source {turn}. " + "full evidence " * 300
+        call = ObservedToolResult(
+            item["call_id"], "search", "{}", turn + 1, status="succeeded",
+            result_ref="TOOL_" + str(turn) * 64,
+        )
+        harness.results[call.tool_call_id] = call
+        harness.set_tool_view(call, item["output"])
+    original = json.dumps(data.input)
+    agent = SimpleNamespace(tools=[])
+    paged = harness._estimate(harness._tool_view(data), agent)
+    masked = harness._estimate(harness._tool_view(data, shadow_before=7), agent)
+    capacity = int((paged + masked) / (2 * harness.config.memory.compact_threshold)) + 128
+    harness.config = harness.config.model_copy(update={"context_capacity_tokens": capacity})
+
+    async def unexpected(*_args, **_kwargs):
+        pytest.fail("The first pages and old-turn masking already fit")
+
+    monkeypatch.setattr(sdk_context, "summarize_history", unexpected)
+    result = asyncio.run(harness._compact_history(data, agent))
+    assert json.dumps(data.input) == original
+    for index in (3, 6, 9):
+        assert result.input[index - 1] == data.input[index - 1]
+        assert result.input[index]["call_id"] == data.input[index]["call_id"]
+    old = json.loads(result.input[3]["output"])
+    assert old["result_ref"] == "TOOL_" + "0" * 64 and old["description"].startswith("Source 0")
+    recent = json.loads(result.input[9]["output"])
+    assert recent["content"] == data.input[9]["output"][:harness.config.memory.tool_result_max_chars]
+    assert recent["next_offset"] == harness.config.memory.tool_result_max_chars
 
 
 def test_compaction_preserves_call_and_output_pairing(monkeypatch):
@@ -280,29 +355,6 @@ def test_compaction_preserves_call_and_output_pairing(monkeypatch):
     )
     assert calls == ["call-2", "pending"]
     assert outputs == ["call-2"]
-
-
-def test_compaction_keeps_the_current_candidate_available_for_audit(monkeypatch):
-    harness, data = _input()
-    agent = SimpleNamespace(tools=[])
-    harness.config = Configuration(
-        research_model="openai:fixture",
-        context_capacity_tokens=int(harness._estimate(data, agent) / 0.9),
-        memory={"recent_model_turns": 1},
-    )
-    harness.protected_tool_call_id = "call-0"
-
-    async def summarize(history, **_kwargs):
-        assert "call-1" in history and "call-0" in history
-        return RollingCompactOutput(rolling_summary="Older evidence summarized.", research_progress="Read candidate.")
-
-    monkeypatch.setattr(sdk_context, "summarize_history", summarize)
-    result = asyncio.run(harness._compact_history(data, agent))
-    outputs = [
-        (item["call_id"], item["output"])
-        for item in result.input if item.get("type") == "function_call_output"
-    ]
-    assert outputs == [("call-0", "evidence " * 400), ("call-2", "evidence " * 400)]
 
 
 def test_compaction_failure_keeps_original_history_and_raises(monkeypatch, caplog):
@@ -511,7 +563,7 @@ def test_context_step_replays_window_without_rebilling_summary(monkeypatch, budg
         if isinstance(payload, SDKContextLimitExceeded):
             raise payload
         assert set(payload) == {
-            "model_input", "summary", "summary_failed_at"
+            "shadow_before", "summary", "summary_failed_at"
         }
         return payload
 

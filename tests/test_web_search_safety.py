@@ -1,311 +1,150 @@
-# 验证网页摘要顺序执行、失败降级和 web_search 工具输出边界。
-"""Offline regressions for the Tavily summary and tool-output safety contract."""
+"""Public tools return source text with bounded coverage and no inference."""
 
 import asyncio
-from types import SimpleNamespace
+from urllib.parse import urlsplit
 
-import pytest
-from dbos import error as dbos_error
 from sdk_model_support import install_sequence
-from sqlalchemy.exc import SQLAlchemyError
 
-from open_deep_research.budget import BudgetExceeded
 from open_deep_research.search import tavily
-from open_deep_research.state import Summary
-from open_deep_research.workflow.execution import ExecutionControlError
 
 
-def _config(**overrides):
-    return {"configurable": dict(overrides)}
+def test_search_round_robins_across_four_queries(monkeypatch):
+    queries = ["q1", "q2", "q3", "q4"]
 
-
-def _search_response(*urls):
-    return [
-        {
-            "query": "brand risk",
-            "results": [
-                {
-                    "url": url,
-                    "title": f"Title for {index}",
-                    "content": f"snippet {index}",
-                    "raw_content": f"raw page {index}",
-                }
-                for index, url in enumerate(urls)
-            ],
-        }
-    ]
-
-
-def test_web_search_summarizes_pages_strictly_in_sequence(monkeypatch):
-    async def fake_search(*_args, **_kwargs):
-        return _search_response(
-            "https://example.test/one",
-            "https://example.test/two",
-            "https://example.test/three",
-        )
-
-    monkeypatch.setattr(tavily, "tavily_search_async", fake_search)
-    active = 0
-    max_active = 0
-    timeline = []
-
-    async def fake_summarize(_model, content, **_kwargs):
-        nonlocal active, max_active
-        active += 1
-        max_active = max(max_active, active)
-        timeline.append(("start", content))
-        await asyncio.sleep(0)
-        timeline.append(("end", content))
-        active -= 1
-        return f"summary of {content}"
-
-    monkeypatch.setattr(tavily, "summarize_webpage", fake_summarize)
-
-    output = asyncio.run(tavily._tavily_search(["brand risk"], config=_config()))
-
-    assert max_active == 1
-    assert [event for event, _ in timeline] == ["start", "end"] * 3
-    assert [content for event, content in timeline if event == "start"] == [
-        "raw page 0",
-        "raw page 1",
-        "raw page 2",
-    ]
-    assert output.count("summary of raw page") == 3
-    for index, url in enumerate(
-        [
-            "https://example.test/one",
-            "https://example.test/two",
-            "https://example.test/three",
-        ]
-    ):
-        assert url in output
-        assert f"Title for {index}" in output
-
-
-def test_next_summary_starts_only_after_the_previous_settles(monkeypatch):
-    async def fake_search(*_args, **_kwargs):
-        return _search_response("https://example.test/one", "https://example.test/two")
-
-    monkeypatch.setattr(tavily, "tavily_search_async", fake_search)
-    events = []
-
-    async def fake_budget_invoke(_model, prompt, _schema, **_kwargs):
-        events.append(("begin", prompt))
-        await asyncio.sleep(0)
-        events.append(("settle", prompt))
-        return Summary(summary="model summary", key_excerpts="excerpt")
-
-    monkeypatch.setattr(tavily, "generate_structured", fake_budget_invoke)
-
-    output = asyncio.run(tavily._tavily_search(["brand risk"], config=_config()))
-
-    kinds = [kind for kind, _ in events]
-    assert kinds == ["begin", "settle", "begin", "settle"]
-    assert output.count("<summary>\nmodel summary\n</summary>") == 2
-
-
-def test_failed_summary_returns_a_bounded_marked_excerpt(monkeypatch):
-    install_sequence(monkeypatch, ValueError("provider secret sk-should-not-leak"))
-
-    result = asyncio.run(
-        tavily.summarize_webpage(
-            "openai:fixture",
-            "RAW PAGE CONTENT " * 1000,
-            fallback_content="short Tavily snippet",
-            max_excerpt_chars=80,
-        )
-    )
-
-    assert result.startswith("[SUMMARY UNAVAILABLE:")
-    assert "short Tavily snippet" in result
-    assert "sk-should-not-leak" not in result
-    assert "Traceback" not in result
-    assert "RAW PAGE CONTENT" not in result
-    assert len(result) < 300
-
-
-def test_failed_summary_bounds_raw_fallback_without_hiding_the_failure(monkeypatch):
-    async def failing_budget_invoke(*_args, **_kwargs):
-        raise ValueError("provider failure")
-
-    monkeypatch.setattr(tavily, "generate_structured", failing_budget_invoke)
-
-    result = asyncio.run(
-        tavily.summarize_webpage(
-            "openai:fixture",
-            "W" * 50_000,
-            fallback_content="q" * 50_000,
-            max_excerpt_chars=120,
-        )
-    )
-
-    assert result.startswith("[SUMMARY UNAVAILABLE:")
-    assert "failed" in result
-    assert "[EXCERPT TRUNCATED]" in result
-    assert result.count("q") == 120
-    assert "W" not in result
-
-
-@pytest.mark.parametrize(
-    "error",
-    [
-        BudgetExceeded("token bill is unsettled"),
-        ExecutionControlError("execution control failed"),
-        SQLAlchemyError("connection pool unavailable"),
-        dbos_error.DBOSWorkflowCancelledError("workflow cancelled"),
-    ],
-)
-def test_control_failures_are_not_silently_degraded(monkeypatch, error):
-    async def failing_budget_invoke(*_args, **_kwargs):
-        raise error
-
-    monkeypatch.setattr(tavily, "generate_structured", failing_budget_invoke)
-
-    with pytest.raises(type(error)):
-        asyncio.run(tavily.summarize_webpage("openai:fixture", "page text"))
-
-
-def test_web_search_output_is_bounded_and_keeps_every_source(monkeypatch):
-    urls = [f"https://example.test/source-{index}" for index in range(4)]
-
-    async def fake_search(*_args, **_kwargs):
-        return _search_response(*urls)
-
-    async def huge_summary(*_args, **_kwargs):
-        return "long summary text " * 5000
-
-    monkeypatch.setattr(tavily, "tavily_search_async", fake_search)
-    monkeypatch.setattr(tavily, "summarize_webpage", huge_summary)
-
-    output = asyncio.run(tavily._tavily_search(["brand risk"], config=_config()))
-
-    assert len(output) <= tavily.MAX_WEB_SEARCH_OUTPUT_CHARS
-    assert output.startswith("Search results:")
-    assert "[TRUNCATED: source content exceeded" in output
-    for index, url in enumerate(urls):
-        assert url in output
-        assert f"Title for {index}" in output
-    # Later sources are not crowded out by the first oversized source.
-    positions = [output.index(url) for url in urls]
-    assert positions == sorted(positions)
-
-
-def test_format_search_results_caps_each_source_and_the_total():
-    results = {
-        f"https://example.test/{index}": {
-            "title": f"Source {index}",
-            "content": "z" * 50_000,
-        }
-        for index in range(3)
-    }
-
-    output = tavily._format_search_results(results)
-
-    assert len(output) <= tavily.MAX_WEB_SEARCH_OUTPUT_CHARS
-    assert output.count("[TRUNCATED: source content exceeded") == 3
-    for index in range(3):
-        assert f"https://example.test/{index}" in output
-        assert f"Source {index}" in output
-    # Every source still carries some evidence text after its header.
-    assert output.count("SUMMARY:\nz") == 3
-
-
-def test_web_search_limits_queries_per_call(monkeypatch):
-    seen = {}
-
-    async def fake_search(queries, **_kwargs):
-        seen["queries"] = list(queries)
+    async def search(requested, *, max_results, **kwargs):
+        assert requested == queries and max_results == 4
         return [
-            {
-                "query": query,
-                "results": [
-                    {
-                        "url": f"https://example.test/{index}",
-                        "title": f"Title {index}",
-                        "content": f"snippet {index}",
-                        "raw_content": f"raw {index}",
-                    }
-                ],
-            }
-            for index, query in enumerate(queries)
+            {"results": [
+                {"url": f"https://example.test/{query}/{rank}", "content": f"Evidence {query}/{rank}"}
+                for rank in range(1, 5)
+            ]}
+            for query in queries
         ]
 
-    async def fake_summarize(_model, content, **_kwargs):
-        return f"summary {content}"
+    monkeypatch.setattr(tavily, "tavily_search_async", search)
+    result = asyncio.run(tavily._tavily_search(queries))
+    paths = [urlsplit(line.removeprefix("URL: ")).path for line in result.splitlines()
+             if line.startswith("URL: ")]
+    assert paths == [f"/{query}/{rank}" for rank in (1, 2) for query in queries]
+    assert "8 additional sources were omitted" in result
 
-    monkeypatch.setattr(tavily, "tavily_search_async", fake_search)
-    monkeypatch.setattr(tavily, "summarize_webpage", fake_summarize)
 
-    output = asyncio.run(
-        tavily._tavily_search([f"query-{index}" for index in range(7)], config=_config())
+def test_search_skips_duplicates_and_invalid_rows_before_yielding_a_query_turn(monkeypatch):
+    async def search(*args, **kwargs):
+        return [
+            {"results": [
+                {"url": "https://example.test/shared", "content": "Less complete preview."},
+                *[
+                    {"url": f"https://example.test/first/{i}", "content": f"First query result {i}."}
+                    for i in range(2, 5)
+                ],
+            ]},
+            {"results": [
+                {"url": "https://example.test/shared?utm_source=s", "content": "Provider preview",
+                 "raw_content": "A more complete source text. The second sentence must survive.",
+                 "published_date": "2026-11-29"},
+                {"url": "https://mirror.test/shared", "content": "A more complete source text.  The second sentence must survive."},
+                {"url": "https://example.test/second/3", "content": "Second query result 3."},
+                {"url": "https://example.test/second/4", "content": "Second query result 4."},
+            ]},
+            {"results": []},
+            {"results": [
+                {"url": "file://example.test/invalid", "content": "Invalid source."},
+                {"url": "https://example.test/empty", "title": "Title only"},
+                {"url": "https://example.test/fourth/3", "content": "Fourth query result 3."},
+                {"url": "https://example.test/fourth/4", "content": "Fourth query result 4."},
+            ]},
+        ]
+
+    monkeypatch.setattr(tavily, "tavily_search_async", search)
+    result = asyncio.run(tavily._tavily_search(["first", "second", "third", "fourth"]))
+    paths = [urlsplit(line.removeprefix("URL: ")).path for line in result.splitlines()
+             if line.startswith("URL: ")]
+    assert paths == [
+        "/shared", "/second/3", "/fourth/3", "/first/2", "/second/4", "/fourth/4",
+        "/first/3", "/first/4",
+    ]
+    assert result.count("The second sentence must survive.") == 1
+    assert "Published: 2026-11-29" in result and "Less complete preview." not in result
+    assert "mirror.test" not in result and "Invalid source." not in result
+    assert "additional sources were omitted" not in result
+
+
+def test_single_web_source_preserves_original_text_up_to_its_own_limit(monkeypatch):
+    async def search(*args, **kwargs):
+        return [{"results": [{"url": "https://example.test/long", "raw_content": "原" * 7000}]}]
+
+    monkeypatch.setattr(tavily, "tavily_search_async", search)
+    result = asyncio.run(tavily._tavily_search(["one query"]))
+    body, marker, _ = result.split("Retrieved page text:\n", 1)[1].partition("\n[TRUNCATED:")
+    assert body == "原" * 6000 and marker
+
+
+def test_search_preserves_original_web_text_and_deduplicates_results(monkeypatch):
+    requests = install_sequence(monkeypatch)
+    expected = "公告原文：该批次召回自 2026 年 11 月 29 日开始。"
+    page = (
+        "<html><body><nav>Home | Subscribe</nav>"
+        f"<article><p>{expected}</p><div class='advertisement'>Sign up for offers</div>"
+        "<p>以登记记录为准。</p></article><footer>Quick links</footer></body></html>"
     )
 
-    assert seen["queries"] == ["query-0", "query-1", "query-2", "query-3"]
-    assert "Query coverage limited: 3 additional queries" in output
+    async def search(queries, **kwargs):
+        assert queries == ["recall", "official notice"]
+        assert kwargs["include_raw_content"] == "markdown"
+        assert kwargs["max_results"] == 4
+        return [
+            {"results": [
+                {"url": "https://example.test/recall", "content": "short preview"},
+                {"url": "https://example.test/alert", "content": "A second original excerpt.",
+                 "title": "Other notice"},
+            ]},
+            {"results": [
+                {"url": "https://example.test/recall?utm_source=feed", "title": "Recall",
+                 "raw_content": page, "published_date": "2026-11-29", "author": "Authority",
+                 "score": 0.9, "query": "off-topic metadata"},
+                {"url": "https://mirror.test/recall", "raw_content": page},
+                {"url": "https://example.test/no-evidence", "content": ""},
+            ]},
+        ]
+
+    monkeypatch.setattr(tavily, "tavily_search_async", search)
+    result = asyncio.run(tavily._tavily_search(["recall", "recall", "official notice"]))
+    assert result.count("--- SOURCE") == 2
+    assert result.count(expected) == 1
+    assert "以登记记录为准。" in result and "A second original excerpt." in result
+    assert "Published: 2026-11-29" in result and "Author: Authority" in result
+    assert "https://example.test/recall" in result and "Search excerpt:" in result
+    assert "Retrieved page text:" in result
+    assert all(noise not in result for noise in (
+        "Subscribe", "Sign up for offers", "Quick links", "short preview",
+        "off-topic metadata", "mirror.test", "no-evidence",
+    ))
+    assert not requests
 
 
-def test_web_search_limits_summarized_pages(monkeypatch):
-    results = [
-        {
-            "url": f"https://example.test/page-{index}",
-            "title": f"Page {index}",
-            "content": f"snippet {index}",
-            "raw_content": f"raw page {index}",
-        }
-        for index in range(12)
-    ]
-    summarized = []
+def test_search_bounds_queries_results_and_visible_text(monkeypatch):
+    called = []
 
-    async def fake_search(*_args, **_kwargs):
-        return [{"query": "q", "results": results}]
+    async def search(queries, max_results, **kwargs):
+        called.append((queries, max_results))
+        return [{"results": [
+            {"url": f"https://example.test/{i}", "raw_content": f"Original source {i}\n" + "原文" * 5000}
+            for i in range(15)
+        ]}]
 
-    async def fake_summarize(_model, content, **_kwargs):
-        summarized.append(content)
-        return f"summary of {content}"
-
-    monkeypatch.setattr(tavily, "tavily_search_async", fake_search)
-    monkeypatch.setattr(tavily, "summarize_webpage", fake_summarize)
-
-    output = asyncio.run(tavily._tavily_search(["q"], config=_config()))
-
-    assert len(summarized) == tavily.MAX_SUMMARIZED_PAGES_PER_CALL
-    assert "additional unique results were not summarized" in output
-    assert "per-call limit of 8 summarized pages" in output
-    assert len(output) <= tavily.MAX_WEB_SEARCH_OUTPUT_CHARS
-    for index in range(12):
-        assert f"https://example.test/page-{index}" in output
-        assert f"Page {index}" in output
+    monkeypatch.setattr(tavily, "tavily_search_async", search)
+    result = asyncio.run(tavily._tavily_search([str(i) for i in range(7)], max_results=80))
+    assert called == [(["0", "1", "2", "3"], 5)]
+    assert result.count("[TRUNCATED:") == result.count("Retrieved page text:") == 8
+    assert all(f"https://example.test/{i}\n" in result for i in range(8))
+    assert "7 additional sources" in result and "3 extra queries" in result
+    assert len(result) <= tavily.MAX_WEB_SEARCH_OUTPUT_CHARS
 
 
-def test_web_search_stops_summarizing_after_the_time_budget(monkeypatch):
-    results = [
-        {
-            "url": f"https://example.test/timed-{index}",
-            "title": f"Timed {index}",
-            "content": f"snippet {index}",
-            "raw_content": f"raw timed {index}",
-        }
-        for index in range(6)
-    ]
-    summarized = []
-    clock = {"now": 0.0}
+def test_empty_web_sources_are_not_evidence(monkeypatch):
+    async def search(*args, **kwargs):
+        return [{"results": [{"url": "https://example.test", "title": "Metadata only"}]}]
 
-    async def fake_search(*_args, **_kwargs):
-        return [{"query": "q", "results": results}]
-
-    async def fake_summarize(_model, content, **_kwargs):
-        summarized.append(content)
-        clock["now"] += 100.0
-        return f"summary of {content}"
-
-    monkeypatch.setattr(tavily, "tavily_search_async", fake_search)
-    monkeypatch.setattr(
-        tavily, "time", SimpleNamespace(monotonic=lambda: clock["now"])
-    )
-    monkeypatch.setattr(tavily, "summarize_webpage", fake_summarize)
-
-    output = asyncio.run(tavily._tavily_search(["q"], config=_config()))
-
-    assert len(summarized) == 3
-    assert "Coverage limit reason: 240s summarization budget" in output
-    assert len(output) <= tavily.MAX_WEB_SEARCH_OUTPUT_CHARS
+    monkeypatch.setattr(tavily, "tavily_search_async", search)
+    assert asyncio.run(tavily._tavily_search(["empty"])).startswith("No valid search results")

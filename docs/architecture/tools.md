@@ -34,14 +34,12 @@ SDK 工具只公开 `query: str`。`rag_search_tool` 从 `ToolContext` 读取配
 - 读取运行时 `Configuration`。
 - 检查 `rag_enabled` 与本地数据源配置。
 - 把全局配置转换成 `RAGPipelineConfig`。
-- 解析当前 `conversation_id` 与 `user_id`，用于 MySQL memory 范围过滤。
-- 可选调用 query rewrite，把用户问题改写成更适合向量检索和 BM25 的查询。
-- 调用 `RAGPipeline.query()`。
-- 返回带 SOURCE、CHUNK ID、METADATA、EXCERPT 和 Sources 列表的纯文本上下文。
+- 把原查询直接交给 `RAGPipeline.query()`。
+- 返回合并后的文档原文及 SOURCE、分块 ID、页码、行号和其他可用定位信息。
 
-ToolExecutor 用完整返回判断证据和保存原文。SDK 配对其模型可见结果，包含全文或预览及原文引用。
+ToolExecutor 检查有效命中，保存原文与引用，并在首次工具结果中交付可见证据。空搜索不生成证据引用，极端长度标记截断。
 
-失败时不会抛出到 agent loop，而是返回：
+检索后端异常由共享工具执行器记录失败并返回错误信息。
 
 ```text
 Local RAG search failed: ...
@@ -57,12 +55,14 @@ Local RAG search failed: ...
 
 职责：
 
-- 用 Tavily 执行多个 web query。
-- 按 URL 去重。
-- 对 raw content 调用 summarization model 生成摘要。
-- 返回包含 SOURCE、URL、SUMMARY 的文本。
+- 至多执行 4 个不同查询，每个默认取 4 条，可通过工具参数调整为 1–5 条，合并后至多交付 8 个来源。
+- 按规范化 URL 选取最完整的原文版本，再保留每个查询的原始排序轮询选取。重复 URL、重复正文和无效记录跳过当前候选，剩余名额由仍有有效结果的查询补足。
+- 清理 HTML 导航、广告容器等标记。
+- 返回来源链接、可用的标题、发布时间和作者，以及清理后的原文或 Tavily 原始搜索摘录。单来源正文至多 6,000 字符，整次文本至多 24,000 字符。
 
 在 `search_api=tavily` 且 retrieval mode 允许 web search 时，装配为名为 `web_search` 的工具。
+
+Apify 专项采集由 `social-research` 显式开启。Actor 的结果回执保留运行、状态和数据集定位信息。数据集读取保留帖子、评论、来源、发布时间、作者和互动量，清理重复字段、运行参数及重复记录。在声明允许时，单次 `get-dataset-items` 请求最多读取 12 项。企业 MCP 只折叠与结构化内容相同的文本副本。
 
 ### 2.3 Native Web Search
 
@@ -185,15 +185,15 @@ SDK 原生 MCP 声明提供服务方 Schema、协议状态和结构化结果。`
 ## 6. 业务 Agent 中的工具执行
 
 1. `ToolManager.bind` 按当前 `ToolContext` 绑定 `ToolExecutor.invoke`。Manager 调用经过 `por.manager_tool`。实际执行时，`_perform` 复检领域、通过 BudgetManager 原子准入，再调用 SDK 声明。SDK 校验 Python 工具参数、填充默认值并运行原函数。MCP 回调校验服务方 Schema 后发起 SDK 请求。
-2. Executor 根据完整结果判断取证状态并执行 L1，运行时保留模型可见全文或预览、引用和状态。同一 SDK 调用 ID 通过 Future 共享实际执行结果。普通工具错误返回 SDK，数据库、预算和取消等执行控制异常继续传播。
+2. Executor 保存成功的工具结果，在 Harness 登记引用。同一 SDK 调用 ID 通过 Future 共享实际执行结果。普通工具错误返回 SDK，数据库、预算和取消等执行控制异常继续传播。
 3. Manager 的 `Agent.as_tool()` 回调在 `por.manager_tool` 内启动独立的专业 Harness 和 Executor。SDK Runner 管理专业 Agent 的推理、并行工具调用和结构化成果。
-4. 专业调用校验 SDK 最终输出并生成两字段 `SpecialistSettlement`。确认退出后把完整成果写入 `agent_memory`，随后由父 Step 提交成果和模型可见回执。DBOS 重放后 Manager 通过同一接收逻辑重建已接受引用。Step 未提交时，整个专业 Agent 从第一轮重跑，新的物理调用分别准入。 [恢复边界](dbos-deployment.md#故障恢复和用户重试)
+4. Executor 直接接收 SDK 的默认专业输出，以一条 `RESEARCH_...` 记录保存成果。父 Step 提交结果引用，重放时 Harness 从该引用重建可见性。Step 未提交时，整个专业 Agent 从第一轮重跑，新的物理调用分别准入。 [恢复边界](dbos-deployment.md#故障恢复和用户重试)
 
 Harness 在退出时关闭新准入，使用 `finish_owned` 保护有界等待。已宣布但尚未执行的 SDK 调用结为取消。超时时，Executor 返回仍在途的调用 ID，供子调用向父级和根报告未确认退出。此状态包括工具体已结束但仍在提交账本或 Step 的调用。 [取消与终态](dbos-deployment.md#故障恢复和用户重试)
 
 ### L1 工具原文与成果查询
 
-有证据价值或超过 `memory.tool_result_max_chars` 的成功业务结果写入一条不可变原文。证据判断依据本地工具领域、工具名和完整结果。Tavily、RAG、企查查和实际社交数据集可提供证据。Actor 启动、状态、发现工具和 Skill 指令属于执行信息，大结果仍可引用。引用以 Run、角色、调用实例、SDK 工具调用 ID 和原文为输入生成。
+成功普通工具结果以 `TOOL_...` 保存完整原文。专业成果保留报告、证据引用和证据缺口，与校验过的来源授权一同保存。input filter 为首次返回建立全文或第一页视图，在达到压缩阈值时将旧轮次结果改为引用与描述。SDK 原始历史保留完整输出。
 
 | 内部工具 | 输入与返回 | 可见性 |
 | --- | --- | --- |
@@ -204,7 +204,7 @@ Harness 在退出时关闭新准入，使用 `finish_owned` 保护有界等待�
 
 ## 7. 业务工具与搜索准入
 
-BudgetManager 在事务内依次锁定 Run 请求和预算行。已准入的业务调用消耗一次工具额度，可信工具名或目录声明标识的搜索同时消耗一次搜索额度。失败和取消保留已扣次数，结算只更新明细状态。内部查询仍校验权限并写明细，适用每次 Agent 调用的内部工具数量上限。Manager 的专业 Agent Tool 由 `por.manager_tool` 跟踪，子 Agent 发起的实际模型和工具调用正常计费。网页摘要走统一模型准入。
+BudgetManager 在事务内依次锁定 Run 请求和预算行。已准入的业务调用消耗一次工具额度，可信工具名或目录声明标识的搜索同时消耗一次搜索额度。失败和取消保留已扣次数，结算只更新明细状态。短时账本写入故障在现有恢复窗口内重试同一调用回执。内部查询仍校验权限并写明细，适用每次 Agent 调用的内部工具数量上限。Manager 的专业 Agent Tool 由 `por.manager_tool` 跟踪，子 Agent 发起的实际模型和工具调用正常计费。独立报告生成沿用统一模型准入。成功工具的 SDK 事件记录 `output_chars`。
 
 ## 8. 工具提示词
 

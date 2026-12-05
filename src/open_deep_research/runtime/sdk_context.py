@@ -11,9 +11,9 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
@@ -39,13 +39,22 @@ from open_deep_research.observability.telemetry import (
     observed,
     telemetry_enabled,
 )
-from open_deep_research.runtime.agent_memory import references_in
+from open_deep_research.runtime.agent_memory import (
+    load_memory,
+    page,
+    references_in,
+    research_result_reference,
+    tool_result_reference,
+)
 from open_deep_research.runtime.compaction import summarize_history
+from open_deep_research.state import ResearchResult
+from open_deep_research.tools import tool_result_text
 from open_deep_research.web.run_data import digest, dumps
 from open_deep_research.workflow.execution import (
     ExecutionControlError,
     agent_execution,
     agent_is_closing,
+    finish_owned,
     is_cancellation,
     is_execution_control_failure,
     native_step_available,
@@ -96,11 +105,13 @@ class ObservedToolResult:
     arguments_json: str
     model_turn: int
     status: ToolStatus = "pending"
-    model_output: str | None = None
-    artifact: dict | None = None
     error_type: str | None = None
-    evidence: bool = False
     result_ref: str | None = None
+    evidence_sources: dict[str, str] = field(default_factory=dict)
+    internal: bool = False
+    model_output: str | None = None
+    description: str = ""
+    completion: asyncio.Future[Any] | None = field(default=None, repr=False)
 
     def matches(self, name: str, arguments: str) -> bool:
         if self.tool_name != name:
@@ -119,12 +130,6 @@ class ObservedToolResult:
             return False
         self.status, self.error_type = "cancelled", error_type
         return True
-
-
-@dataclass(frozen=True)
-class SpecialistResult:
-    artifact: dict
-    model_output: str
 
 
 @dataclass(frozen=True)
@@ -248,8 +253,8 @@ CONTEXT_HOOKS = SDKContextHooks()
 class SDKContextHarness:
     """Bind exactly one SDK invocation to one research role and task.
 
-    ToolExecutor owns tool execution, the ``por.manager_tool`` Step and
-    de-duplication; this harness records what it hands back. Decorated
+    ToolExecutor owns tool execution and the ``por.manager_tool`` Step.
+    The Harness records its outcomes and the model's input view. Decorated
     FunctionTools bound directly to the SDK remain observable but are never
     presumed successful: their error formatter can hide failures.
     """
@@ -277,11 +282,11 @@ class SDKContextHarness:
         self.runtime_config = runtime_config
         self.results: dict[str, ObservedToolResult] = {}
         self.run_id = DBOS.workflow_id if stage_context.get() is not None else None
-        # Result ID -> producing role and tool originals published with the result.
-        self.accepted_artifacts: dict[str, tuple[str, tuple[str, ...]]] = {}
-        self.protected_tool_call_id: str | None = None
+        self._inherited_memory: dict[str, str] = {}
+        self.internal_calls = 0
         self.model_turn = 0
         self._response_starts: list[str] = []
+        self._shadow_before = 0
         self.history_summary: dict | None = None
         self._summary_failed_at: int | None = None
         self.tool_executor: ToolExecutor | None = None
@@ -319,18 +324,16 @@ class SDKContextHarness:
             )
 
     async def durable_filter_model_input(self, data: CallModelData[Any]) -> ModelInputData:
-        """Checkpoint the Manager's changed input view and compaction state."""
+        """Checkpoint compaction decisions and rebuild pages from tool receipts."""
         if self.closing:
             raise asyncio.CancelledError()
+        prepared = None
 
         async def prepare():
-            result = await self.filter_model_input(data)
+            nonlocal prepared
+            prepared = await self.filter_model_input(data)
             return {
-                "model_input": (
-                    None
-                    if result is data.model_data
-                    else {"input": result.input, "instructions": result.instructions}
-                ),
+                "shadow_before": self._shadow_before,
                 "summary": self.history_summary,
                 "summary_failed_at": self._summary_failed_at,
             }
@@ -340,9 +343,18 @@ class SDKContextHarness:
         )
         self.history_summary = saved["summary"]
         self._summary_failed_at = saved["summary_failed_at"]
-        if saved["model_input"] is None:
-            return data.model_data
-        return ModelInputData(**saved["model_input"])
+        self._shadow_before = saved["shadow_before"]
+        if prepared is not None:
+            return prepared
+        original = data.model_data
+        window = self._tool_view(original, shadow_before=self._shadow_before)
+        if self.history_summary is None:
+            return window
+        covered = self.history_summary["covered_history_until"]
+        if digest(original.input[:covered]) != self.history_summary["prefix_digest"]:
+            raise ExecutionControlError("Committed compaction does not match SDK history")
+        head, _ = self.history_units(original.input)
+        return self._render_input(window, len(head), self.history_summary)
 
     @staticmethod
     async def filter_model_input(data: CallModelData[AgentContext]) -> ModelInputData:
@@ -380,45 +392,74 @@ class SDKContextHarness:
         self.results[call_id] = result
         return result
 
-    def restore_tool(self, saved: dict[str, Any]) -> None:
-        """Restore one committed ``por.manager_tool`` record into this collector."""
-        restored = ObservedToolResult(**saved)
-        current = self.results.get(restored.tool_call_id)
-        if (
-            current is None
-            or restored.tool_name != current.tool_name
-            or restored.arguments_json != current.arguments_json
-        ):
-            raise ExecutionControlError(
-                "Committed tool result does not match this call"
+    def inherit_memory(self, parent: SDKContextHarness) -> None:
+        """Give a specialist a private snapshot of earlier, permitted results."""
+        if self.run_id != parent.run_id:
+            raise ExecutionControlError("Cannot inherit memory from another Run")
+        self._inherited_memory = {
+            ref: producer
+            for ref, producer in parent.visible_memory(before_turn=parent.model_turn).items()
+            if producer == self.role or (
+                self.role == "internal_knowledge" and producer == "public_signal"
             )
-        self.results[restored.tool_call_id] = restored
+        }
 
-    def visible_memory(self) -> Iterator[tuple[str, str, str | None]]:
-        """Yield readable references, producing roles and required invocation IDs."""
-        if self.run_id is None:
-            return
+    def visible_memory(self, *, before_turn: int | None = None) -> dict[str, str]:
+        """Resolve authority from committed receipts and the invocation's grants."""
+        visible = self._inherited_memory.copy()
         for call in self.results.values():
-            if call.status == "succeeded" and call.result_ref and call.result_ref.startswith("TOOL_"):
-                yield call.result_ref, self.role, self.sdk_run_id
-        for result_id, (producer, tool_refs) in self.accepted_artifacts.items():
             if (
-                self.role in {"manager", producer}
-                or (self.role == "report_agent" and producer in {"public_signal", "internal_knowledge"})
-                or (self.role == "internal_knowledge" and producer == "public_signal")
+                call.status == "succeeded" and not call.internal and call.result_ref
+                and (before_turn is None or call.model_turn < before_turn)
             ):
-                if result_id.startswith(("RESEARCH_", "REPORT_")):
-                    yield result_id, producer, None
-                for ref in tool_refs:
-                    if ref.startswith("TOOL_"):
-                        yield ref, producer, None
+                producer = call.tool_name if call.result_ref.startswith("RESEARCH_") else self.role
+                visible[call.result_ref] = producer
+                visible.update(call.evidence_sources)
+        return visible
 
-    def memory_source(self, ref: str) -> tuple[str, str | None] | None:
-        return next(
-            ((role, invocation_id) for known, role, invocation_id in self.visible_memory()
-             if known == ref),
-            None,
-        )
+    def memory_source(self, ref: str) -> str | None:
+        # Sibling Manager calls may complete in any order. Only earlier model
+        # turns can have supplied a reference to the current tool arguments.
+        before_turn = self.model_turn if self.role == "manager" else None
+        return self.visible_memory(before_turn=before_turn).get(ref)
+
+    def research_refs(self) -> list[str]:
+        return [
+            call.result_ref
+            for call in sorted(self.results.values(), key=lambda call: (call.model_turn, call.tool_call_id))
+            if call.status == "succeeded" and not call.internal
+            and call.result_ref and call.result_ref.startswith("RESEARCH_")
+        ]
+
+    def set_tool_view(self, call: ObservedToolResult, output: Any) -> None:
+        """Build the bounded view without altering the SDK's native tool output."""
+        if self.config is None or call.result_ref is None:
+            return
+        policy = self.config.memory
+        if call.internal:
+            # Memory readers already returned the requested page and cursor.
+            content = output["content"]
+        elif isinstance(output, ResearchResult):
+            content = output.report
+            call.model_output = tool_result_text({
+                "result_id": call.result_ref,
+                "section": "markdown",
+                "read_with": "get_research_result",
+                "evidence_refs": list(dict.fromkeys(
+                    ref for ref in output.evidence_refs if ref in call.evidence_sources
+                )),
+                "evidence_gaps": output.evidence_gaps,
+                **page(content, 0, policy.tool_result_max_chars),
+            })
+        else:
+            content = output
+            call.model_output = tool_result_text({
+                "result_ref": call.result_ref,
+                "tool_name": call.tool_name,
+                "read_with": "get_tool_result",
+                **page(content, 0, policy.tool_result_max_chars),
+            })
+        call.description = content[:policy.tool_result_preview_chars]
 
     def history_units(
         self, items: list[TResponseInputItem]
@@ -493,7 +534,31 @@ class SDKContextHarness:
             if hasattr(output_type, "model_json_schema") else None,
         }))
 
-    def _render_input(self, data, task_end, protected, summary):
+    def _tool_view(self, data: ModelInputData, *, shadow_before: int = 0) -> ModelInputData:
+        """Apply first pages and optional old-turn masking to a copy of the input."""
+        view = None
+        for index, item in enumerate(data.input):
+            if item.get("type") != "function_call_output":
+                continue
+            call = self.results.get(item.get("call_id"))
+            if call is None or call.status != "succeeded" or not call.result_ref:
+                continue
+            output = call.model_output
+            if index < shadow_before:
+                research = call.result_ref.startswith("RESEARCH_")
+                output = tool_result_text({
+                    "result_id" if research else "result_ref": call.result_ref,
+                    "tool_name": call.tool_name,
+                    "read_with": "get_research_result" if research else "get_tool_result",
+                    "description": call.description,
+                })
+            if output is not None and output != item.get("output"):
+                if view is None:
+                    view = list(data.input)
+                view[index] = {**item, "output": output}
+        return data if view is None else ModelInputData(input=view, instructions=data.instructions)
+
+    def _render_input(self, data, task_end, summary):
         if summary is None:
             return data
         memory = {
@@ -503,14 +568,10 @@ class SDKContextHarness:
                 f"<Research Progress>\n{summary['progress']}\n</Research Progress>"
             ),
         }
-        lo, hi = protected
         covered = summary["covered_history_until"]
         return ModelInputData(
             instructions=data.instructions,
-            input=[
-                *data.input[:task_end], memory,
-                *data.input[lo:min(hi, covered)], *data.input[covered:],
-            ],
+            input=[*data.input[:task_end], memory, *data.input[covered:]],
         )
 
     def _summary_batch(self, items, eligible, covered, allowance):
@@ -527,7 +588,57 @@ class SDKContextHarness:
             covered = end
         return covered, "\n".join(chunks)
 
+    async def _retain_references(self, summary, batch, prior_text, progress) -> str:
+        """Carry readable citations with excerpts from existing records or notes."""
+        visible = self.visible_memory()
+        previous = "\n".join((prior_text, progress))
+        current = summary.rolling_summary + "\n" + summary.research_progress
+        carried = {}
+        for line in previous.splitlines():
+            ref, _, description = line.partition(": ")
+            if ref in visible and description:
+                carried[ref] = description
+        missed = (references_in(batch + "\n" + previous) - references_in(current)) & visible.keys()
+        missed.update(ref for ref, description in carried.items() if f"{ref}: {description}" not in current)
+        text = summary.rolling_summary
+        if not missed:
+            return text
+
+        descriptions = {
+            call.result_ref: call.description
+            for call in self.results.values()
+            if call.status == "succeeded" and call.description and call.result_ref in missed
+        }
+        notes = {}
+        for ref in sorted(missed):
+            description = descriptions.get(ref) or carried.get(ref)
+            if not description and self.run_id:
+                role = visible[ref]
+                saved = await load_memory(self.run_id, role, ref)
+                if saved is not None:
+                    if ref.startswith("TOOL_") and tool_result_reference(self.run_id, role, saved) == ref:
+                        description = saved["output"]
+                    elif ref.startswith("RESEARCH_") and research_result_reference(self.run_id, role, saved) == ref:
+                        description = saved["result"]["report"]
+            excerpt = (description or "")[:self.config.memory.tool_result_preview_chars]
+            notes[ref] = " ".join(excerpt.split()) or "Description unavailable."
+
+        prefix = text + "\nReferences:\n"
+        result = prefix + "\n".join(f"{ref}: {description}" for ref, description in notes.items())
+        limit = self.config.rolling_compaction_model_max_tokens
+        if estimate_text_tokens(result + "\n" + summary.research_progress) > limit:
+            identifiers = prefix + "\n".join(f"{ref}: " for ref in notes)
+            remaining = limit - estimate_text_tokens(identifiers + "\n" + summary.research_progress)
+            shortened = [
+                truncate_text_to_token_budget(description, remaining // len(notes))[0]
+                for description in notes.values()
+            ]
+            if all(shortened):
+                result = prefix + "\n".join(f"{ref}: {description}" for ref, description in zip(notes, shortened))
+        return result
+
     async def _compact_history(self, data: ModelInputData, agent: Agent[Any]) -> ModelInputData:
+        self._shadow_before = 0
         cfg = self.config
         if cfg is None:
             return data
@@ -537,14 +648,9 @@ class SDKContextHarness:
         head, units = self.history_units(items)
         task_end = offset = len(head)
         spans = []
-        protected = (0, 0)
         for _, unit in units:
             end = offset + len(unit)
             spans.append((offset, end, self.can_compact_unit(unit)))
-            if self.protected_tool_call_id and any(
-                item.get("call_id") == self.protected_tool_call_id for item in unit
-            ):
-                protected = (offset, end)
             offset = end
         closed_starts = [start for start, _, complete in spans if complete]
         keep_from = (
@@ -568,21 +674,24 @@ class SDKContextHarness:
             self._summary_failed_at = None
             covered = task_end
 
-        current = self._render_input(data, task_end, protected, previous)
+        first_pages = self._tool_view(data)
+        window = first_pages
+        current = self._render_input(window, task_end, previous)
         estimated = self._estimate(current, agent)
-        model_ref = cfg.final_report_model if self.role == "report_agent" else cfg.research_model
-        capacity = resolve_context_capacity(model_ref, cfg.context_capacity_tokens)
+        capacity = resolve_context_capacity(cfg.research_model, cfg.context_capacity_tokens)
         output = getattr(getattr(agent, "model_settings", None), "max_tokens", None) or 0
-        scope = stage_context.get()
-        if scope is not None and scope.max_model_output_tokens is not None:
-            output = scope.max_model_output_tokens
         hard_limit = capacity - output - 128
         soft_limit = int(hard_limit * policy.compact_threshold)
         eligible = [(lo, hi) for lo, hi in compactable if lo >= covered]
         if policy.compression_enabled and estimated >= soft_limit and eligible:
+            self._shadow_before = eligible[-1][1]
+            window = self._tool_view(data, shadow_before=self._shadow_before)
+            current = self._render_input(window, task_end, previous)
+            estimated = self._estimate(current, agent)
+        if policy.compression_enabled and estimated >= soft_limit and eligible:
             task_text, _ = truncate_text_to_token_budget(dumps(head), 1500)
             summary_capacity = resolve_context_capacity(cfg.rolling_compaction_model)
-            minimum = self._render_input(data, task_end, protected, {
+            minimum = self._render_input(window, task_end, {
                 "text": "", "progress": "", "covered_history_until": eligible[-1][1],
             })
             if self._estimate(minimum, agent) <= hard_limit:
@@ -594,7 +703,9 @@ class SDKContextHarness:
                         summary_capacity - cfg.rolling_compaction_model_max_tokens - 1024
                         - estimate_text_tokens(task_text + prior_text + progress)
                     )
-                    end, batch = self._summary_batch(items, eligible, covered, allowance)
+                    # Give the summarizer the first pages so facts behind the
+                    # masked descriptions can survive in the semantic summary.
+                    end, batch = self._summary_batch(first_pages.input, eligible, covered, allowance)
                     if not batch or self._summary_failed_at == end:
                         break
                     try:
@@ -608,16 +719,7 @@ class SDKContextHarness:
                                 config=self.runtime_config,
                                 max_tokens=cfg.rolling_compaction_model_max_tokens,
                             )
-                        # Keep only readable references that would disappear with this slice.
-                        omitted = references_in("\n".join((batch, prior_text, progress))) - references_in(
-                            summary.rolling_summary + "\n" + summary.research_progress
-                        )
-                        missed = sorted(omitted.intersection(
-                            ref for ref, _, _ in self.visible_memory()
-                        ))
-                        text = summary.rolling_summary
-                        if missed:
-                            text += "\nReferences: " + ", ".join(missed)
+                        text = await self._retain_references(summary, batch, prior_text, progress)
                         if estimate_text_tokens(
                             text + "\n" + summary.research_progress
                         ) > cfg.rolling_compaction_model_max_tokens:
@@ -629,7 +731,7 @@ class SDKContextHarness:
                             "covered_history_until": end,
                             "prefix_digest": digest(items[:end]),
                         }
-                        candidate = self._render_input(data, task_end, protected, checkpoint)
+                        candidate = self._render_input(window, task_end, checkpoint)
                         after = self._estimate(candidate, agent)
                         if after >= rolling_estimate:
                             raise ValueError("Rolling compaction did not reduce the context window")
@@ -728,8 +830,14 @@ class SDKContextHarness:
             except BaseException as failure:
                 self._closing = True
                 # SDK 0.24 can raise before cancelled sibling callbacks exit.
-                if self.tool_executor is not None:
-                    await self.tool_executor.wait_for_active_calls()
+                active = [
+                    call.completion for call in self.results.values()
+                    if call.completion is not None and not call.completion.done()
+                ]
+                if active:
+                    _, cancellation = await finish_owned(asyncio.gather(*active, return_exceptions=True))
+                    if cancellation is not None:
+                        raise cancellation
                 await self._observe_failure(failure)
                 raise
             finally:

@@ -1,6 +1,9 @@
 # 统一识别不同模型供应商返回的令牌或上下文超限异常。
 """Provider-specific context limit detection."""
 
+import httpx
+from openai import APIConnectionError
+
 
 class ModelInvocationError(RuntimeError):
     """Safe replay classification for a completed, failed provider attempt."""
@@ -9,6 +12,22 @@ class ModelInvocationError(RuntimeError):
         super().__init__(error_type)
         self.error_type = error_type
         self.context_limit = context_limit
+
+
+def is_model_connection_error(error: BaseException) -> bool:
+    """Recognize transport failures through the normal model exception wrappers."""
+    from open_deep_research.workflow.execution import (
+        error_chain,
+        is_execution_control_failure,
+    )
+
+    return not is_execution_control_failure(error) and any(
+        isinstance(cause, (
+            APIConnectionError, ConnectionError, httpx.NetworkError,
+            httpx.TimeoutException, httpx.RemoteProtocolError,
+        ))
+        for cause in error_chain(error)
+    )
 
 
 # 结合模型名称和异常信息判断是否超出上下文限制。

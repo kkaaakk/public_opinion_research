@@ -18,7 +18,6 @@ from open_deep_research.runtime import tool_executor
 from open_deep_research.runtime.sdk_context import (
     CONTEXT_HOOKS,
     NOT_INVOKED,
-    ObservedToolResult,
     SDKContextHarness,
 )
 from open_deep_research.runtime.tool_executor import ToolExecutor
@@ -164,39 +163,31 @@ def test_tool_validation_is_recorded_as_failure(arguments):
     assert harness.results["invalid"].status == "failed"
 
 
-def test_tool_records_are_restored_and_conflicts_rejected():
-    harness = _harness()
-    record = ObservedToolResult(
-        tool_call_id="call-1",
-        tool_name="search",
-        arguments_json='{"query":"q"}',
-        model_turn=1,
-        status="succeeded",
-        model_output="result",
-    )
-    harness.results["call-1"] = record
-    harness.restore_tool(
-        {
-            "tool_call_id": "call-1",
-            "tool_name": "search",
-            "arguments_json": '{"query":"q"}',
-            "model_turn": 1,
-            "status": "succeeded",
-            "model_output": "restored result",
-            "error_type": None,
-        }
-    )
-    assert harness.results["call-1"].model_output == "restored result"
-    assert harness.results["call-1"].status == "succeeded"
-    with pytest.raises(ExecutionControlError, match="does not match"):
-        harness.restore_tool(
-            {
-                "tool_call_id": "call-1",
-                "tool_name": "other",
-                "arguments_json": '{"query":"q"}',
-                "model_turn": 1,
-            }
+def test_tool_receipts_bind_the_committed_call_identity(monkeypatch):
+    tool = _declared()
+    saved = {
+        "call_id": "call-1", "name": tool.name, "arguments": '{"query":"q"}',
+        "status": "failed", "error_type": "ValueError", "ref": None, "output": "saved failure",
+    }
+
+    async def replay(_options, _execute):
+        return saved
+
+    async def scenario():
+        harness = _harness()
+        executor = ToolExecutor(
+            "public_signal", frozenset({"web_search"}), {}, {tool.name: tool}, coordination=True,
         )
+        harness.tool_executor = executor
+        context = _tool_context(harness, "call-1")
+        assert await executor.invoke(tool.sdk_tool, context, context.tool_arguments) == "saved failure"
+        assert harness.results["call-1"].status == "failed"
+        saved["name"] = "other"
+        with pytest.raises(ExecutionControlError, match="does not match"):
+            await executor.invoke(tool.sdk_tool, context, context.tool_arguments)
+
+    monkeypatch.setattr(tool_executor.DBOS, "run_step_async", replay)
+    asyncio.run(scenario())
 
 
 def test_runner_exit_closes_a_call_the_executor_never_entered():

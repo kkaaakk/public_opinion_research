@@ -38,6 +38,8 @@ from open_deep_research.observability.telemetry import telemetry_enabled
 Output = TypeVar("Output", bound=BaseModel)
 ModelInput = str | list[TResponseInputItem]
 UsageObserver = Callable[[dict[str, Any]], None]
+TRUNCATED_MODEL_OUTPUT = "Model output was truncated"
+EMPTY_MODEL_OUTPUT = "Model returned empty output"
 
 
 class ModelOutputError(ValueError):
@@ -54,7 +56,7 @@ def _completion_error(
     if completion.status in {"length", "max_tokens"} or (
         completion.status == "incomplete" and completion.reason == "max_output_tokens"
     ):
-        return ModelOutputError("Model output was truncated", retryable=True)
+        return ModelOutputError(TRUNCATED_MODEL_OUTPUT, retryable=True)
     if completion.status == "content_filter" or completion.reason == "content_filter":
         return ModelOutputError("Model refused the request")
     if completion.status in {"stop", "completed"} or (
@@ -162,7 +164,7 @@ def _completed_text(
     else:
         text = "".join(ItemHelpers.extract_text(item) or "" for item in response.output)
     if not text.strip():
-        raise ModelOutputError("Model returned empty output", retryable=True)
+        raise ModelOutputError(EMPTY_MODEL_OUTPUT, retryable=True)
     return text
 
 

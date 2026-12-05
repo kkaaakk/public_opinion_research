@@ -290,7 +290,7 @@ def test_drained_manager_keeps_physical_usage_and_history(pg_database, old_versi
         == initial()["runtime"]["budget"]["input_tokens"] + 19
     )
     assert result["status"] == "cancelled" and result["settlement"] == "settled"
-    assert "report_agent" in result["enabled_roles"]
+    assert set(result["enabled_roles"]) == {"public_signal", "internal_knowledge"}
     assert result["usage"]["tool_calls"] == initial()["runtime"]["budget"]["tool_calls"] + 1
     assert not result["retry_safe"]
 

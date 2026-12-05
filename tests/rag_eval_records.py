@@ -50,7 +50,6 @@ RAG_SOURCES = (
             "embeddings",
             "indexer",
             "metadata",
-            "query_rewriter",
             "reranker",
             "retriever",
             "service",
@@ -251,9 +250,7 @@ def _ocr_runtime(enabled: bool) -> dict | None:
         return {"version": None, "languages": []}
 
 
-def runtime_details(
-    config: dict, tool_options: dict, scope: dict, runnable: dict
-) -> dict:
+def runtime_details(config: dict) -> dict:
     models = {
         "embedding": _local_model(
             config["embedding_provider"],
@@ -269,10 +266,6 @@ def runtime_details(
     multimodal = config["multimodal_enabled"]
     if multimodal and config["vision_enabled"]:
         models["vision"] = _remote_model(config["vision_model"], None)
-    if scope["mode"] == "tool" and tool_options["rag_query_rewrite_enabled"]:
-        models["query_rewrite"] = _remote_model(
-            tool_options["rag_query_rewrite_model"], runnable
-        )
     return {
         "python": platform.python_version(),
         "os": platform.system(),
@@ -318,7 +311,7 @@ def build_fingerprint(
         _path_name(entry["path"], root): entry.get("sha256")
         for entry in effective_files
     }
-    environment = runtime_details(rag_config, tool_options, scope, runnable)
+    environment = runtime_details(rag_config)
     rag = {
         "sources": _source_digests(root, RAG_SOURCES),
         "config": settings,
@@ -539,11 +532,6 @@ def compare_records(before: dict, after: dict) -> dict:
         or before["components"]["scoring"] != after["components"]["scoring"]
     ):
         raise ValueError("Incompatible dataset, split, scope, K, or scoring rules")
-    if before["scope"]["mode"] == "pipeline" and (
-        before["tool_options"].get("rag_query_rewrite_enabled")
-        != after["tool_options"].get("rag_query_rewrite_enabled")
-    ):
-        raise ValueError("Query Rewrite comparisons require the tool scope")
     old_failures, new_failures = _failures(before), _failures(after)
     return {
         "before": before["run_id"],

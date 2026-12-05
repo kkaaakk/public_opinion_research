@@ -20,10 +20,18 @@ def test_finished_receipt_retries_control_only(
 ):
     case = native_case
     injected = []
+    tool_status_at_failure = []
     lock = threading.Lock()
     module = budget.BudgetManager
     name = "_settle_model" if boundary == "model" else "settle_tool"
     original = getattr(module, name)
+
+    def tool_status(run_id, call_id):
+        with domain_engine().connect() as db:
+            return db.scalar(
+                text("SELECT status FROM por_domain.tool_calls WHERE id=:id AND run_id=:run"),
+                {"id": call_id, "run": run_id},
+            )
 
     def fail_once(*args):
         with lock:
@@ -31,11 +39,15 @@ def test_finished_receipt_retries_control_only(
             if inject:
                 injected.append(args)
         if inject and window == "before_commit":
+            if boundary == "tool":
+                tool_status_at_failure.append(tool_status(*args[:2]))
             raise OperationalError(
                 "Synthetic receipt write unavailable", None, Exception("before commit")
             )
         result = original(*args)
         if inject:
+            if boundary == "tool":
+                tool_status_at_failure.append(tool_status(*args[:2]))
             raise OperationalError(
                 "Synthetic receipt ACK lost", None, Exception("after commit")
             )
@@ -46,8 +58,7 @@ def test_finished_receipt_retries_control_only(
     run = case.create()
     done = case.wait(run, lambda r: r["events_complete"])
     assert injected and done["status"] == "completed", done["error"]
-    # Mandatory report paging adds one 14-token Manager SDK response.
-    assert done["usage"]["model_calls"] == 10 and done["usage"]["total_tokens"] == 136
+    assert done["usage"]["model_calls"] == 8 and done["usage"]["total_tokens"] == 104
     with domain_engine().connect() as db:
         physical = db.execute(
             text("SELECT stage_id, usage FROM por_domain.model_attempts WHERE run_id=:r"),
@@ -55,14 +66,13 @@ def test_finished_receipt_retries_control_only(
         ).all()
     assert len(physical) == done["usage"]["model_calls"]
     assert all(row.usage is not None for row in physical)
-    assert sum("_agent:" in row.stage_id and "report_agent:" not in row.stage_id for row in physical) == 4
-    pages = [
+    assert sum("_agent:" in row.stage_id for row in physical) == 4
+    reports = [
         step["output"]
         for step in native_client().list_workflow_steps(run["run_id"])
-        if step["function_name"] == "por.manager_tool"
-        and step["output"]["tool_name"] == "get_research_result"
+        if step["function_name"] == "por.generate_report"
     ]
-    assert len(pages) == 1 and pages[0]["args"]["section"] == "markdown"
+    assert len(reports) == 1 and reports[0]["status"] == "completed"
     assert case.calls == {"public_signal": 1, "internal_knowledge": 1}
     events = case.client.read_events(run["run_id"], "alice", 0, 1000)
     returned = [
@@ -72,19 +82,14 @@ def test_finished_receipt_retries_control_only(
         and e.get("event") == "tool"
         and e.get("status") == "returned"
     ]
-    assert sorted(event["name"] for event in returned) == [
-        "get_research_result", "rag_search", "web_search",
-    ]
+    assert sorted(event["name"] for event in returned) == ["rag_search", "web_search"]
     if boundary == "model":
         original(*injected[0])
         with pytest.raises(execution.ExecutionControlError, match="Conflicting"):
             original(*injected[0][:-1], {"model_calls": 999})
     else:
-        call_id = injected[0][1]
-        with domain_engine().connect() as db:
-            assert db.scalar(
-                text("SELECT status FROM por_domain.tool_calls WHERE id=:id"), {"id": call_id},
-            ) == ("admitted" if window == "before_commit" else "returned")
+        assert tool_status_at_failure == ["admitted" if window == "before_commit" else "returned"]
+        assert tool_status(*injected[0][:2]) == "returned"
         assert original(*injected[0])
     assert case.client.read_events(run["run_id"], "alice", 0, 1000) == events
 

@@ -246,7 +246,7 @@ def test_sse_terminal_receipt_cannot_close_over_an_older_cursor(
     assert len(case.models) == before == 2
 
 
-def test_approved_brief_reaches_two_specialists_report_audit_and_history(native_case):
+def test_approved_brief_reaches_two_specialists_report_and_history(native_case):
     case = native_case
     run = case.create(approval=True)
     pending = case.wait(run, lambda value: value["status"] == "awaiting_approval")
@@ -263,20 +263,25 @@ def test_approved_brief_reaches_two_specialists_report_audit_and_history(native_
         "por.run", "por.events", "por.lifecycle",
     }
     state = client.retrieve_workflow(run_id).get_result()
-    assert state["report_approval"]["approved"] and state["review"]["conclusion"]["research_complete"]
+    assert state["research"]["conclusion"]
     steps = client.list_workflow_steps(run_id)
     tool_steps = [step for step in steps if step["function_name"] == "por.manager_tool"]
-    assert len(tool_steps) == 3 and all(step["output"] for step in tool_steps)
+    assert len(tool_steps) == 2 and all(step["output"] for step in tool_steps)
     assert result["settlement"] == "settled"
-    assert {entry["role"]: entry["content"] for entry in result["role_reports"]} == {
-        record["tool_name"]: record["observation"]["result"]["report"]
-        for step in tool_steps
-        if (record := step["output"])["tool_name"] in RESEARCH_ROLES
-    }
+    records = [step["output"] for step in tool_steps]
+    assert {record["ref"] for record in records} == set(state["research"]["research_refs"])
+    assert all(record["output"] is None for record in records)
     history = case.client.list_history("alice", 10, 0)["items"]
     assert [(item["run_id"], item["status"]) for item in history] == [(run_id, "completed")]
     with domain_engine().connect() as db:
         calls = db.scalar(text("SELECT count(*) FROM por_domain.model_attempts WHERE run_id=:r"), {"r": run_id})
+        persisted = {
+            record["name"]: db.scalar(text(
+                "SELECT value FROM por_domain.agent_memory WHERE run_id=:r AND role=:role AND ref=:ref"
+            ), {"r": run_id, "role": record["name"], "ref": record["ref"]})["result"]["report"]
+            for record in records
+        }
+    assert {entry["role"]: entry["content"] for entry in result["role_reports"]} == persisted
     assert result["usage"]["model_calls"] == calls
     assert result["usage"]["tool_calls"] == len(RESEARCH_ROLES)
 
@@ -618,9 +623,9 @@ def test_safe_read_retry_is_idempotent_and_reuses_successful_roles(
     case.client.retry(run["run_id"], "alice", key, failed["state_version"])
     result = case.wait(run, lambda r: r["status"] == "completed" and r["events_complete"])
     assert len(case.models) == 2
-    # Normal execution uses ten physical requests. The first failure also
+    # Normal execution uses eight physical requests. The first failure also
     # sent the explicitly injected, billed safe-read probe before the rewind.
-    assert result["usage"]["model_calls"] == 11
+    assert result["usage"]["model_calls"] == 9
     assert result["generation"] == 1
     latest = case.client.list_history("alice", limit=10, offset=0)["items"]
     assert [(item["run_id"], item["status"]) for item in latest] == [(run["run_id"], "completed")]
@@ -1141,7 +1146,7 @@ def test_frozen_messages_are_planning_input_and_excluded_from_research_result(na
     assert "initial_budget" not in admitted
     assert result["usage"]["tool_calls"] == len(RESEARCH_ROLES)
     final = case.client.client.retrieve_workflow(run["run_id"]).get_result()
-    assert set(final) == {"report", "report_approval", "review"}
+    assert set(final) == {"report", "review"}
 
 
 def test_operator_approval_cannot_be_bypassed_or_replanned(native_case, monkeypatch):
@@ -1248,7 +1253,7 @@ def test_native_vision_attempt_and_usage_are_settled_once(native_case, monkeypat
     run = case.create()
     result = case.wait(run, lambda r: r["events_complete"])
     assert result["status"] == "completed", result["error"]
-    assert result["usage"]["model_calls"] == 10
+    assert result["usage"]["model_calls"] == 8
     assert result["usage"]["total_tokens"] == 141
     unit = next(
         u
