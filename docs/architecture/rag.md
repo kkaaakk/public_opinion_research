@@ -540,7 +540,7 @@ Use only the cited excerpts below for claims about local knowledge.
 
 ## 16. 查询与证据组装
 
-Internal Knowledge Agent 根据主体和研究问题形成查询。`rag_search` 将查询原样交给 Pipeline。向量与 BM25 召回经 RRF 合并和现有元数据加权，随后执行选定的 Reranker 与来源权威性过滤。Cross Encoder 使用原始相关性分数判定，RRF 排名和关键词命中不会覆盖精排判负。无 Reranker 时使用独立向量或关键词支持。
+Internal Knowledge Agent 根据主体和研究问题形成查询。`rag_search` 将查询原样交给 Pipeline。向量与 BM25 召回经 RRF 合并和现有元数据加权，随后执行选定的 Reranker 与来源权威性过滤。Cross Encoder 使用原始 logits 判定相关性，权威性罚分使用校准时的 sigmoid 分数尺度。无 Reranker 时使用独立向量或关键词支持。结构化分块保留检索排序，证据正文按来源合并展示。
 
 去重并合并同一索引文档单元的命中。短文档有相关命中且能容纳时可返回全文，长文档优先给出命中原文，利用有效坐标合并相邻或重叠范围。PDF 按页保留来源。输出保留文件路径、名称、各分块引用及可用的页码、行号、标题和 JSON 字段路径。超限标记截断或略去的来源。空结果表示本次查询未得到相关证据。
 

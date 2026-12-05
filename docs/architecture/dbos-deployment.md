@@ -101,7 +101,7 @@ v9 沿用既有业务表及复合主键。v5 至 v9 的用量来自 `run_budget`
 
 - 进程中断由 DBOS 依据同版 Journal 接手。已提交的 Manager 输入窗口及压缩状态、模型回复和专业工具结果直接重放。未提交的专业工具重新从任务开始执行整个子 Agent，重新发起的物理调用分别计入本 Run 预算。已准入但未结算的模型次数保留，统计将用量标为不完整。
 - 用户从已交付失败终态的当前状态提交新键。RunClient 在同一个事务内写入授权并入队新代次 Lifecycle。Lifecycle 检查原完成时间，从根的失败位置 rewind，并沿用 owner 分区和原 `run_budget`。Journal 前缀保留，切点后的工作重新执行。准入检查已知失败资源及确定会重跑的模型 Step。
-- 报告失败时，rewind 重放已提交的 Manager journal 及 `por.research_conclusion`，复用专业成果和累计账本。从失败的 `por.generate_report` 尝试恢复时继续使用已缩短的篇幅要求。报告已提交而交付失败时，续跑直接使用 journal 中的 Markdown。切换前保留 v9 及更早版本对应的执行器和配置，历史可通过原 Run ID 查询。
+- 报告失败时，rewind 重放已提交的 Manager journal 及 `por.research_conclusion`，复用专业成果和累计账本。前序报告回执按顺序重建失败切点的篇幅和修正提示，已经提交的尝试沿用 journal 结果。报告已提交而交付失败时，续跑直接使用 journal 中的 Markdown。切换前保留 v9 及更早版本对应的执行器和配置，历史可通过原 Run ID 查询。
 - 短时数据库故障会让控制与准入失败。API 可以在存储恢复后用原请求键查询确认。SSE 从最后完整游标再连接。切换期间的旧请求可凭原 Run ID 或已有提交键查询。
 - RunClient 在同一事务写入 `requests.cancel_requested` 和 Lifecycle 邮箱的 `cancel` 命令。排队及人工等待走原生取消，Lifecycle 唤醒人工等待中的根邮箱，使其检查原生取消并退出。执行中的 Run 先协作取消，已准入调用自然收尾，随后在调用或业务边界退出。协作退出为原生 `SUCCESS` 且结果带取消标记，业务终态为 `cancelled`。报告交付提交在先时，后到的取消意图不会覆盖正常结果。协作等待超过 60 秒后发出原生取消，随后进入有界退出确认。
 - 根退出后向当前代次发送 `finished`。Lifecycle 接收消息，空闲时每 30 秒通过原生状态兜底。已启动的原生 `CANCELLED` 还需对应 Executor 的退出确认。Lifecycle 检查所有 `admitted` 调用并读取预算。超过确认期限发布 `interrupted` 和已知用量。调用已结算和模型 Usage 完整性分别记录。终态预算和状态由同一代次的 `outcome` Event 与终态 Stream 使用。

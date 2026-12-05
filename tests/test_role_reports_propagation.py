@@ -3,8 +3,12 @@
 import asyncio
 
 import pytest
+from budget_support import observe_model_usage
+from sdk_model_support import Reply, install_sequence
 
+from open_deep_research.budget import BudgetExceeded
 from open_deep_research.configuration import Configuration
+from open_deep_research.llm.errors import ModelInvocationError
 from open_deep_research.llm.generation import ModelOutputError
 from open_deep_research.runtime.agent_memory import tool_result_reference
 from open_deep_research.state import (
@@ -14,8 +18,14 @@ from open_deep_research.state import (
     ResearchReview,
     ReviewedResearch,
 )
+from open_deep_research.workflow import reporting
+from open_deep_research.workflow.execution import (
+    ExecutionControlError,
+    RunCancellationRequested,
+)
 from open_deep_research.workflow.reporting import (
     _load_research,
+    generate_report,
     report_input,
     validate_report,
 )
@@ -37,6 +47,81 @@ REVIEW = ReviewedResearch(
         risks=[], recommendations=[], research_gaps=["Reach is unknown."],
     ),
 )
+REPORT_CONFIG = {"configurable": {"final_report_model": "openai:fixture"}}
+VALID_REPORT = (
+    "# Recall report\n\n## Findings\nDate verified by https://example.test/notice."
+    "\n\n## Limitations\nReach is unknown."
+)
+
+
+@pytest.fixture
+def report_checkpoint(monkeypatch):
+    async def load(run_id, role, ref):
+        assert (run_id, role, ref) == ("run", ARTIFACT.role, ARTIFACT.id)
+        return ARTIFACT.model_dump(mode="json")
+
+    monkeypatch.setattr(reporting, "load_memory", load)
+    return {
+        "review": REVIEW.model_dump(mode="json"),
+        "artifacts": [{"id": ARTIFACT.id, "role": ARTIFACT.role}],
+    }
+
+
+@pytest.mark.parametrize(("first", "instruction"), [
+    pytest.param("   ", "complete report as nonempty Markdown", id="empty"),
+    pytest.param("Plain prose", "substantive text under at least two headings", id="markdown"),
+    pytest.param(VALID_REPORT.replace(" by https://example.test/notice", ""),
+                 "Cite the exact URLs or evidence reference IDs", id="missing-citation"),
+    pytest.param(VALID_REPORT.replace("example.test", "unverified.test"),
+                 "Remove unsupported references", id="invalid-citation"),
+])
+def test_report_repairs_recoverable_output_with_a_second_model_call(
+    monkeypatch, report_checkpoint, first, instruction,
+):
+    requests = install_sequence(monkeypatch, Reply(first), Reply(VALID_REPORT))
+    with observe_model_usage() as usage:
+        result = asyncio.run(generate_report("run", BRIEF, report_checkpoint, REPORT_CONFIG))
+    assert result == VALID_REPORT
+    assert len(requests) == usage["model_calls"] == 2
+    assert "Corrections for this attempt" not in requests[0].prompt
+    assert instruction in requests[1].prompt
+    assert all("2000–4000" in request.prompt and not request.tools for request in requests)
+
+
+def test_only_truncation_shortens_the_report_within_the_shared_attempt_limit(monkeypatch, report_checkpoint):
+    requests = install_sequence(
+        monkeypatch, Reply(""), Reply("Partial report", status="length"), Reply(VALID_REPORT),
+    )
+    assert asyncio.run(generate_report("run", BRIEF, report_checkpoint, REPORT_CONFIG)) == VALID_REPORT
+    assert len(requests) == 3
+    assert "2000–4000" in requests[0].prompt and "2000–4000" in requests[1].prompt
+    assert "1200–2000" in requests[2].prompt
+    assert "complete report as nonempty Markdown" in requests[2].prompt
+
+
+@pytest.mark.parametrize(("first", "expected"), [
+    pytest.param(BudgetExceeded("model_calls"), BudgetExceeded, id="budget"),
+    pytest.param(RunCancellationRequested("Run cancelled"), RunCancellationRequested, id="cancel"),
+    pytest.param(ExecutionControlError("Ownership lost"), ExecutionControlError, id="ownership"),
+    pytest.param(Reply("Filtered report", status="content_filter"), ModelOutputError, id="filter"),
+    pytest.param(RuntimeError("Unknown provider failure"), ModelInvocationError, id="unknown"),
+])
+def test_report_does_not_retry_terminal_errors(monkeypatch, report_checkpoint, first, expected):
+    requests = install_sequence(monkeypatch, first)
+    with pytest.raises(expected):
+        asyncio.run(generate_report("run", BRIEF, report_checkpoint, REPORT_CONFIG))
+    assert len(requests) == 1
+
+
+def test_unavailable_committed_research_stops_before_any_model_call(monkeypatch, report_checkpoint):
+    async def absent(*args):
+        return None
+
+    monkeypatch.setattr(reporting, "load_memory", absent)
+    requests = install_sequence(monkeypatch)
+    with pytest.raises(ExecutionControlError, match="Committed research artifact"):
+        asyncio.run(generate_report("run", BRIEF, report_checkpoint, REPORT_CONFIG))
+    assert not requests
 
 
 def test_report_input_preserves_brief_conclusion_and_deduplicates_evidence():

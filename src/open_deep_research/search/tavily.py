@@ -3,6 +3,7 @@
 import asyncio
 import os
 import re
+from collections import deque
 from html.parser import HTMLParser
 from typing import Annotated, Literal
 from urllib.parse import parse_qsl, urlsplit
@@ -113,7 +114,9 @@ async def _tavily_search(
         config=config,
     )
     pages = {}
+    ranked_queries = deque()
     for response in responses:
+        ranked_urls = []
         for result in response.get("results", []):
             url = str(result.get("url") or "").strip()
             key = _url_key(url)
@@ -121,26 +124,38 @@ async def _tavily_search(
                 continue
             raw = _source_text(result.get("raw_content"))
             body = raw or _source_text(result.get("content"))
+            if not body:
+                continue
+            ranked_urls.append(key)
             previous = pages.get(key)
-            if body and (previous is None or (bool(raw), len(body)) > (previous[2], len(previous[1]))):
+            if previous is None or (bool(raw), len(body)) > (previous[2], len(previous[1])):
                 pages[key] = (url, body, bool(raw), result)
+        if ranked_urls:
+            ranked_queries.append(iter(ranked_urls))
 
-    unique = []
-    seen = set()
-    for url, body, is_page, result in pages.values():
-        identity = " ".join(body.split())
-        if identity not in seen:
-            seen.add(identity)
-            unique.append((url, body, is_page, result))
-    if not unique:
+    if not pages:
         return "No valid search results with source text were returned for these queries."
+
+    # Resolve each URL to its best copy before giving every query a turn.
+    identities = {key: " ".join(page[1].split()) for key, page in pages.items()}
+    entries, seen = [], set()
+    while ranked_queries and len(entries) < _MAX_SOURCES:
+        candidates = ranked_queries.popleft()
+        for key in candidates:
+            identity = identities[key]
+            if identity in seen:
+                continue
+            seen.add(identity)
+            entries.append(pages[key])
+            ranked_queries.append(candidates)
+            break
 
     notes = []
     if len(distinct_queries) > MAX_SEARCH_QUERIES_PER_CALL:
         notes.append(f"{len(distinct_queries) - MAX_SEARCH_QUERIES_PER_CALL} extra queries were not executed.")
-    if len(unique) > _MAX_SOURCES:
-        notes.append(f"{len(unique) - _MAX_SOURCES} additional sources were omitted at the source limit.")
-    entries = unique[:_MAX_SOURCES]
+    omitted = len(set(identities.values())) - len(entries)
+    if omitted:
+        notes.append(f"{omitted} additional sources were omitted at the source limit.")
     coverage = "\n\nCoverage: " + " ".join(notes) if notes else ""
     output = "Search results:"
     share = (MAX_WEB_SEARCH_OUTPUT_CHARS - len(output) - len(coverage)) // len(entries)

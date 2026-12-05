@@ -13,6 +13,7 @@ import json
 import os
 import threading
 from collections.abc import Mapping
+from math import tanh
 from pathlib import Path
 from typing import Any, Optional
 
@@ -35,7 +36,7 @@ from open_deep_research.rag.loaders import (
     DEFAULT_RAG_VISION_MODEL,
     DEFAULT_RAG_VISION_PROMPT,
 )
-from open_deep_research.rag.reranker import create_reranker
+from open_deep_research.rag.reranker import CrossEncoderReranker, create_reranker
 from open_deep_research.rag.types import AnswerReadyContext, RetrievalResult
 
 
@@ -297,7 +298,9 @@ class RAGPipeline:
                 rerank_run.add_outputs({"output_count": len(retrieval_results)})
         # 语义相关性重排后再调整来源权威性，最后筛选并裁到输出数量上限。
         if self.config.authority_rerank_enabled:
-            retrieval_results = apply_authority_adjustment(retrieval_results)
+            retrieval_results = apply_authority_adjustment(
+                retrieval_results, scores_are_logits=isinstance(self.reranker, CrossEncoderReranker)
+            )
         with trace_span(
             "result_selection",
             "chain",
@@ -350,7 +353,9 @@ class RAGPipeline:
 
 
 # 在语义重排后按来源可信度施加分数调整。
-def apply_authority_adjustment(results: list[RetrievalResult]) -> list[RetrievalResult]:
+def apply_authority_adjustment(
+    results: list[RetrievalResult], *, scores_are_logits: bool = False
+) -> list[RetrievalResult]:
     """Apply source authority penalties after semantic reranking."""
     adjusted_results = []
     for result in results:
@@ -358,6 +363,9 @@ def apply_authority_adjustment(results: list[RetrievalResult]) -> list[Retrieval
         base_score = float(
             result.rerank_score if result.rerank_score is not None else result.score
         )
+        if scores_are_logits and result.rerank_score is not None:
+            # Authority penalties were calibrated against sigmoid scores.
+            base_score = (1.0 + tanh(base_score / 2.0)) / 2.0
         penalty = float(metadata.get("authority_score_penalty", 0.0) or 0.0)
         adjusted_score = base_score + penalty
         metadata["authority_base_score"] = base_score

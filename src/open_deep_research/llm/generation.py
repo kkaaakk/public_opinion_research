@@ -39,6 +39,7 @@ Output = TypeVar("Output", bound=BaseModel)
 ModelInput = str | list[TResponseInputItem]
 UsageObserver = Callable[[dict[str, Any]], None]
 TRUNCATED_MODEL_OUTPUT = "Model output was truncated"
+EMPTY_MODEL_OUTPUT = "Model returned empty output"
 
 
 class ModelOutputError(ValueError):
@@ -163,7 +164,7 @@ def _completed_text(
     else:
         text = "".join(ItemHelpers.extract_text(item) or "" for item in response.output)
     if not text.strip():
-        raise ModelOutputError("Model returned empty output", retryable=True)
+        raise ModelOutputError(EMPTY_MODEL_OUTPUT, retryable=True)
     return text
 
 

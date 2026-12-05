@@ -1,10 +1,83 @@
 """Public tools return source text with bounded coverage and no inference."""
 
 import asyncio
+from urllib.parse import urlsplit
 
 from sdk_model_support import install_sequence
 
 from open_deep_research.search import tavily
+
+
+def test_search_round_robins_across_four_queries(monkeypatch):
+    queries = ["q1", "q2", "q3", "q4"]
+
+    async def search(requested, *, max_results, **kwargs):
+        assert requested == queries and max_results == 4
+        return [
+            {"results": [
+                {"url": f"https://example.test/{query}/{rank}", "content": f"Evidence {query}/{rank}"}
+                for rank in range(1, 5)
+            ]}
+            for query in queries
+        ]
+
+    monkeypatch.setattr(tavily, "tavily_search_async", search)
+    result = asyncio.run(tavily._tavily_search(queries))
+    paths = [urlsplit(line.removeprefix("URL: ")).path for line in result.splitlines()
+             if line.startswith("URL: ")]
+    assert paths == [f"/{query}/{rank}" for rank in (1, 2) for query in queries]
+    assert "8 additional sources were omitted" in result
+
+
+def test_search_skips_duplicates_and_invalid_rows_before_yielding_a_query_turn(monkeypatch):
+    async def search(*args, **kwargs):
+        return [
+            {"results": [
+                {"url": "https://example.test/shared", "content": "Less complete preview."},
+                *[
+                    {"url": f"https://example.test/first/{i}", "content": f"First query result {i}."}
+                    for i in range(2, 5)
+                ],
+            ]},
+            {"results": [
+                {"url": "https://example.test/shared?utm_source=s", "content": "Provider preview",
+                 "raw_content": "A more complete source text. The second sentence must survive.",
+                 "published_date": "2026-11-29"},
+                {"url": "https://mirror.test/shared", "content": "A more complete source text.  The second sentence must survive."},
+                {"url": "https://example.test/second/3", "content": "Second query result 3."},
+                {"url": "https://example.test/second/4", "content": "Second query result 4."},
+            ]},
+            {"results": []},
+            {"results": [
+                {"url": "file://example.test/invalid", "content": "Invalid source."},
+                {"url": "https://example.test/empty", "title": "Title only"},
+                {"url": "https://example.test/fourth/3", "content": "Fourth query result 3."},
+                {"url": "https://example.test/fourth/4", "content": "Fourth query result 4."},
+            ]},
+        ]
+
+    monkeypatch.setattr(tavily, "tavily_search_async", search)
+    result = asyncio.run(tavily._tavily_search(["first", "second", "third", "fourth"]))
+    paths = [urlsplit(line.removeprefix("URL: ")).path for line in result.splitlines()
+             if line.startswith("URL: ")]
+    assert paths == [
+        "/shared", "/second/3", "/fourth/3", "/first/2", "/second/4", "/fourth/4",
+        "/first/3", "/first/4",
+    ]
+    assert result.count("The second sentence must survive.") == 1
+    assert "Published: 2026-11-29" in result and "Less complete preview." not in result
+    assert "mirror.test" not in result and "Invalid source." not in result
+    assert "additional sources were omitted" not in result
+
+
+def test_single_web_source_preserves_original_text_up_to_its_own_limit(monkeypatch):
+    async def search(*args, **kwargs):
+        return [{"results": [{"url": "https://example.test/long", "raw_content": "原" * 7000}]}]
+
+    monkeypatch.setattr(tavily, "tavily_search_async", search)
+    result = asyncio.run(tavily._tavily_search(["one query"]))
+    body, marker, _ = result.split("Retrieved page text:\n", 1)[1].partition("\n[TRUNCATED:")
+    assert body == "原" * 6000 and marker
 
 
 def test_search_preserves_original_web_text_and_deduplicates_results(monkeypatch):

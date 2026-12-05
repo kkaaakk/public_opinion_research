@@ -12,6 +12,7 @@ from open_deep_research.llm.context import (
 )
 from open_deep_research.llm.errors import is_model_connection_error
 from open_deep_research.llm.generation import (
+    EMPTY_MODEL_OUTPUT,
     TRUNCATED_MODEL_OUTPUT,
     ModelOutputError,
     generate_text,
@@ -26,9 +27,31 @@ from open_deep_research.state import ApprovedBrief, ResearchArtifact, ReviewedRe
 from open_deep_research.workflow.execution import ExecutionControlError
 
 _REPORT_LENGTHS = ("2000–4000", "1200–2000", "600–1000")
+_REPORT_CORRECTIONS = {
+    "empty": "Return the complete report as nonempty Markdown.",
+    "invalid_markdown": (
+        "Start with a Markdown title using #. Include substantive text under at least two "
+        "headings and close every code fence."
+    ),
+    "missing_citation": "Cite the exact URLs or evidence reference IDs supplied with the research.",
+    "invalid_citation": (
+        "Remove unsupported references. Use only exact URLs and evidence reference IDs "
+        "from the supplied research."
+    ),
+}
+_PROVIDER_RETRY_STATUS = {
+    EMPTY_MODEL_OUTPUT: "empty",
+    TRUNCATED_MODEL_OUTPUT: "truncated",
+}
 _MAX_ORIGINALS = 4
 _WEB_URL = re.compile(r"""https?://[^\s<>\[\]"“”]+""", re.IGNORECASE)
 _FENCE = re.compile(r"^ {0,3}(\x60{3,}|~{3,})(.*)$")
+
+
+class _ReportValidationError(ModelOutputError):
+    def __init__(self, status: str, message: str):
+        super().__init__(message, retryable=True)
+        self.status = status
 
 
 def _urls(text: str) -> set[str]:
@@ -39,6 +62,8 @@ def validate_report(
     markdown: str, sources: set[str] | None = None, *, require_citation: bool = False
 ) -> None:
     """Check the Markdown body and the locators that can be matched mechanically."""
+    if not markdown.strip():
+        raise _ReportValidationError("empty", "Final Markdown report is empty")
     lines = []
     fence = ""
     for line in markdown.strip().splitlines():
@@ -55,17 +80,25 @@ def validate_report(
             lines.append(line)
     body = "\n".join(lines).strip()
     if fence or not markdown.lstrip().startswith("# "):
-        raise ModelOutputError("Final report needs a Markdown title and closed code fences")
+        raise _ReportValidationError(
+            "invalid_markdown", "Final report needs a Markdown title and closed code fences"
+        )
     sections = re.split(r"(?m)^#{1,6}[ \t]+\S[^\n]*$", body)[1:]
     if sum(bool(section.strip()) for section in sections) < 2:
-        raise ModelOutputError("Final report is missing substantive Markdown sections")
+        raise _ReportValidationError(
+            "invalid_markdown", "Final report is missing substantive Markdown sections"
+        )
 
     if sources is not None:
         cited = _urls(body) | references_in(body)
         if cited - sources:
-            raise ModelOutputError("Final report contains an unknown source reference")
+            raise _ReportValidationError(
+                "invalid_citation", "Final report contains an unknown source reference"
+            )
         if require_citation and not cited:
-            raise ModelOutputError("Final report is missing a source reference")
+            raise _ReportValidationError(
+                "missing_citation", "Final report is missing a source reference"
+            )
 
 
 async def _load_research(run_id, research):
@@ -100,6 +133,8 @@ def report_input(
     extracts: dict[str, str],
     cfg: Configuration,
     target_length: str,
+    *,
+    correction: str = "",
 ) -> tuple[str, int, set[str], bool]:
     """Fit the Brief, final conclusion, distinct reports, and selected originals."""
     base = public_opinion_final_report_generation_prompt.format(
@@ -109,6 +144,8 @@ def report_input(
         target_length=target_length,
     )
     base += "\nManager's final research conclusion:\n" + review.conclusion.model_dump_json()
+    if correction:
+        base += "\n\nCorrections for this attempt:\n" + correction
 
     reports = {}
     for artifact in artifacts:
@@ -157,11 +194,11 @@ def report_input(
 
 
 @DBOS.step(name="por.generate_report", preemptible=True)
-async def _report_attempt(run_id, brief, research, config, length, last):
+async def _report_attempt(run_id, brief, research, config, length, last, correction=""):
     cfg = Configuration.from_runnable_config(config)
     review, artifacts, extracts = await _load_research(run_id, research)
     prompt, output, sources, citations_required = report_input(
-        brief, review, artifacts, extracts, cfg, length
+        brief, review, artifacts, extracts, cfg, length, correction=correction
     )
     try:
         markdown = (await generate_text(
@@ -171,30 +208,38 @@ async def _report_attempt(run_id, brief, research, config, length, last):
             max_tokens=output,
             component="final_report",
         )).strip()
+        validate_report(markdown, sources, require_citation=citations_required)
+    except ModelOutputError as exc:
+        if not last:
+            if isinstance(exc, _ReportValidationError):
+                return {"status": exc.status}
+            if exc.retryable and (status := _PROVIDER_RETRY_STATUS.get(str(exc))):
+                return {"status": status}
+        raise
     except Exception as exc:
-        if last:
-            raise
-        if isinstance(exc, ModelOutputError) and str(exc) == TRUNCATED_MODEL_OUTPUT:
-            return {"status": "truncated"}
-        if is_model_connection_error(exc):
+        if not last and is_model_connection_error(exc):
             return {"status": "connection_error"}
         raise
-    validate_report(markdown, sources, require_citation=citations_required)
     return {"status": "completed", "markdown": markdown}
 
 
 async def generate_report(run_id, brief, research, config):
-    """Replay prior receipts and shorten the next draft whenever output was cut off."""
+    """Rebuild attempt requirements from each committed result."""
     shortened = 0
+    corrections: dict[str, str] = {}
     for attempt in range(len(_REPORT_LENGTHS)):
         result = await _report_attempt(
             run_id, brief, research, config, _REPORT_LENGTHS[shortened],
             attempt + 1 == len(_REPORT_LENGTHS),
+            correction="\n".join(corrections.values()),
         )
-        if result["status"] == "completed":
+        status = result["status"]
+        if status == "completed":
             return result["markdown"]
-        if result["status"] == "truncated":
+        if status == "truncated":
             shortened += 1
-        else:
+        elif status == "connection_error":
             await DBOS.sleep_async(1)
+        else:
+            corrections[status] = _REPORT_CORRECTIONS[status]
     raise AssertionError("The final report attempt must return valid Markdown or raise")

@@ -1293,6 +1293,29 @@ def test_authority_adjustment_downranks_misleading_rerank_hits():
     assert adjusted[1].chunk.metadata["authority_adjusted_score"] == pytest.approx(0.0)
 
 
+def test_cross_encoder_authority_penalty_remains_on_the_existing_scale():
+    penalized = RetrievalResult(
+        chunk=RAGChunk(
+            chunk_id="penalized", source="old.md",
+            content="Older material about the same product.",
+            metadata={"authority_score_penalty": -4.0},
+        ),
+        score=0.2,
+        rerank_score=7.0,
+    )
+    preferred = RetrievalResult(
+        chunk=RAGChunk(chunk_id="preferred", source="notice.md", content="Current product notice."),
+        score=0.1,
+        rerank_score=1.9,
+    )
+
+    first, second = apply_authority_adjustment([penalized, preferred], scores_are_logits=True)
+
+    assert first.chunk.chunk_id == "preferred" and first.score == pytest.approx(0.86989, abs=1e-5)
+    assert second.chunk.chunk_id == "penalized" and second.score == pytest.approx(-3.00091, abs=1e-5)
+    assert (first.rerank_score, second.rerank_score) == (1.9, 7.0)
+
+
 # 验证不可信候选不会进入最终回答上下文。
 def test_authority_filter_blocks_misleading_final_context():
     pipeline = object.__new__(RAGPipeline)
@@ -1511,14 +1534,14 @@ def test_rag_merges_relevant_passages_and_returns_short_document_with_locators()
     duplicate = left.model_copy(update={"chunk": left.chunk.model_copy(update={"chunk_id": "copy"})})
     only_short_hit = hit(short, 0, "short", 0, lead.strip())
     answer = build_answer_ready_context(
-        "召回", [left, duplicate, right, only_short_hit], documents=[short, long], top_k=2,
+        "召回", [left, duplicate, only_short_hit, right], documents=[short, long], top_k=2,
     )
     manual, notice = answer.citations
     assert manual.excerpt == lead + detail
     assert manual.metadata["chunk_ids"] == ["left", "right"]
     assert "page=3" in answer.context and "lines=2-3" in answer.context
     assert notice.excerpt == short.content and notice.source == "notice.md"
-    assert [row.chunk.chunk_id for row in answer.matched_chunks] == ["left", "right", "short"]
+    assert [row.chunk.chunk_id for row in answer.matched_chunks] == ["left", "short", "right"]
 
 
 # 验证空知识源可以安全初始化和查询。

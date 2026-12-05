@@ -46,7 +46,7 @@ Manager 先核实主体、目标材料及时间，调度并复核两类取证。
 
 `RunState` 保存获批 Brief 及按 SDK call ID 接受的取证产物。专业 Tool 的原生 Step 提交或重放后，Manager 按模型轮次和调用 ID 接收成果，建立记忆可见性索引。Manager 在 `RunResult.final_output` 返回结构化 `ResearchReview`，包含核心发现、逐题结论、关键证据、未解主张、冲突、局限及任务需要的风险与建议。`por.research_conclusion` 以同一事务提交结论、证据版本、成果引用和复核事件。
 
-独立阶段 `generate_final_report` 从获批 Brief、已提交结论、已接受的专业产物以及结论选定的少量原文引用生成 Markdown。输入按模型窗口限制，重复产物共用正文。报告 Step 调用同一 SDK Model 工厂的普通文本入口，所有物理请求由统一账本准入。它校验供应商完成状态、Markdown 标题和实质段落，以及可核对的原文链接和证据引用。每次 Run 执行最多三次报告请求，连接故障按原篇幅有限重试，遇截断后改用更短要求。
+独立阶段 `generate_final_report` 从获批 Brief、已提交结论、已接受的专业产物以及结论选定的少量原文引用生成 Markdown。输入按模型窗口限制，重复产物共用正文。报告 Step 调用同一 SDK Model 工厂的普通文本入口，所有物理请求由统一账本准入。它校验供应商完成状态、Markdown 标题和实质段落，以及可核对的原文链接和证据引用。连接失败、输出截断、空内容、Markdown 结构错误和引用错误共用最多三次生成尝试。连接重试沿用当前要求，截断时依次缩短至 1200–2000 和 600–1000 中文字，空内容及格式、引用错误在下次尝试加入对应修正提示。
 
 根在 `deliver_report` 附账本摘要并提交报告。报告事件与交付检查点共享事务，交付和取消在同一请求行锁下定序。
 
@@ -81,7 +81,7 @@ SDK Hooks 记录原生 Agent、模型和工具生命周期。模型完成响应�
 | `por.agent_context` | Manager 发生变换的模型输入视图和对应的压缩状态。原始窗口从同版 SDK 历史重建。 |
 | `por.manager_tool` | 专业工具的完整成果及模型可见回执。Manager 重新接收重放成果时重建可见引用索引。 |
 | `por.research_conclusion` | 研究结论、证据版本、已接受成果角色和 ID，以及复核事件。 |
-| `por.generate_report` | 各次尝试的可重放结果，包含连接错误、截断或通过校验的完整 Markdown。 |
+| `por.generate_report` | 各次尝试的可重放结果，包含可重试错误分类或通过校验的完整 Markdown。已提交的错误分类决定后续篇幅和修正提示。 |
 | `por_domain.agent_memory` | Run 与角色范围内的取证工具结果及专业成果。 |
 | 业务预算 | `run_budget` 保存当前 Run 汇总。 `model_attempts` 和 `tool_calls` 保存物理调用审计及结算状态。 |
 

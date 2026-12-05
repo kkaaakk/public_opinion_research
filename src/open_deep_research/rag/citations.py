@@ -95,6 +95,9 @@ def build_answer_ready_context(
 
     if not citations:
         context = "No local RAG excerpts fit the response limit."
+    # Document grouping changes display order. Preserve retrieval rank for the retained chunks.
+    retrieval_rank = {hit.chunk.chunk_id: rank for rank, hit in enumerate(matched_chunks)}
+    visible_hits.sort(key=lambda hit: retrieval_rank[hit.chunk.chunk_id])
     return AnswerReadyContext(
         query=query, context=context.strip(), citations=citations, matched_chunks=visible_hits,
     )
