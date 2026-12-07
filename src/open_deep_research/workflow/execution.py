@@ -193,6 +193,11 @@ def failure_kind(error):
         return "timeout"
     if any(is_cancellation(cause) for cause in error_chain(error)):
         return "cancelled"
+    if any(
+        isinstance(cause, ModelInvocationError) and cause.context_limit
+        for cause in error_chain(error)
+    ):
+        return "context_limit"
     if isinstance(error, (ModelInvocationError, ModelOutputError)):
         return "model_error"
     if type(error).__name__ == "ToolCallError":

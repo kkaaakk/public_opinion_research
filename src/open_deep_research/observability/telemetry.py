@@ -68,9 +68,7 @@ _COUNTS = frozenset(
         "evidence_count",
         "compacted_calls",
         "context_chars",
-        "estimated_input_tokens",
-        "estimated_tokens_before",
-        "estimated_tokens_after",
+        "last_input_tokens",
         "removed_turns",
         "model_calls",
         "dbos_step_id",
@@ -359,9 +357,7 @@ class CorrelationProcessor(SpanProcessor):
             harness = _harness.get()
             if harness is not None:
                 values["model_turn"] = harness.model_turn
-                values["estimated_input_tokens"] = getattr(
-                    harness, "estimated_input_tokens", None
-                )
+                values["last_input_tokens"] = getattr(harness, "last_input_tokens", None)
             from dbos import DBOS
 
             if DBOS.step_id is not None:

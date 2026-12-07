@@ -6,11 +6,15 @@ from langchain_core.messages import HumanMessage, get_buffer_string
 from langchain_core.runnables import RunnableConfig
 
 from open_deep_research.configuration import Configuration
-from open_deep_research.llm.context import estimate_text_tokens
 from open_deep_research.llm.errors import ModelInvocationError
 from open_deep_research.llm.generation import generate_structured
 from open_deep_research.rag import query_images
 from open_deep_research.time_utils import get_today_str
+from open_deep_research.workflow.brief import (
+    MAX_CLARIFICATION_ROUNDS,
+    BriefRevision,
+    PlanDecision,
+)
 from open_deep_research.workflow.execution import owned_io
 
 
@@ -51,27 +55,8 @@ async def enrich_query_images(messages, config: RunnableConfig):
     )
 
 
-async def _brief_response(cfg, config, schema, messages, *, component, compact=False):
-    return await generate_structured(
-        cfg.research_model,
-        messages,
-        schema,
-        config=config,
-        max_tokens=max(4096, cfg.research_model_max_tokens),
-        max_attempts=1 if compact else cfg.max_structured_output_retries,
-        component=component,
-    )
-
-
 async def plan_research(messages, config: RunnableConfig):
     """One bounded decision: ask necessary questions or produce the Markdown spec."""
-    from open_deep_research.workflow.brief import (
-        MAX_BRIEF_TOKENS,
-        MAX_CLARIFICATION_ROUNDS,
-        PlanDecision,
-        validate_brief,
-    )
-
     cfg = Configuration.from_runnable_config(config)
     # Each consumed reply appends one versioned message. Replay rebuilds the
     # same transcript, so no separate counter or eligibility flag is persisted.
@@ -96,7 +81,7 @@ async def plan_research(messages, config: RunnableConfig):
         "Ask at most four concise single-choice, multiple-choice or text questions. "
         "Record missing details that can safely remain open as unspecified in the Brief. "
         f"Clarification allowed: {may_ask}. If false, you MUST return ready; state any necessary assumptions explicitly. "
-        f"Use the user's language and keep the Brief within {MAX_BRIEF_TOKENS} estimated tokens. "
+        "Use the user's language. Keep the Brief concise and complete. "
         "Organize the Brief around the research goal, scope, evidence needs and requested deliverable. "
         "Preserve all user constraints, including any specific questions and evidence boundaries. "
         "Do not invent facts, resolved claims, report chapter plans, role duties, or repeat general safety rules. "
@@ -104,36 +89,15 @@ async def plan_research(messages, config: RunnableConfig):
         f"Today: {get_today_str(config)}. Organization context: {cfg.organization_context or 'Unspecified'}.\n\n"
         + get_buffer_string(messages)
     )
-    decision = None
-    for attempt in range(2):
-        decision = await _brief_response(
-            cfg,
-            config,
-            PlanDecision,
-            prompt,
-            component="plan" if attempt == 0 else "brief_compaction",
-            compact=bool(attempt),
-        )
-        if decision.action == "ask_user":
-            if attempt:
-                raise ValueError("Brief compaction must return ready")
-            if not may_ask:
-                raise ValueError(
-                    "Planner requested clarification when disabled, skipped or at the round limit"
-                )
-            break
-        if estimate_text_tokens(decision.brief_md) <= MAX_BRIEF_TOKENS:
-            validate_brief(decision.brief_md)
-            break
-        if attempt:
-            raise ValueError(
-                "Research Brief remains over 2500 estimated tokens after one compaction; revise the request"
-            )
-        prompt = (
-            "Return ready with empty questions. Shorten the following Markdown Research Brief to at most 2500 estimated tokens. "
-            "Preserve the research object, objectives, scope and every user constraint. "
-            "Do not truncate or silently drop requirements.\n\n"
-            + decision.brief_md
+    decision = await generate_structured(
+        cfg.research_model, prompt, PlanDecision, config=config,
+        max_tokens=cfg.plan_model_max_tokens,
+        max_attempts=cfg.max_structured_output_retries,
+        component="plan",
+    )
+    if decision.action == "ask_user" and not may_ask:
+        raise ValueError(
+            "Planner requested clarification when disabled, skipped or at the round limit"
         )
     return decision
 
@@ -142,12 +106,6 @@ async def revise_brief(
     brief: str, messages, config: RunnableConfig, *, feedback: str
 ):
     """Revise the current Brief and return settled failures without changing it."""
-    from open_deep_research.workflow.brief import (
-        MAX_BRIEF_TOKENS,
-        BriefRevision,
-        validate_brief,
-    )
-
     cfg = Configuration.from_runnable_config(config)
     instructions = (
         "Revise the current enterprise public-opinion Research Brief using the requested feedback. "
@@ -155,49 +113,28 @@ async def revise_brief(
         "Retain the research goal, verified user constraints, and relevant image and clarification context "
         "unless the feedback explicitly changes the research scope or requirements. "
         "Do not invent findings or unconfirmed facts. Return the complete revised Markdown in brief_md, "
-        "in the current Brief's language. "
-        f"Keep the Brief within {MAX_BRIEF_TOKENS} estimated tokens."
+        "in the current Brief's language. Keep it concise and preserve every active requirement."
     )
     data = {
         "current_brief": brief,
         "request_context": get_buffer_string(messages),
         "feedback": feedback,
     }
-    error = None
     try:
-        revision = await _brief_response(
-            cfg,
-            config,
-            BriefRevision,
+        revision = await generate_structured(
+            cfg.research_model,
             [
                 {"role": "system", "content": instructions},
                 {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
             ],
+            BriefRevision,
+            config=config,
+            max_tokens=cfg.brief_revision_model_max_tokens,
+            max_attempts=cfg.max_structured_output_retries,
             component="brief_revision",
         )
-        if estimate_text_tokens(revision.brief_md) > MAX_BRIEF_TOKENS:
-            data["candidate_brief"] = revision.brief_md
-            revision = await _brief_response(
-                cfg,
-                config,
-                BriefRevision,
-                [
-                    {
-                        "role": "system",
-                        "content": instructions
-                        + (
-                            " Shorten candidate_brief to the token limit. Preserve every user "
-                            "constraint and the explicit changes from feedback without truncating."
-                        ),
-                    },
-                    {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
-                ],
-                component="brief_revision_compaction",
-                compact=True,
-            )
-        brief = validate_brief(revision.brief_md)
-    except ModelInvocationError:
-        error = "model_error"
+    except ModelInvocationError as exc:
+        return brief, "context_limit" if exc.context_limit else "model_error"
     except ValueError:
-        error = "invalid_brief"
-    return brief, error
+        return brief, "invalid_brief"
+    return revision.brief_md, None

@@ -6,7 +6,7 @@
 
 FastAPI 和 `por run` / `por smoke` 通过同一 RunClient 和 DBOSClient 提交任务。`por.run` 在 owner 分区内执行图片理解、普通 LLM 规划澄清及 Brief 审批。获批后，Manager 经 DBOSRunner 自主调度公开舆情和内部知识取证，复核证据并输出综合结论。两个专业 Agent 通过 SDK 原生 Agent Tool 独立运行。根 Workflow 提交结论及成果引用，调用普通模型生成 Markdown 并交付。
 
-`por.events` 交付原生 Stream，`por.lifecycle` 确认终态、处理取消和应用授权恢复。模型和工具各自结算调用账本。PostgreSQL 保存 Journal、请求和账本。应用版本为 `por-manager-v11`，SDK Runtime 为 `sdk-manager-v10`。旧版 Journal 由匹配发行版排空，历史报告按 Run ID 保留。 [执行架构](docs/architecture/agent-loop.md) · [部署和恢复](docs/architecture/dbos-deployment.md)
+`por.events` 交付原生 Stream，`por.lifecycle` 确认终态、处理取消和应用授权恢复。模型和工具各自结算调用账本。PostgreSQL 保存 Journal、请求和账本。应用版本为 `por-manager-v12`，SDK Runtime 为 `sdk-manager-v11`。旧版 Journal 由匹配发行版排空，历史报告按 Run ID 保留。 [执行架构](docs/architecture/agent-loop.md) · [部署和恢复](docs/architecture/dbos-deployment.md)
 
 ## 🆕 扩展功能
 
@@ -186,7 +186,7 @@ src/open_deep_research/
 | Rolling compaction | `volcengine:doubao-seed-2-0-mini-260428` | Run 内历史压缩 |
 | Vision | `volcengine:doubao-seed-2-0-mini-260428` | 图片理解与 RAG 多模态 |
 
-模型引用采用 `provider:model`。Manager 与专业 Agent 共用研究模型，Plan、报告、图片识别与历史压缩复用同一 SDK Model 工厂。物理调用统一记账。报告使用 `final_report_model` 和 `final_report_model_max_tokens`，正式配置默认上限为 8192。 [供应商兼容范围](docs/architecture/model-providers.md)
+模型引用采用 `provider:model`。Manager 与专业 Agent 共用研究模型，Plan、报告、图片识别与历史压缩复用同一 SDK Model 工厂。物理调用统一记账。Plan 和 Brief 的 AI 修改分别使用 `plan_model_max_tokens` 与 `brief_revision_model_max_tokens`，默认均为 4096。报告使用 `final_report_model` 和 `final_report_model_max_tokens`，默认输出上限为 32768。 [供应商兼容范围](docs/architecture/model-providers.md)
 
 ### 搜索 API
 
@@ -217,7 +217,7 @@ rag_multimodal_enabled: true
 | --- | --- |
 | `memory.tool_result_max_chars` | `2400`。普通工具与专业成果首次展示的正文页长，完整结果保存在 Run 内记忆。 |
 | `memory.tool_result_preview_chars` | `480`。遮蔽旧轮次工具正文时保留的描述字符数，须小于首次页长。 |
-| `memory.compression_enabled` / `memory.compact_threshold` | `true` / `0.80`。启用 L2 并按扣除固定输出空间后的窗口计算触发占用率。 |
+| `memory.compression_enabled` / `memory.compact_threshold` | `true` / `0.80`。启用历史遮蔽及滚动摘要。按上一轮实际输入 Usage 和扣除输出上限后的窗口计算占用率。 |
 | `memory.recent_model_turns` | `3`。保留的最近完整模型交互轮次。 |
 | `rolling_compaction_model` / `rolling_compaction_model_max_tokens` | 历史摘要与研究进度共用的模型和单次输出上限。 |
 | `context_capacity_tokens` | 应用上下文窗口。未设置时按模型解析，未知别名默认 `32768`。 |

@@ -11,8 +11,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 
 APP = "public-opinion-research"
-VERSION = "por-manager-v11"
-REPORT_STEP_JOURNAL_VERSIONS = frozenset({VERSION, "por-manager-v10"})
+VERSION = "por-manager-v12"
+REPORT_STEP_JOURNAL_VERSIONS = frozenset({VERSION, "por-manager-v11", "por-manager-v10"})
 # Keep each release that writes this schema after its Journal retires.
 RUN_BUDGET_VERSIONS = frozenset({
     *REPORT_STEP_JOURNAL_VERSIONS, "por-manager-v5", "por-manager-v6",

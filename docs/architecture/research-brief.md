@@ -41,14 +41,11 @@ have no options. Its `brief_md` must be empty. `ready` carries nonempty Markdown
 with an empty list of clarification questions.
 
 The prompt asks for the research goal, scope, evidence needs, constraints and requested
-deliverable. The model can choose the Markdown layout. `validate_brief` accepts
-nonempty text up to **2500 estimated tokens**, using the application counter.
-An overlong generated Brief gets at most one additional shortening invocation;
-another oversize or invalid result fails explicitly. No string truncation or raw
-query fallback can bypass validation. The shortening prompt preserves all user
-constraints. Structured parsing attempts and shortening share existing Budget,
-Usage and Trace accounting. The structured Plan output allowance is at least
-4096 tokens to accommodate Markdown plus its decision envelope.
+deliverable. The model can choose the Markdown layout. `validate_brief` requires
+nonempty Markdown. The model enforces the configured `plan_model_max_tokens`
+output cap, which defaults to 4096. A truncated or invalid structured response
+can retry the same transcript up to the existing attempt limit. A provider
+context rejection fails the planning stage and preserves the complete transcript.
 
 Images retain the existing limits, isolated temporary message and shared Run model admission.
 Only the first planning segment parses images, and every later decision sees that
@@ -58,8 +55,7 @@ business decision. The Brief can mark other details as unspecified. With
 clarification disabled, after a skip or after three replies, `ask_user` fails the
 planning stage. The usual request takes one Plan decision. Each reply adds one
 decision and its accumulated conversation to the prompt, for at most four
-decisions before accounting for existing structured parsing attempts and one
-optional Brief shortening call.
+decisions before structured-output retries.
 
 ## Persistent human interaction
 
@@ -127,7 +123,9 @@ and incur usage. A fresh request during the observed revision phase is rejected.
 
 The same Key digest is carried in `revision_key_hash` and names the AI revision
 stage in `por.run`. The model sees the saved Brief, original conversation, image
-and clarification context, and feedback. A validated result creates a new Brief revision and consumes one
+and clarification context, and feedback. The call uses
+`brief_revision_model_max_tokens`, which defaults to 4096. A validated result
+creates a new Brief revision and consumes one
 of the three AI successes. The user approves that exact version. Manual edits
 and clarification rounds have independent limits.
 
@@ -138,11 +136,9 @@ Step committed. A result that arrives after approval expiry cannot change the pl
 ### Cost and persistence
 
 A Run without AI feedback incurs no revision call.
-A normal feedback attempt adds one provider call. Structured retries and the
-single allowed compaction are billed separately. Failed attempts can also
-incur usage. The compaction input includes the candidate, current Brief and
-explicit feedback. Provider context limits can reject large inputs. The
-planner retains the original context and surfaces that failure to the user.
+A normal feedback attempt adds one provider call. Each retry has its own usage
+receipt. A provider context rejection returns `context_limit` and keeps the prior
+Brief version available for approval.
 
 The native DBOS message and root journal preserve request and execution
 identity. BudgetManager admits and settles those attempts through `por_domain.run_budget` and `por_domain.model_attempts`. Budget exhaustion ends the Run.
@@ -152,12 +148,6 @@ preview.
 Committed model Steps are reused after Executor restart. If a result was lost
 before commit, a new physical attempt needs available budget and an unexpired
 approval window. Receipts retain the prior attempt and its known usage.
-
-One local PostgreSQL run with scripted inference measured 341 estimated text
-input tokens for the initial plan and 281, 285, and 289 for three revisions.
-Those historical measurements used the earlier Brief revision release and
-exclude provider schema overhead. Submit to preview took 1.57–1.86 seconds per
-revision in that sample, including the queue and status reads.
 
 ## Brief persistence and context
 
@@ -175,8 +165,8 @@ and tool admission remain unchanged. SDK history compaction keeps the pre-respon
 input head verbatim; it compacts response/tool units, not that initial assignment.
 Tool context is refreshed separately by the Harness. Follow-up Producers receive
 the original Brief plus their scoped Gap tasks. Evidence, Finding and source
-ownership are unchanged. Long initial assignments still fail the existing
-protected-context capacity guard rather than silently dropping constraints.
+ownership are unchanged. A provider context rejection during research fails the
+invocation through the existing recovery boundary.
 
 Old plain-string Briefs remain readable from retained Run records. Old journals require their
 matching release; they are not migrated or replayed by this release.
@@ -185,7 +175,7 @@ matching release; they are not migrated or replayed by this release.
 
 The Manager decides how to research the Brief and returns a synthesized conclusion. The Harness supplies committed specialist references, and the root commits the combined Manager result.
 
-An independent Step generates Markdown from the locked Brief, the committed conclusion, the specialist reports and their authorized originals within the model's context window. It checks provider completion and marks unsupported citations before delivery. Lifecycle applies authorized recovery on the original Run ID and the relay retains its Stream. [Research and delivery](agent-loop.md#研究复核与终稿)
+An independent Step generates Markdown from the locked Brief, the committed conclusion, the specialist reports and their deduplicated authorized originals. It checks provider completion and marks unknown sources before delivery. Lifecycle applies authorized recovery on the original Run ID and the relay retains its Stream. [Research and delivery](agent-loop.md#研究复核与终稿)
 
 ## Deployment and rollback
 

@@ -20,7 +20,7 @@ from open_deep_research.models.providers import parse_model_ref, sdk_api_for
 from open_deep_research.workflow.dbos_config import native_client
 from open_deep_research.workflow.execution import stage_context
 
-SDK_RUNTIME_VERSION = "sdk-manager-v10"
+SDK_RUNTIME_VERSION = "sdk-manager-v11"
 
 
 class MeteredModel(Model):
@@ -49,6 +49,9 @@ class MeteredModel(Model):
         **kwargs,
     ):
         scope = stage_context.get()
+        # The SDK fills missing counters with zeros. Journal its raw Usage
+        # alongside the normalized response so the end hook can tell them apart.
+        model_settings = replace(model_settings, preserve_raw_usage=True)
         if self.deepseek_chat:
             # Preserve the SDK's native schemas and validation. The standard
             # DeepSeek Chat endpoint uses JSON mode and non-beta tool schemas.

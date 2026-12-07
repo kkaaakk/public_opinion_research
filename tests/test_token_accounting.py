@@ -1,7 +1,6 @@
-"""SDK token accounting, bounded retries, context pressure and delta isolation."""
+"""SDK token accounting, bounded retries and delta isolation."""
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 from budget_support import observe_model_usage
@@ -12,8 +11,7 @@ from sdk_model_support import (
     run_report_model,
 )
 
-from open_deep_research.budget import empty_budget_usage, merge_budget_usage
-from open_deep_research.configuration import Configuration
+from open_deep_research.budget import merge_budget_usage
 from open_deep_research.llm.errors import ModelInvocationError
 from open_deep_research.llm.generation import (
     ModelOutputError,
@@ -107,139 +105,7 @@ def test_boundary_preserves_base_exception_and_leaves_capture_balanced(monkeypat
     assert first["total_tokens"] == 0 and second["total_tokens"] == 6
 
 
-# ---------------------------------------------------------------------------
-# Context pressure uses the actual request structure with approximate counting
-# ---------------------------------------------------------------------------
-
-
-# 提供可控制上下文与压缩结果的工作区替身。
-def _sdk_compaction(config, *, instructions="system", tools=None):
-    from agents.run import ModelInputData
-
-    from open_deep_research.runtime.sdk_context import SDKContextHarness
-    from open_deep_research.web.run_data import digest
-
-    harness = SDKContextHarness(
-        role="public_signal",
-        task_id="t1",
-        config=config,
-        runtime_config={},
-    )
-    items = [{"role": "user", "content": "assignment"}]
-    for index in range(4):
-        call = {
-            "type": "function_call",
-            "call_id": f"c{index}",
-            "name": "lookup",
-            "arguments": "{}",
-        }
-        harness._response_starts.append(digest(call))
-        items.extend(
-            [
-                call,
-                {
-                    "type": "function_call_output",
-                    "call_id": f"c{index}",
-                    "output": "raw result " * 300,
-                },
-            ]
-        )
-    data = ModelInputData(input=items, instructions=instructions)
-    agent = SimpleNamespace(tools=tools or [])
-    return harness, data, agent
-
-
-def _compact_sdk(harness, data, agent):
-    with observe_model_usage() as usage:
-        result = asyncio.run(harness._compact_history(data, agent))
-    return result, usage
-
-
-def test_high_context_pressure_triggers_compaction(monkeypatch):
-    progress = "Check the most recent source."
-    install_sequence(
-        monkeypatch,
-        {"rolling_summary": "compacted history", "research_progress": progress},
-    )
-    harness, data, agent = _sdk_compaction(
-        Configuration(context_capacity_tokens=1800, memory={"recent_model_turns": 1})
-    )
-    compacted, budget = _compact_sdk(harness, data, agent)
-    assert budget["model_calls"] == 1
-    assert len(compacted.input) == 4
-    assert compacted.input[0] == data.input[0]
-    assert harness.history_summary["covered_history_until"] == 7
-    assert progress in compacted.input[1]["content"]
-
-
-def test_low_context_pressure_skips_compaction(monkeypatch):
-    install_sequence(monkeypatch)
-    harness, data, agent = _sdk_compaction(
-        Configuration(context_capacity_tokens=1_000_000)
-    )
-    compacted, budget = _compact_sdk(harness, data, agent)
-    assert compacted.input == data.input
-    assert budget == empty_budget_usage()
-    assert harness.history_summary is None
-
-
-def test_system_prompt_is_part_of_context_pressure(monkeypatch):
-    from open_deep_research.runtime.sdk_context import SDKContextLimitExceeded
-
-    install_sequence(monkeypatch, {"rolling_summary": "short"})
-    harness, data, agent = _sdk_compaction(
-        Configuration(context_capacity_tokens=1800),
-        instructions="system policy " * 3000,
-    )
-    # Protected instructions cannot be discarded just to send an oversized call.
-    with pytest.raises(SDKContextLimitExceeded, match="cannot fit"):
-        _compact_sdk(harness, data, agent)
-    assert harness.history_summary is None
-
-
-def test_tools_are_part_of_context_pressure(monkeypatch):
-    from agents import FunctionTool
-
-    from open_deep_research.runtime.sdk_context import SDKContextLimitExceeded
-
-    async def invoke(*args):
-        raise AssertionError("capacity rejection must precede tool execution")
-
-    huge = FunctionTool(
-        name="huge",
-        description="large schema",
-        params_json_schema={"type": "object", "description": "schema " * 8000},
-        on_invoke_tool=invoke,
-    )
-    install_sequence(monkeypatch, {"rolling_summary": "short"})
-    harness, data, agent = _sdk_compaction(
-        Configuration(context_capacity_tokens=1800), tools=[huge]
-    )
-    assert harness._estimate(data, agent) > harness._estimate(
-        data, SimpleNamespace(tools=[])
-    )
-    with pytest.raises(SDKContextLimitExceeded, match="cannot fit"):
-        _compact_sdk(harness, data, agent)
-    assert harness.history_summary is None
-
-
-def test_pressure_estimation_uses_the_same_message_structure_as_the_call():
-    from open_deep_research.llm.context import estimate_text_tokens
-    from open_deep_research.web.run_data import dumps
-
-    harness, data, agent = _sdk_compaction(
-        Configuration(context_capacity_tokens=1_000_000)
-    )
-    actual = dumps(
-        {"instructions": data.instructions, "input": data.input, "tools": [], "output_schema": None},
-    )
-    assert harness._estimate(data, agent) == estimate_text_tokens(actual)
-    compacted, budget = _compact_sdk(harness, data, agent)
-    assert compacted.input == data.input
-    assert budget == empty_budget_usage()
-
-
-def test_agent_runtime_checks_context_before_invoking_the_model(monkeypatch):
+def test_agent_runtime_filters_input_before_invoking_the_model(monkeypatch):
     from agents.testing import ModelStep, ScriptedModel, assistant_message
     from test_sdk_runtime import _runtime as sdk_runtime
 
@@ -249,7 +115,7 @@ def test_agent_runtime_checks_context_before_invoking_the_model(monkeypatch):
     original = SDKContextHarness._compact_history
 
     async def compact(self, data, agent):
-        events.append("pressure_check")
+        events.append("input_filter")
         return await original(self, data, agent)
 
     def reply(call):
@@ -260,7 +126,7 @@ def test_agent_runtime_checks_context_before_invoking_the_model(monkeypatch):
     monkeypatch.setattr(SDKContextHarness, "_compact_history", compact)
     runtime = sdk_runtime(model=ScriptedModel([ModelStep.respond(reply)]))
     asyncio.run(runtime.run("collect evidence"))
-    assert events == ["pressure_check", "model"]
+    assert events == ["input_filter", "model"]
 
 
 # ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 # DBOS 部署、数据库和恢复
 
-当前应用版本为 `por-manager-v11`，由 `workflow/dbos_config.py:VERSION` 固定，并同时用于入队与 Executor 配置。SDK Runtime 版本为 `sdk-manager-v10`。新环境使用 `--initialize-only`，旧环境先盘点并排空。 [执行架构](agent-loop.md)
+当前应用版本为 `por-manager-v12`，由 `workflow/dbos_config.py:VERSION` 固定，并同时用于入队与 Executor 配置。SDK Runtime 版本为 `sdk-manager-v11`。新环境使用 `--initialize-only`，旧环境先盘点并排空。 [执行架构](agent-loop.md)
 
 ## Local setup
 
@@ -89,7 +89,7 @@ v11 沿用既有业务表及复合主键。v5 至 v11 的用量来自 `run_budge
 
 ## 应用版本切换
 
-`por-manager-v11` 只执行同版 Journal。专业工具 Step 和研究结论采用新的回执格式。切换前用匹配的 API、CLI 和 Executor 排空旧版 Run，包含等待审批、澄清、已提交的 AI 修改和旧取消、重试回执的处理。终态历史通过 Run API 读取旧版原生结果、Stream 和保留的业务用量。 [人工交互协议](research-brief.md#persistent-human-interaction)
+`por-manager-v12` 只执行同版 Journal。版本边界覆盖 Plan 和 Brief 调用、上下文检查点与报告重试的变更。切换前用匹配的 API、CLI 和 Executor 排空旧版 Run，包含等待审批、澄清、已提交的 AI 修改和旧取消、重试回执的处理。终态历史通过 Run API 读取旧版原生结果、Stream 和保留的业务用量。 [人工交互协议](research-brief.md#persistent-human-interaction)
 
 1. 停止旧版新 Run 准入。保留匹配版本的 API / Executor，处理排队、运行、人工等待及已接受的重试与取消。
 2. 用 `--migration-check` 盘点旧版根 Workflow、子 Workflow、`por.finalize` 与 relay。已交付失败且明确放弃重试的旧 Run，可以用匹配发行版取消它的闲置 relay，保留已提交的 Stream。确认旧进程退出并备份同一时间点的 `por_dbos` 和 `por_domain`。
@@ -134,7 +134,7 @@ Smoke 使用 `config.smoke.yaml`、Tavily、Public Signal 和独立报告步骤�
 
 Tavily 在默认配置开启。`social-research` 与 `enterprise-research` 需显式加入 `enabled_plugins`，分别使用 `APIFY_TOKEN` 与 `QCC_API_KEY`。按需单独验收插件，验收主链时使用默认设置。
 
-升级自定义 YAML 时，清理退役的 `rag_query_rewrite_*`、`summarization_model`、`summarization_model_max_tokens` 和 `max_content_length`。确认 `final_report_model_max_tokens` 的生产默认值为 8192，根据既有模型路由和验收结果核对自定义值。更早版本的 `memory.session_enabled`、`memory.working_memory_enabled` 和 `memory.offload_threshold` 亦应清理。 [配置字段](../../README.md#run-内记忆)
+升级自定义 YAML 时，核对 `plan_model_max_tokens`、`brief_revision_model_max_tokens` 和 `final_report_model_max_tokens`。仓库默认值依次为 4096、4096 和 32768。自定义模型须支持所配置的输出上限。清理退役的 `rag_query_rewrite_*`、`summarization_model`、`summarization_model_max_tokens` 和 `max_content_length`。更早版本的 `memory.session_enabled`、`memory.working_memory_enabled` 和 `memory.offload_threshold` 亦应清理。 [配置字段](../../README.md#run-内记忆)
 
 有只读访问权的验收者可核对根 journal 中先存在 `por.research_conclusion`，后出现 `por.generate_report`。从根原生结果读取综合结论和专业成果引用。
 

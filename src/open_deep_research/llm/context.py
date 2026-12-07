@@ -1,13 +1,7 @@
 # 管理模型上下文窗口查询及超限后的消息历史裁剪。
 """Model context limits and message-history trimming."""
 
-import logging
-from typing import Any
-
-from langchain_core.messages import AIMessage, HumanMessage, MessageLikeRepresentation
-from langchain_core.messages.utils import count_tokens_approximately
-
-LOGGER = logging.getLogger(__name__)
+from langchain_core.messages import AIMessage, MessageLikeRepresentation
 
 MODEL_TOKEN_LIMITS = {
     "openai:gpt-4.1-mini": 1047576,
@@ -116,65 +110,3 @@ def remove_up_to_last_ai_message(messages: list[MessageLikeRepresentation]) -> l
 
     # No AI messages found, return original list
     return messages
-
-
-# 估算真实消息和绑定工具结构的输入令牌量，用于请求前的上下文检查。
-def estimate_context_tokens(
-    messages: Any,
-    *,
-    tools: list[Any] | None = None,
-) -> int:
-    """Estimate the tokens the next model request will carry.
-
-    Delegates to LangChain's ``count_tokens_approximately`` over the real message
-    objects (never ``str(messages)``) and includes bound tool schemas when the
-    model call sends them.  Tools that cannot be converted to a provider schema
-    (for example a custom non-BaseTool wrapper) are ignored rather than failing
-    the run.
-    """
-    if not tools:
-        return count_tokens_approximately(messages)
-    try:
-        return count_tokens_approximately(messages, tools=tools)
-    except Exception:  # noqa: BLE001 - a tool schema must never break the estimate
-        LOGGER.debug(
-            "Tool schema is not convertible for token estimation.", exc_info=True
-        )
-        return count_tokens_approximately(messages)
-
-
-# 通过 LangChain 近似计数器估算单段纯文本的令牌数。
-def estimate_text_tokens(text: str) -> int:
-    """Estimate tokens for one plain text block via LangChain's approximate counter."""
-    if not text:
-        return 0
-    return count_tokens_approximately([HumanMessage(content=text)])
-
-
-# 计算预估输入相对模型窗口的占用比例。
-def context_pressure_ratio(estimated_tokens: int, context_window: int | None) -> float:
-    """Return how full the next request is relative to the model context window."""
-    if not context_window or context_window <= 0 or estimated_tokens <= 0:
-        return 0.0
-    return estimated_tokens / context_window
-
-
-# 按近似令牌计数裁剪文本，返回裁剪后的内容及是否发生截断。
-def truncate_text_to_token_budget(text: str, token_budget: int) -> tuple[str, bool]:
-    """Approximate-truncate text to fit within a token budget.
-
-    The token count comes from LangChain's ``count_tokens_approximately``; the
-    character cut is derived from that count instead of a fixed char-per-token
-    ratio.
-    """
-    if token_budget <= 0:
-        return "", bool(text)
-    total_tokens = estimate_text_tokens(text)
-    if total_tokens <= token_budget:
-        return text, False
-    keep_chars = max(1, int(len(text) * token_budget / total_tokens))
-    candidate = text[:keep_chars]
-    while keep_chars > 1 and estimate_text_tokens(candidate) > token_budget:
-        keep_chars = max(1, keep_chars - max(1, keep_chars // 10))
-        candidate = text[:keep_chars]
-    return candidate.rstrip(), True

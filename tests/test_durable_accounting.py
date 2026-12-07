@@ -44,7 +44,7 @@ def test_failed_call_replay_retains_context_and_budget_classification():
     restored = RunJSON().deserialize(RunJSON().serialize(value))
     assert isinstance(restored, ModelInvocationError)
     assert is_token_limit_exceeded(restored, "openai:fixture")
-    assert failure_kind(restored) == "model_error"
+    assert failure_kind(restored) == "context_limit"
     try:
         raise ModelInvocationError("SDK wrapper") from BudgetExceeded("tool_calls")
     except ModelInvocationError as wrapped:

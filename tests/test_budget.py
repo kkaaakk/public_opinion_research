@@ -7,9 +7,8 @@ from types import SimpleNamespace
 import pytest
 from agents import Usage
 from budget_support import observe_model_usage
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.messages.ai import UsageMetadata, add_usage
-from langchain_core.tools import tool
 from sdk_model_support import Reply, install_sequence
 
 from open_deep_research.budget import (
@@ -23,12 +22,6 @@ from open_deep_research.budget import (
     model_usage,
 )
 from open_deep_research.configuration import Configuration
-from open_deep_research.llm.context import (
-    context_pressure_ratio,
-    estimate_context_tokens,
-    estimate_text_tokens,
-    truncate_text_to_token_budget,
-)
 from open_deep_research.llm.generation import (
     ModelOutputError,
     generate_structured,
@@ -70,12 +63,6 @@ def _model_delta(attempts, usage=None):
         output_tokens_details={"reasoning_tokens": outputs.get("reasoning", 0)},
     ))
     return {**delta, "model_calls": attempts}
-
-
-@tool
-def sample_search(query: str) -> str:
-    """Search the web for one query."""
-    return ""
 
 
 # ---------------------------------------------------------------------------
@@ -294,72 +281,6 @@ def test_disabled_budget_allows_a_call_at_the_limit():
     BudgetManager.require_available(config, {"model_calls": 100}, ("model_calls",))
 
 
-# ---------------------------------------------------------------------------
-# 6./7. Context estimation uses LangChain utilities
-# ---------------------------------------------------------------------------
-
-
-# 验证上下文估算使用真实消息与官方近似计数器。
-def test_context_estimate_uses_langchain_message_utility():
-    messages = [SystemMessage(content="sys"), HumanMessage(content="hello " * 50)]
-
-    assert estimate_context_tokens(messages) == pytest.approx(
-        estimate_text_tokens("sys") + estimate_text_tokens("hello " * 50),
-        abs=8,
-    )
-    assert estimate_context_tokens(messages) > estimate_text_tokens("hello " * 50)
-
-
-# 验证绑定工具结构也计入下一次请求的输入估算。
-def test_tool_schemas_are_part_of_the_context_estimate():
-    messages = [HumanMessage(content="find brand risk")]
-
-    without_tools = estimate_context_tokens(messages)
-    with_tools = estimate_context_tokens(messages, tools=[sample_search])
-
-    assert with_tools > without_tools
-
-
-# 验证无法转换的工具结构不会中断上下文估算。
-def test_unconvertible_tool_schema_does_not_break_the_estimate():
-    # 提供无法转换为工具结构的对象，验证估算容错。
-    class NotATool:
-        name = "mystery"
-
-    messages = [HumanMessage(content="hello")]
-
-    assert estimate_context_tokens(messages, tools=[NotATool()]) == estimate_context_tokens(
-        messages
-    )
-
-
-# 验证文本截断依据官方令牌近似计数，而非固定字符比例。
-def test_truncate_text_to_token_budget_uses_official_counter():
-    text = "brand risk analysis " * 500
-    budget = 100
-
-    truncated, changed = truncate_text_to_token_budget(text, budget)
-
-    assert changed is True
-    assert estimate_text_tokens(truncated) <= budget
-    unchanged, changed_again = truncate_text_to_token_budget("short text", 100)
-    assert unchanged == "short text"
-    assert changed_again is False
-
-
-# ---------------------------------------------------------------------------
-# 8. Context pressure
-# ---------------------------------------------------------------------------
-
-
-# 验证上下文压力在零值、边界和超限输入下的行为。
-def test_context_pressure_ratio_boundaries():
-    assert context_pressure_ratio(0, 1000) == 0.0
-    assert context_pressure_ratio(100, None) == 0.0
-    assert context_pressure_ratio(600, 1000) == pytest.approx(0.6)
-    assert context_pressure_ratio(1000, 1000) == pytest.approx(1.0)
-
-
 # 验证模型输入阈值和工具结果长度使用各自的配置。
 def test_configuration_validates_memory_limits():
     configurable = Configuration(memory={"compact_threshold": 0.75})
@@ -384,12 +305,6 @@ def test_report_shows_usage_even_with_disabled_limits():
     )
     assert appended.startswith(report)
     assert "### Budget usage" in appended
-
-
-# 验证空文本可以安全估算令牌数量。
-def test_estimate_text_tokens_handles_empty_text():
-    assert estimate_text_tokens("") == 0
-    assert estimate_context_tokens([]) == 0
 
 
 # 验证运行状态合并保留列表信息和令牌统计。

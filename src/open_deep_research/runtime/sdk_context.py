@@ -27,11 +27,7 @@ from dbos import DBOS
 from dbos_openai_agents import DBOSRunner
 
 from open_deep_research.configuration import Configuration
-from open_deep_research.llm.context import (
-    estimate_text_tokens,
-    resolve_context_capacity,
-    truncate_text_to_token_budget,
-)
+from open_deep_research.llm.context import resolve_context_capacity
 from open_deep_research.observability.telemetry import (
     annotate,
     business_span,
@@ -65,6 +61,7 @@ if TYPE_CHECKING:
     from open_deep_research.runtime.tool_executor import ToolExecutor
 
 LOGGER = logging.getLogger(__name__)
+_SUMMARY_BATCH_MAX_CHARS = 48_000
 
 ToolStatus = Literal["pending", "running", "succeeded", "failed", "cancelled", "unobserved"]
 
@@ -82,18 +79,14 @@ def _require_tool_pairs(items):
         if kind == "function_call":
             call_id = item.get("call_id")
             if not call_id or call_id in seen:
-                raise SDKContextLimitExceeded("Model input has a duplicate or missing tool call ID")
+                raise ExecutionControlError("Model input has a duplicate or missing tool call ID")
             seen.add(call_id)
             pending.add(call_id)
         elif kind == "function_call_output":
             call_id = item.get("call_id")
             if call_id not in pending:
-                raise SDKContextLimitExceeded("Model input has a tool result without its call")
+                raise ExecutionControlError("Model input has a tool result without its call")
             pending.remove(call_id)
-
-
-class SDKContextLimitExceeded(RuntimeError):
-    """The protected SDK input cannot fit safely after compaction."""
 
 
 @dataclass
@@ -200,16 +193,26 @@ class SDKContextHooks(RunHooks[AgentContext]):
     ) -> None:
         """Observe a completed SDK response, including on DBOS replay."""
         harness = context.context.harness
-        tokens = {
-            key: getattr(response.usage, key)
-            for key in ("input_tokens", "output_tokens", "total_tokens")
-        }
+        raw = response.raw_usage or {}
+        tokens = {}
+        for key, chat_key in (
+            ("input_tokens", "prompt_tokens"),
+            ("output_tokens", "completion_tokens"),
+            ("total_tokens", "total_tokens"),
+        ):
+            count = getattr(response.usage, key)
+            reported = raw.get(key, raw.get(chat_key))
+            if type(count) is int and (count > 0 or (
+                count == 0 and type(reported) is int and reported == 0
+            )):
+                tokens[key] = count
+        harness.last_input_tokens = tokens.get("input_tokens")
         started, harness._model_started_at = harness._model_started_at, None
         if harness.config is not None and (items := response.to_input_items()):
             harness._response_starts.append(digest(items[0]))
         await harness._observe(
             "model_completed",
-            **({"usage": tokens} if any(tokens.values()) else {}),
+            **({"usage": tokens} if tokens else {}),
             **(
                 {"duration_ms": (time.monotonic() - started) * 1000}
                 if started is not None
@@ -285,6 +288,7 @@ class SDKContextHarness:
         self._inherited_memory: dict[str, str] = {}
         self.internal_calls = 0
         self.model_turn = 0
+        self.last_input_tokens: int | None = None
         self._response_starts: list[str] = []
         self._shadow_before = 0
         self.history_summary: dict | None = None
@@ -466,8 +470,7 @@ class SDKContextHarness:
     ) -> tuple[list[TResponseInputItem], list[tuple[int, list[TResponseInputItem]]]]:
         """Partition at observed SDK response boundaries, keeping reasoning with tools.
 
-        Unknown/reordered protocol histories cannot be safely compacted. Preserve
-        them for the caller's explicit capacity error instead of guessing pairs.
+        Preserve unknown or reordered protocol histories without guessing pairs.
         """
         starts = {key: index for index, key in enumerate(self._response_starts)}
         if not starts or len(starts) != len(self._response_starts):
@@ -521,19 +524,6 @@ class SDKContextHarness:
                 return False
         return True
 
-    def _estimate(self, data: ModelInputData, agent: Agent[Any]) -> int:
-        output_type = getattr(agent, "output_type", None)
-        return estimate_text_tokens(dumps({
-            "instructions": data.instructions,
-            "input": data.input,
-            "tools": [
-                {"name": tool.name, "description": tool.description, "schema": tool.params_json_schema}
-                for tool in agent.tools
-            ],
-            "output_schema": output_type.model_json_schema()
-            if hasattr(output_type, "model_json_schema") else None,
-        }))
-
     def _tool_view(self, data: ModelInputData, *, shadow_before: int = 0) -> ModelInputData:
         """Apply first pages and optional old-turn masking to a copy of the input."""
         view = None
@@ -574,30 +564,31 @@ class SDKContextHarness:
             input=[*data.input[:task_end], memory, *data.input[covered:]],
         )
 
-    def _summary_batch(self, items, eligible, covered, allowance):
+    @staticmethod
+    def _summary_batch(items, eligible, covered):
         chunks = []
+        remaining = _SUMMARY_BATCH_MAX_CHARS
         for start, end in eligible:
-            if start < covered:
-                continue
             block = dumps(items[start:end])
-            cost = estimate_text_tokens(block) + 8
-            if cost > allowance:
+            size = len(block) + bool(chunks)
+            if size > remaining:
                 break
             chunks.append(block)
-            allowance -= cost
+            remaining -= size
             covered = end
         return covered, "\n".join(chunks)
 
     async def _retain_references(self, summary, batch, prior_text, progress) -> str:
         """Carry readable citations with excerpts from existing records or notes."""
+        assert self.config is not None
         visible = self.visible_memory()
         previous = "\n".join((prior_text, progress))
         current = summary.rolling_summary + "\n" + summary.research_progress
         carried = {}
         for line in previous.splitlines():
-            ref, _, description = line.partition(": ")
-            if ref in visible and description:
-                carried[ref] = description
+            ref, _, note = line.partition(": ")
+            if ref in visible and note:
+                carried[ref] = note
         missed = (references_in(batch + "\n" + previous) - references_in(current)) & visible.keys()
         missed.update(ref for ref, description in carried.items() if f"{ref}: {description}" not in current)
         text = summary.rolling_summary
@@ -609,7 +600,7 @@ class SDKContextHarness:
             for call in self.results.values()
             if call.status == "succeeded" and call.description and call.result_ref in missed
         }
-        notes = {}
+        notes = []
         for ref in sorted(missed):
             description = descriptions.get(ref) or carried.get(ref)
             if not description and self.run_id:
@@ -621,21 +612,9 @@ class SDKContextHarness:
                     elif ref.startswith("RESEARCH_") and research_result_reference(self.run_id, role, saved) == ref:
                         description = saved["result"]["report"]
             excerpt = (description or "")[:self.config.memory.tool_result_preview_chars]
-            notes[ref] = " ".join(excerpt.split()) or "Description unavailable."
-
-        prefix = text + "\nReferences:\n"
-        result = prefix + "\n".join(f"{ref}: {description}" for ref, description in notes.items())
-        limit = self.config.rolling_compaction_model_max_tokens
-        if estimate_text_tokens(result + "\n" + summary.research_progress) > limit:
-            identifiers = prefix + "\n".join(f"{ref}: " for ref in notes)
-            remaining = limit - estimate_text_tokens(identifiers + "\n" + summary.research_progress)
-            shortened = [
-                truncate_text_to_token_budget(description, remaining // len(notes))[0]
-                for description in notes.values()
-            ]
-            if all(shortened):
-                result = prefix + "\n".join(f"{ref}: {description}" for ref, description in zip(notes, shortened))
-        return result
+            description = " ".join(excerpt.split()) or "Description unavailable."
+            notes.append(f"{ref}: {description}")
+        return text + "\nReferences:\n" + "\n".join(notes)
 
     async def _compact_history(self, data: ModelInputData, agent: Agent[Any]) -> ModelInputData:
         self._shadow_before = 0
@@ -675,99 +654,64 @@ class SDKContextHarness:
             covered = task_end
 
         first_pages = self._tool_view(data)
-        window = first_pages
-        current = self._render_input(window, task_end, previous)
-        estimated = self._estimate(current, agent)
         capacity = resolve_context_capacity(cfg.research_model, cfg.context_capacity_tokens)
-        output = getattr(getattr(agent, "model_settings", None), "max_tokens", None) or 0
-        hard_limit = capacity - output - 128
-        soft_limit = int(hard_limit * policy.compact_threshold)
+        input_window = capacity - (agent.model_settings.max_tokens or 0)
         eligible = [(lo, hi) for lo, hi in compactable if lo >= covered]
-        if policy.compression_enabled and estimated >= soft_limit and eligible:
-            self._shadow_before = eligible[-1][1]
-            window = self._tool_view(data, shadow_before=self._shadow_before)
-            current = self._render_input(window, task_end, previous)
-            estimated = self._estimate(current, agent)
-        if policy.compression_enabled and estimated >= soft_limit and eligible:
-            task_text, _ = truncate_text_to_token_budget(dumps(head), 1500)
-            summary_capacity = resolve_context_capacity(cfg.rolling_compaction_model)
-            minimum = self._render_input(window, task_end, {
-                "text": "", "progress": "", "covered_history_until": eligible[-1][1],
-            })
-            if self._estimate(minimum, agent) <= hard_limit:
-                rolling_estimate = estimated
-                while rolling_estimate >= soft_limit:
-                    prior_text = previous["text"] if previous else ""
-                    progress = previous["progress"] if previous else ""
-                    allowance = (
-                        summary_capacity - cfg.rolling_compaction_model_max_tokens - 1024
-                        - estimate_text_tokens(task_text + prior_text + progress)
-                    )
-                    # Give the summarizer the first pages so facts behind the
-                    # masked descriptions can survive in the semantic summary.
-                    end, batch = self._summary_batch(first_pages.input, eligible, covered, allowance)
-                    if not batch or self._summary_failed_at == end:
-                        break
-                    try:
-                        with business_span("rolling_compaction", estimated_tokens_before=rolling_estimate):
-                            summary = await summarize_history(
-                                batch,
-                                previous_summary=prior_text,
-                                progress_text=progress,
-                                task_context=task_text,
-                                model_name=cfg.rolling_compaction_model,
-                                config=self.runtime_config,
-                                max_tokens=cfg.rolling_compaction_model_max_tokens,
-                            )
-                        text = await self._retain_references(summary, batch, prior_text, progress)
-                        if estimate_text_tokens(
-                            text + "\n" + summary.research_progress
-                        ) > cfg.rolling_compaction_model_max_tokens:
-                            raise ValueError("Rolling compaction exceeds the configured output bound")
-                        checkpoint = {
-                            "text": text,
-                            "progress": summary.research_progress,
-                            "version": previous["version"] + 1 if previous else 1,
-                            "covered_history_until": end,
-                            "prefix_digest": digest(items[:end]),
-                        }
-                        candidate = self._render_input(window, task_end, checkpoint)
-                        after = self._estimate(candidate, agent)
-                        if after >= rolling_estimate:
-                            raise ValueError("Rolling compaction did not reduce the context window")
-                    except Exception as exc:
-                        if is_execution_control_failure(exc):
-                            raise
-                        self._summary_failed_at = end
-                        await self._observe("harness", stage="rolling_compact", status="failed",
-                                            error_type=type(exc).__name__)
-                        LOGGER.warning("SDK rolling compaction failed safely (%s)", type(exc).__name__)
-                        break
-                    before = rolling_estimate
-                    previous, covered, rolling_estimate = checkpoint, end, after
-                    if after > hard_limit:
-                        # More batches may fit. Keep this cursor local until the window is safe.
-                        continue
-                    await self._observe(
-                        "harness", stage="rolling_compact", status="completed",
-                        summary_version=checkpoint["version"], covered_history_until=end,
-                        estimated_input_tokens_before=before, estimated_input_tokens_after=after,
-                    )
-                    current, estimated = candidate, after
-                    self.history_summary = checkpoint
-                    self._summary_failed_at = None
+        usage = self.last_input_tokens
+        if not (
+            policy.compression_enabled and eligible and usage is not None
+            and usage > 0 and usage >= input_window * policy.compact_threshold
+        ):
+            return self._render_input(first_pages, task_end, previous)
 
-        if estimated > hard_limit:
-            diagnostics = {
-                "estimated_input_tokens": estimated, "context_capacity_tokens": capacity,
-                "reserved_output_tokens": output, "compact_threshold": policy.compact_threshold,
-                "recent_model_turns": policy.recent_model_turns, "eligible_compaction_units": len(eligible),
-            }
-            raise SDKContextLimitExceeded(
-                "Model input cannot fit safely. Its required history cannot be safely discarded. "
-                "Original history retained; diagnostics=" + dumps(diagnostics)
+        self._shadow_before = eligible[-1][1]
+        window = self._tool_view(first_pages, shadow_before=self._shadow_before)
+        # Summarize at most one prefix of complete turns per observed Usage.
+        # Use first pages so their evidence survives the masked view.
+        end, batch = self._summary_batch(first_pages.input, eligible, covered)
+        if not batch or self._summary_failed_at == end:
+            return self._render_input(window, task_end, previous)
+
+        prior_text = previous["text"] if previous else ""
+        progress = previous["progress"] if previous else ""
+        try:
+            with business_span("rolling_compaction", last_input_tokens=usage):
+                summary = await summarize_history(
+                    batch,
+                    previous_summary=prior_text,
+                    progress_text=progress,
+                    task_context=dumps(head),
+                    model_name=cfg.rolling_compaction_model,
+                    config=self.runtime_config,
+                    max_tokens=cfg.rolling_compaction_model_max_tokens,
+                )
+            text = await self._retain_references(summary, batch, prior_text, progress)
+        except Exception as exc:
+            if is_execution_control_failure(exc):
+                raise
+            self._summary_failed_at = end
+            await self._observe(
+                "harness", stage="rolling_compact", status="failed",
+                error_type=type(exc).__name__, last_input_tokens=usage,
             )
-        return current
+            LOGGER.warning("SDK rolling compaction failed safely (%s)", type(exc).__name__)
+            return self._render_input(window, task_end, previous)
+
+        checkpoint = {
+            "text": text,
+            "progress": summary.research_progress,
+            "version": previous["version"] + 1 if previous else 1,
+            "covered_history_until": end,
+            "prefix_digest": digest(items[:end]),
+        }
+        await self._observe(
+            "harness", stage="rolling_compact", status="completed",
+            summary_version=checkpoint["version"], covered_history_until=end,
+            last_input_tokens=usage,
+        )
+        self.history_summary = checkpoint
+        self._summary_failed_at = None
+        return self._render_input(window, task_end, checkpoint)
 
     @observed("sdk_invocation")
     async def run(
@@ -864,5 +808,4 @@ class SDKContextHarness:
 __all__ = [
     "ObservedToolResult",
     "SDKContextHarness",
-    "SDKContextLimitExceeded",
 ]

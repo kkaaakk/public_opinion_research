@@ -115,7 +115,9 @@ rag_query_image_prompt: |
 research_model: deepseek:deepseek-flash
 research_model_max_tokens: 16384
 final_report_model: deepseek:deepseek-flash
-final_report_model_max_tokens: 8192
+plan_model_max_tokens: 4096
+brief_revision_model_max_tokens: 4096
+final_report_model_max_tokens: 32768
 # Doubao handles rolling context compaction.
 rolling_compaction_model: volcengine:doubao-seed-2-0-mini-260428
 rolling_compaction_model_max_tokens: 2048

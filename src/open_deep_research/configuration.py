@@ -771,6 +771,8 @@ class Configuration(BaseModel):
             }
         }
     )
+    plan_model_max_tokens: int = Field(default=4096, gt=0)
+    brief_revision_model_max_tokens: int = Field(default=4096, gt=0)
     final_report_model: str = Field(
         default="deepseek:deepseek-flash",
         metadata={
@@ -782,11 +784,12 @@ class Configuration(BaseModel):
         }
     )
     final_report_model_max_tokens: int = Field(
-        default=8192,
+        default=32768,
+        gt=0,
         metadata={
             "x_oap_ui_config": {
                 "type": "number",
-                "default": 8192,
+                "default": 32768,
                 "description": "Maximum output tokens for final report model"
             }
         }

@@ -56,7 +56,7 @@ async def measure(kind):
                 cfg,
             )
         else:
-            prompt, _, sources = reporting.report_input(
+            prompt, sources, _ = reporting.report_input(
                 ApprovedBrief(BRIEF, "profile"), RESEARCH, {REF: ARTIFACT}, {TOOL_REF: RAW["output"]},
                 Configuration.from_runnable_config(cfg),
             )

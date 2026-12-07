@@ -12,8 +12,8 @@ separate metered and delivery steps. Read [the migration audit](docs/audits/mana
 [the execution architecture](docs/architecture/agent-loop.md) and
 [deployment](docs/architecture/dbos-deployment.md) before changing those boundaries.
 
-The application version is `por-manager-v11` and SDK Runtime is `sdk-manager-v10`.
-Older journals, including v5 through v10, require their matching release to drain
+The application version is `por-manager-v12` and SDK Runtime is `sdk-manager-v11`.
+Older journals, including v5 through v11, require their matching release to drain
 or recover. Existing historical records remain available through read-only
 projections. The DBOS journal and native status own execution. Lifecycle handles
 terminal confirmation, cancellation and authorized rewind, once per failure
