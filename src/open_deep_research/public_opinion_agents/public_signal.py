@@ -38,7 +38,7 @@ AGENT = PublicOpinionAgentSpec(
         "Sources.",
     ),
     prompt=(
-        "Find what the public can currently see. Prioritize decision-ready signals over "
+        "Find public evidence for the assigned entity, event and time range. Prioritize decision-ready signals over "
         "large undifferentiated result lists. Use web_search for public news, official "
         "statements, regulator notices, competitor and category context, and dates. When "
         "the social-research plugin is enabled and platform-native evidence is necessary, "
@@ -60,7 +60,7 @@ AGENT = PublicOpinionAgentSpec(
     report_policy=(
         "Record concise findings with verbatim excerpts for the key claims.",
         "Preserve URLs, platform names, query variants, Actor IDs, dates, quantity caps and observed interaction counts for downstream verification.",
-        "Flag when a data source access fails, for example an MCP connection error, a failed or timed-out Actor run, or an empty dataset.",
+        "Flag access failures and describe the actual coverage of empty or partial result sets.",
         "Report what was observed separately from what it may imply; do not assign a final risk level.",
     ),
     execution_strategy=(

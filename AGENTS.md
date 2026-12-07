@@ -12,8 +12,8 @@ separate metered and delivery steps. Read [the migration audit](docs/audits/mana
 [the execution architecture](docs/architecture/agent-loop.md) and
 [deployment](docs/architecture/dbos-deployment.md) before changing those boundaries.
 
-The application version is `por-manager-v11` and SDK Runtime is `sdk-manager-v10`.
-Older journals, including v5 through v10, require their matching release to drain
+The application version is `por-manager-v13` and SDK Runtime is `sdk-manager-v12`.
+Older journals, including v5 through v12, require their matching release to drain
 or recover. Existing historical records remain available through read-only
 projections. The DBOS journal and native status own execution. Lifecycle handles
 terminal confirmation, cancellation and authorized rewind, once per failure
@@ -25,19 +25,21 @@ and physical call receipts.
 `ToolManager` discovers and binds the catalog. `ToolExecutor` owns permission, tool invocation, observation and
 `por.manager_tool`. It uses BudgetManager to admit physical calls and saves
 successful tool results and native specialist outputs once in Run-scoped
-`agent_memory`. Memory reads use the existing reference. DBOS journals the
-outcome and reference for the parent tool. A committed tool replays its result.
+`agent_memory`. It returns the first page to the SDK after saving the original.
+Memory tools return requested pages under the existing reference grants. DBOS
+journals the tool outcome and reference, including the returned page for a
+Manager memory read. A committed tool replays its result.
 An uncommitted tool runs the whole child SDK Runner again and counts each actual
 attempt. The child has independent Context. Apify Actor
 status and dataset reads are normal SDK tools. The single specialist invocation
 is the recovery unit.
 
 The Workflow passes the approved Brief explicitly. Every Agent call owns a fresh
-Harness for tool results, reference grants and compaction. The model input filter
-applies first pages and old-turn masking before L2. L2 protects readable references
-that would disappear from covered history, summary or research progress.
-The input filter checkpoints the Manager's masking cursor and summary state in
-`por.agent_context`. Each model and tool settles its own receipt. A cancellation
+Harness for tool records, reference grants, model turns and actual Usage.
+The input filter compacts complete old SDK turns into structured research
+progress, with visible references attached to key findings. It checkpoints the
+Manager's progress and history boundary in `por.agent_context`.
+Each model and tool settles its own receipt. A cancellation
 request blocks new calls under the request row lock and lets admitted calls
 return. Harness joins callbacks the SDK may leave running after an exceptional
 exit. The root handles the pre-approval transcript. Unknown

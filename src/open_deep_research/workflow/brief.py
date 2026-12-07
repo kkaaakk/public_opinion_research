@@ -11,28 +11,16 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from open_deep_research.llm.context import estimate_text_tokens
-
-MAX_BRIEF_TOKENS = 2500
 MAX_CLARIFICATION_ROUNDS = 3
 MAX_BRIEF_REVISIONS = 3
 MAX_BRIEF_FEEDBACK_CHARS = 4000
 
 
-def validate_brief(value: str, *, check_size: bool = True) -> str:
-    """Validate human-readable Markdown, using the application's approximate counter.
-
-    This limit is an engineering bound, not a provider tokenizer measurement.
-    Never truncate a specification to make it pass.
-    """
+def validate_brief(value: str) -> str:
+    """Require nonempty Markdown for model and human submissions."""
     if not isinstance(value, str) or not value.strip():
         raise ValueError("Research Brief must contain Markdown")
-    value = value.strip()
-    if check_size and estimate_text_tokens(value) > MAX_BRIEF_TOKENS:
-        raise ValueError(
-            f"Research Brief exceeds {MAX_BRIEF_TOKENS} estimated tokens; shorten it and resubmit"
-        )
-    return value
+    return value.strip()
 
 
 def brief_metadata(value: str, revision: int, run_id: str) -> dict:
@@ -54,7 +42,7 @@ class BriefRevision(BaseModel):
 
     @model_validator(mode="after")
     def valid_markdown(self):
-        self.brief_md = validate_brief(self.brief_md, check_size=False)
+        self.brief_md = validate_brief(self.brief_md)
         return self
 
 
@@ -98,7 +86,7 @@ class PlanDecision(BaseModel):
         else:
             if self.questions:
                 raise ValueError("ready cannot contain pending questions")
-            self.brief_md = validate_brief(self.brief_md, check_size=False)
+            self.brief_md = validate_brief(self.brief_md)
         return self
 
 

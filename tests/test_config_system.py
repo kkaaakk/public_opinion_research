@@ -68,8 +68,7 @@ def test_formal_and_smoke_configs_share_one_schema_and_all_fields():
     assert smoke.manager_max_turns == 10
     assert smoke.memory == formal.memory
     assert smoke.memory.compression_enabled
-    assert smoke.memory.tool_result_max_chars == 2400
-    assert smoke.memory.tool_result_preview_chars == 480
+    assert smoke.memory.tool_result_max_chars == formal.memory.tool_result_max_chars == 6000
     assert smoke.memory.compact_threshold == 0.80
     assert smoke.memory.recent_model_turns == 3
     assert frozen_config(smoke)["configurable"]["memory"] == smoke.memory.model_dump()

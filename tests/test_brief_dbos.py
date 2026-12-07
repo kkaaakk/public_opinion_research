@@ -546,11 +546,11 @@ def test_repeated_failed_revisions_do_not_spend_success_quota(native_case):
     "mode,expected,calls",
     [
         ("provider", "model_error", 1),
-        ("oversize", "invalid_brief", 2),
-        ("compact", None, 2),
+        ("invalid", "invalid_brief", 1),
+        ("long", None, 1),
     ],
 )
-def test_revision_failure_keeps_old_version_and_compaction_bills_once(
+def test_revision_failure_keeps_old_version_and_long_result_bills_once(
     native_case, mode, expected, calls
 ):
     c = native_case
@@ -558,10 +558,10 @@ def test_revision_failure_keeps_old_version_and_compaction_bills_once(
     async def respond(data):
         if mode == "provider":
             raise RuntimeError("Scripted provider failure")
+        if mode == "invalid":
+            return {"brief_md": " "}
         brief = data["current_brief"] + "\n\n" + data["feedback"]
-        if mode == "oversize" or "candidate_brief" not in data:
-            brief += "\n" + "长" * 10000
-        return {"brief_md": brief}
+        return {"brief_md": brief + "\n" + "长" * 10000}
 
     c.revision_response = respond
     run = c.create(approval=True)

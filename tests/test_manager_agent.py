@@ -802,8 +802,8 @@ def test_approved_manager_rebuilds_committed_tool_results(journal, domain_facts,
         left_source = left.harness.results["shared-inner-id"]
         right_source = right.harness.results["shared-inner-id"]
         assert left_source.result_ref != right_source.result_ref
-        assert "Public evidence for left" in left_source.model_output
-        assert "Public evidence for right" in right_source.model_output
+        assert "Public evidence for left" in left_source.completion.result()
+        assert "Public evidence for right" in right_source.completion.result()
         assert left_source.status == right_source.status == "succeeded"
         snapshot = durable.RunClient().get(run, "alice")
         assert snapshot["usage"]["model_calls"] == len(models)
@@ -1109,8 +1109,8 @@ def test_parallel_specialist_calls_keep_independent_contexts(monkeypatch, budget
             assert left_scope.owner_task is not right_scope.owner_task
             assert stage_context.get() is scope
             assert all(ctx.context is original for ctx in contexts)
-            assert left.results["same-inner"].model_output == "left"
-            assert right.results["same-inner"].model_output == "right"
+            assert left.results["same-inner"].completion.result() == "left"
+            assert right.results["same-inner"].completion.result() == "right"
             assert isinstance(left_output, ResearchResult) and left_output.report.startswith("left report")
             assert isinstance(right_output, ResearchResult) and right_output.report.startswith("right report")
             assert budget_db.usage()["tool_calls"] == 2
@@ -1170,7 +1170,8 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
     from types import SimpleNamespace
 
     bodies, models, admissions, outcomes, children = [], [], [], [], []
-    memory, writes = {}, []
+    memory, writes, published = {}, [], []
+    full_report = "Cited evidence. " * 600
     checkpoint = None
     commit = False
     serializer = RunJSON()
@@ -1213,7 +1214,7 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
     monkeypatch.setattr(sdk_context, "DBOS", tool_executor.DBOS)
     monkeypatch.setattr(agent_memory, "_save", save)
     monkeypatch.setattr(agent_memory, "_load", lambda run, role, ref: memory.get((run, role, ref)))
-    monkeypatch.setattr(tool_executor, "publish_agent_report", lambda *args: None)
+    monkeypatch.setattr(tool_executor, "publish_agent_report", lambda *args: published.append(args[-1]))
     monkeypatch.setattr(budget.BudgetManager, "admit_tool", admit)
     monkeypatch.setattr(budget.BudgetManager, "admit_agent", lambda *_: None)
     monkeypatch.setattr(budget.BudgetManager, "settle_tool", finish)
@@ -1233,7 +1234,7 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
             original = json.loads(outputs["same-inner"])
             assert original["content"] == "Cited evidence"
             return ResearchResult(
-                report="Cited evidence. " * 300,
+                report=full_report,
                 evidence_refs=[original["result_ref"]], evidence_gaps=["One source remains unavailable."],
             ).model_dump_json()
         assert len(call["input"]) == 1 and call["input"][0]["content"] == "Approved assignment"
@@ -1270,16 +1271,20 @@ def test_manager_step_restarts_uncommitted_specialist_and_replays_committed_resu
         second, second_record, second_budget = await dispatch()
         replay, replay_record, replay_budget = await dispatch()
         assert second == replay
-        assert isinstance(replay, ResearchResult)
         assert second_record.result_ref == replay_record.result_ref
         assert second_record.evidence_sources == replay_record.evidence_sources
         [tool_ref] = replay_record.evidence_sources
         assert {replay_record.result_ref, tool_ref}.isdisjoint(lost)
         assert len(writes) == len(memory) == 4
-        page = json.loads(replay_record.model_output)
-        assert page["content"] == replay.report[:2400] and page["next_offset"] == 2400
-        assert page["evidence_refs"] == [tool_ref] and page["evidence_gaps"] == replay.evidence_gaps
-        assert memory["run", "public_signal", replay_record.result_ref]["result"] == replay.model_dump(mode="json")
+        page = json.loads(replay)
+        assert page["content"] == full_report[:6000] and page["next_offset"] == 6000
+        assert page["result_id"] == replay_record.result_ref and page["read_with"] == "get_research_result"
+        stored = memory["run", "public_signal", replay_record.result_ref]
+        assert stored["result"] == {
+            "report": full_report, "evidence_refs": [tool_ref], "evidence_gaps": ["One source remains unavailable."],
+        }
+        assert page["evidence_refs"] == [tool_ref] and page["evidence_gaps"] == stored["result"]["evidence_gaps"]
+        assert published == [full_report, full_report]
         assert replay_record.status == "succeeded"
         assert (second_budget, replay_budget) == (2, 2)
 

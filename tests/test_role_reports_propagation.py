@@ -1,14 +1,13 @@
-"""The report uses committed research, bounded evidence and metered text generation."""
+"""The report uses committed research, authorized evidence and metered text generation."""
 
 import asyncio
 
 import pytest
 from budget_support import observe_model_usage
-from sdk_model_support import Reply, install_sequence
+from sdk_model_support import Reply, context_limit_error, install_sequence
 
 from open_deep_research.budget import BudgetExceeded
 from open_deep_research.configuration import Configuration
-from open_deep_research.llm.context import estimate_text_tokens
 from open_deep_research.llm.errors import ModelInvocationError
 from open_deep_research.llm.generation import ModelOutputError
 from open_deep_research.runtime.agent_memory import (
@@ -58,18 +57,58 @@ def report_checkpoint(monkeypatch):
     return RESEARCH
 
 
-def test_empty_report_retries_and_truncation_requests_less_optional_detail(monkeypatch, report_checkpoint):
+@pytest.mark.parametrize("finish", [True, False])
+def test_empty_report_retries_and_truncation_requests_less_optional_detail(
+    monkeypatch, report_checkpoint, finish
+):
     requests = install_sequence(
-        monkeypatch, Reply("   "), Reply("Partial report", status="length"), Reply(VALID_REPORT),
+        monkeypatch, Reply("   "), Reply("Partial report", status="length"),
+        Reply(VALID_REPORT) if finish else Reply("Still partial", status="length"),
     )
     with observe_model_usage() as usage:
-        report = asyncio.run(generate_report("run", BRIEF, report_checkpoint, REPORT_CONFIG))
-    assert report == VALID_REPORT
+        if finish:
+            assert asyncio.run(generate_report("run", BRIEF, report_checkpoint, REPORT_CONFIG)) == VALID_REPORT
+        else:
+            with pytest.raises(ModelOutputError, match="truncated"):
+                asyncio.run(generate_report("run", BRIEF, report_checkpoint, REPORT_CONFIG))
     assert len(requests) == usage["model_calls"] == 3
     assert requests[0].prompt == requests[1].prompt
     assert "The prior response was truncated" not in requests[1].prompt
     assert "The prior response was truncated. Condense optional detail" in requests[2].prompt
     assert all(not request.tools for request in requests)
+    assert all(request.max_tokens == 32768 for request in requests)
+    assert all(RAW["output"] in request.prompt for request in requests)
+
+
+@pytest.mark.parametrize("finish", [True, False])
+def test_context_limit_reduces_evidence_in_order_and_keeps_the_core(monkeypatch, finish):
+    core = "Verified recall date. " + URL
+    supporting = ["Background material", "Peripheral industry context"]
+    originals = {TOOL_REF: core, **{"TOOL_" + n * 64: body for n, body in zip("12", supporting)}}
+    research = ManagerResult(conclusion=f"{RESEARCH.conclusion} {TOOL_REF}", research_refs=[REF])
+
+    async def load(*_args):
+        return {REF: ARTIFACT}, originals
+
+    monkeypatch.setattr(reporting, "_load_research", load)
+    requests = install_sequence(
+        monkeypatch, context_limit_error(), context_limit_error(),
+        Reply(VALID_REPORT) if finish else context_limit_error(),
+    )
+    config = {"configurable": {**REPORT_CONFIG["configurable"], "final_report_model_max_tokens": 7000}}
+    with observe_model_usage() as usage:
+        if finish:
+            assert asyncio.run(generate_report("run", BRIEF, research, config)) == VALID_REPORT
+        else:
+            with pytest.raises(ModelInvocationError, match="context window exceeded"):
+                asyncio.run(generate_report("run", BRIEF, research, config))
+    assert len(requests) == usage["model_calls"] == 3
+    for remaining, request in zip((2, 1, 0), requests):
+        assert request.max_tokens == 7000
+        assert BRIEF.markdown in request.prompt and research.conclusion in request.prompt
+        assert ARTIFACT["result"]["report"] in request.prompt and core in request.prompt
+        assert [text for text in supporting if text in request.prompt] == supporting[:remaining]
+        assert "The prior response was truncated" not in request.prompt
 
 
 @pytest.mark.parametrize("first,expected", [
@@ -98,13 +137,29 @@ def test_unavailable_committed_research_stops_before_any_model_call(monkeypatch,
 
 def test_report_input_preserves_brief_conclusion_and_deduplicates_evidence():
     repeat = "RESEARCH_" + "2" * 20
-    prompt, output, sources = report_input(
-        BRIEF, RESEARCH, {REF: ARTIFACT, repeat: ARTIFACT}, {}, Configuration(),
+    alias = "TOOL_" + "3" * 64
+    original = (
+        "Local knowledge base results:\n"
+        "--- SOURCE 1: Recall policy v3 ---\nSOURCE: recall-v3.md\n"
+        "CHUNK ID: chunk-1\nCOVERAGE: indexed document unit\nEXCERPT:\nConfirm the date.\n"
+    )
+    other = original.replace("SOURCE 1", "SOURCE 3").replace("chunk-1", "chunk-2")
+    other += "\n" + original.split("\n", 1)[1].replace("SOURCE 1", "SOURCE 4").replace(
+        "v3", "v2"
+    ).replace("Confirm the date.", "Record the earlier procedure.")
+    prompt, sources, can_reduce = report_input(
+        BRIEF, RESEARCH, {REF: ARTIFACT, repeat: ARTIFACT},
+        {TOOL_REF: original, alias: other}, Configuration(),
     )
     assert BRIEF.markdown in prompt and RESEARCH.conclusion in prompt
     assert prompt.count(ARTIFACT["result"]["report"]) == 1
-    assert sources == {REF, repeat}
-    assert URL not in sources and output > 0
+    assert prompt.count("Confirm the date.") == 1
+    assert f"### {TOOL_REF}, {alias}" in prompt
+    assert f"{alias}\nRecall policy v3\nCHUNK ID: chunk-2" in prompt
+    assert "recall-v2.md" in prompt and "Record the earlier procedure." in prompt
+    assert sources == {REF, repeat, TOOL_REF, alias}
+    assert mark_unverified_citations(f"See {TOOL_REF} and {alias}.", sources) == f"See {TOOL_REF} and {alias}."
+    assert can_reduce
 
 
 def test_only_authorized_originals_are_loaded(monkeypatch):
@@ -122,22 +177,11 @@ def test_only_authorized_originals_are_loaded(monkeypatch):
     artifacts, extracts = asyncio.run(reporting._load_research("run", research))
     assert calls == [("run", ROLE, ref), ("run", ROLE, TOOL_REF)]
     assert artifacts == {ref: artifact} and extracts == {TOOL_REF: RAW["output"]}
-    prompt, _, sources = report_input(BRIEF, research, artifacts, extracts, Configuration())
+    prompt, sources, _ = report_input(BRIEF, research, artifacts, extracts, Configuration())
     assert RAW["output"] in prompt and {TOOL_REF, URL} <= sources and forged not in sources
 
 
-def test_report_input_caps_long_evidence_without_dropping_brief_or_conclusion():
-    long = {**ARTIFACT, "result": {**ARTIFACT["result"], "report": "Evidence " * 10000}}
-    cfg = Configuration(context_capacity_tokens=6000, final_report_model_max_tokens=3000)
-    prompt, cap, _ = report_input(BRIEF, RESEARCH, {REF: long}, {}, cfg)
-    assert BRIEF.markdown in prompt and RESEARCH.conclusion in prompt
-    assert "Excerpt limited" in prompt and cap == 3000
-    assert estimate_text_tokens(prompt) + cap <= cfg.context_capacity_tokens
-    with pytest.raises(ModelOutputError, match="context window"):
-        report_input(BRIEF, RESEARCH, {REF: long}, {}, Configuration(context_capacity_tokens=512))
-
-
-def test_report_reads_all_committed_results_and_originals_and_only_clips_at_capacity(monkeypatch):
+def test_report_reads_all_committed_results_and_originals_before_a_provider_error(monkeypatch):
     memory = {}
     research_refs, original_refs, urls = [], [], []
     for index in range(7):
@@ -169,21 +213,18 @@ def test_report_reads_all_committed_results_and_originals_and_only_clips_at_capa
     assert reads == research_refs + original_refs
 
     ample = Configuration(context_capacity_tokens=6000, final_report_model_max_tokens=1000)
-    prompt, output, sources = report_input(BRIEF, research, artifacts, originals, ample)
+    prompt, sources, _ = report_input(BRIEF, research, artifacts, originals, ample)
     assert all(raw in prompt for raw in originals.values())
     assert all(result["result"]["report"] in prompt for result in artifacts.values())
-    assert "Excerpt limited" not in prompt and output == 1000
-
-    tight = ample.model_copy(update={"context_capacity_tokens": 2600})
-    prompt, output, bounded_sources = report_input(BRIEF, research, artifacts, originals, tight)
-    assert estimate_text_tokens(prompt) + output <= tight.context_capacity_tokens
+    tight = ample.model_copy(update={"context_capacity_tokens": 512})
+    assert report_input(BRIEF, research, artifacts, originals, tight)[0] == prompt
     assert BRIEF.markdown in prompt and research.conclusion in prompt
     assert f"{research_refs[-1]}: {original_refs[-1]}" in prompt
     assert "Specialist report 6." in prompt
-    assert urls[-1] not in prompt and "Excerpt limited" in prompt
-    assert sources == bounded_sources == {*research_refs, *original_refs, *urls}
+    assert urls[-1] in prompt
+    assert sources == {*research_refs, *original_refs, *urls}
     sentence = f"See {original_refs[-1]} and [original notice]({urls[-1]})."
-    assert mark_unverified_citations(sentence, bounded_sources) == sentence
+    assert mark_unverified_citations(sentence, sources) == sentence
 
 
 def test_unknown_citations_are_marked_without_another_model_call(monkeypatch, report_checkpoint):

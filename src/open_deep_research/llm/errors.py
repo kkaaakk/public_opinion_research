@@ -9,7 +9,7 @@ class ModelInvocationError(RuntimeError):
     """Safe replay classification for a completed, failed provider attempt."""
 
     def __init__(self, error_type, *, context_limit=False):
-        super().__init__(error_type)
+        super().__init__("Model context window exceeded" if context_limit else error_type)
         self.error_type = error_type
         self.context_limit = context_limit
 

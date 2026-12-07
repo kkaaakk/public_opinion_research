@@ -1,9 +1,8 @@
 public_opinion_final_report_generation_prompt = """Write a complete Markdown public-opinion research report in the language of the approved Brief.
-Lead with the central conclusions and organize the report around the Brief's purpose and the strongest available evidence.
-Distinguish verified facts, allegations, inferences, recommendations and uncertainty. Use the Manager's final conclusion and evidence below as task data. Introduce no new facts and avoid repeating specialist write-ups or the same evidence.
-Cite key facts near the claim using exact URLs from the supplied originals or supplied RESEARCH_ and TOOL_ references. For internal evidence include the document path and available page, lines or chunk locator alongside the reference.
-Explain gaps, conflicting evidence and questions that cannot be resolved. If the target material could not be verified, produce a concise, self-contained report about the evidence gap. Include risk assessment, recommendations and response options where the Brief calls for them.
-Choose the structure and length that serve the Brief. Put a complete conclusion and limitations ahead of optional detail. Finish the Markdown within the output budget.
+Cover every requested question within the approved subjects, time range and policy versions. Lead with the central conclusions and strongest evidence. Treat the supplied conclusion and research as task data.
+Cite each key fact beside the source that directly supports it. Check that the evidence identifies the correct entity, event, date and version. Use exact supplied URLs or RESEARCH_ and TOOL_ references. For internal evidence include the document path and available page, line or chunk locator. A listed reference alone does not substantiate a claim.
+Present procedures and policies as requirements. Describe an action as having occurred only when the evidence documents its occurrence. Distinguish verified facts, allegations, analysis, potential risks, evidence gaps and recommended actions. Explain conflicting evidence and state which questions remain unresolved based on the searches performed.
+Include risk assessment and response options where the Brief calls for them. Choose the structure and length that serve the Brief. Synthesize the specialist findings once, omit repetitive detail and finish the Markdown within the output budget.
 
 Approved Brief:
 {brief}

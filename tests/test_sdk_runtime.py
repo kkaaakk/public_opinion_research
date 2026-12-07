@@ -145,8 +145,16 @@ _runtime = _SDKFixture
 
 
 @pytest.mark.parametrize("role", ROLES)
-def test_research_agents_execute_sdk_model_tool_model_with_contracts(role, budget_db):
+def test_research_agents_execute_sdk_model_tool_model_with_contracts(role, budget_db, monkeypatch):
     invoked = []
+    before_models = []
+    filter_input = SDKContextHarness._compact_history
+
+    async def observe_input(harness, data, agent):
+        before_models.append(harness.last_input_tokens)
+        return await filter_input(harness, data, agent)
+
+    monkeypatch.setattr(SDKContextHarness, "_compact_history", observe_input)
 
     async def search(query: str, limit: int = 3):
         invoked.append((query, limit))
@@ -176,6 +184,8 @@ def test_research_agents_execute_sdk_model_tool_model_with_contracts(role, budge
     runtime = _runtime(role, model=model, tools=[tool], budget_db=budget_db)
     result = asyncio.run(runtime.run("initial assignment"))
     model.assert_complete()
+    assert before_models == [None, TOKENS.input_tokens]
+    assert all(call.model_settings.preserve_raw_usage for call in model.calls)
     assert len(model.calls) == 2
     assert invoked == [("brand", 3)]
     assert all(isinstance(item, FunctionTool) for item in runtime.agent.tools)
@@ -264,7 +274,7 @@ def test_execution_boundary_denies_tools_outside_the_role(role, budget_db):
     asyncio.run(runtime.run("task"))
 
     assert runtime.harness.results["denied"].status == "failed"
-    assert "no longer authorized" in str(runtime.harness.results["denied"].model_output)
+    assert "no longer authorized" in str(runtime.harness.results["denied"].completion.result())
     assert runtime.budget_usage.get("tool_calls", 0) == 0
 
     tool = _tool(role)

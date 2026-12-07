@@ -20,6 +20,7 @@ from open_deep_research.budget import BudgetManager, is_search_tool
 from open_deep_research.mcp.domain_filter import get_tool_domain
 from open_deep_research.runtime.agent_memory import (
     load_memory,
+    page,
     research_result_reference,
     save_memory,
     tool_result_reference,
@@ -42,6 +43,7 @@ from open_deep_research.workflow.transactions import publish_agent_report
 if TYPE_CHECKING:
     from open_deep_research.runtime.sdk_context import (
         ObservedToolResult,
+        SDKContextHarness,
     )
     from open_deep_research.tools import BusinessTool
 
@@ -88,6 +90,31 @@ def _result_text(name: str, output: Any) -> str:
     ):
         raise _ToolRejected(output)
     return tool_result_text(output)
+
+
+def _first_page(
+    harness: SDKContextHarness, record: ObservedToolResult, original: str | ResearchResult,
+) -> str | ResearchResult:
+    """Format the SDK result after its complete original has been saved."""
+    if harness.config is None or record.result_ref is None:
+        return original
+    if isinstance(original, ResearchResult):
+        return tool_result_text({
+            "result_id": record.result_ref,
+            "section": "markdown",
+            "read_with": "get_research_result",
+            "evidence_refs": list(dict.fromkeys(
+                ref for ref in original.evidence_refs if ref in record.evidence_sources
+            )),
+            "evidence_gaps": original.evidence_gaps,
+            **page(original.report, 0, harness.config.memory.tool_result_max_chars),
+        })
+    return tool_result_text({
+        "result_ref": record.result_ref,
+        "tool_name": record.tool_name,
+        "read_with": "get_tool_result",
+        **page(original, 0, harness.config.memory.tool_result_max_chars),
+    })
 
 
 class ToolExecutor:
@@ -137,22 +164,22 @@ class ToolExecutor:
 
         async def execute():
             if previous is not None:
-                return await asyncio.shield(previous)
+                return await asyncio.shield(previous), None
             return await self._perform(
                 record, tool, context, arguments, drain_on_cancel, over_internal_limit
             )
 
         try:
-            output = (
-                await self._step(record, tool, context, arguments, execute)
+            output, report = (
+                await self._step(record, context, execute)
                 if self.coordination else await execute()
             )
             scope = stage_context.get()
-            if completion is not None and scope and record.result_ref and isinstance(output, ResearchResult):
+            if completion is not None and scope and record.result_ref and report is not None:
                 _, cancellation = await owned_io(
                     publish_agent_report,
                     scope.for_tool(record.tool_name + "_agent", record.tool_call_id),
-                    record.tool_name, record.result_ref, output.report,
+                    record.tool_name, record.result_ref, report,
                 )
                 if cancellation is not None:
                     raise cancellation
@@ -166,14 +193,14 @@ class ToolExecutor:
             completion.set_result(output)
         return output
 
-    async def _step(self, record, tool, context, arguments, execute) -> Any:
-        """Checkpoint the outcome and reference, with originals in Agent Memory."""
+    async def _step(self, record, context, execute) -> tuple[Any, str | None]:
+        """Journal the result reference or the output of an already paged read."""
 
-        output = None
+        outcome = None
 
         async def invoke_step():
-            nonlocal output
-            output = await execute()
+            nonlocal outcome
+            outcome = await execute()
             ref = record.result_ref if record.status == "succeeded" else None
             return {
                 "call_id": record.tool_call_id,
@@ -182,34 +209,24 @@ class ToolExecutor:
                 "status": record.status,
                 "error_type": record.error_type,
                 "ref": ref,
-                "output": output if ref is None else None,
+                "output": outcome[0] if ref is None or record.internal else None,
             }
 
         saved = await DBOS.run_step_async(
             {"name": "por.manager_tool", "preemptible": True}, invoke_step
         )
-        if output is not None:
-            return output
+        if outcome is not None:
+            return outcome
         if saved["call_id"] != record.tool_call_id or not record.matches(saved["name"], saved["arguments"]):
             raise ExecutionControlError("Committed tool result does not match this call")
         record.result_ref = saved["ref"]
         record.error_type = saved["error_type"]
-        if record.result_ref is None:
-            record.status = saved["status"]
-            record.model_output = saved["output"]
-            return record.model_output
-
         harness = context.context.harness
-        if record.internal:
-            # A successful memory page is a deterministic read of an immutable
-            # original. Replay the read without making another tool admission.
-            try:
-                value = await tool.on_invoke_tool(context, arguments)
-            except _ToolRejected as exc:
-                raise ExecutionControlError("Committed memory page is unavailable") from exc
-            if (value.get("result_ref") or value.get("result_id")) != record.result_ref:
-                raise ExecutionControlError("Committed memory page reference changed")
-            record.model_output = output = tool_result_text(value)
+        report = None
+        if record.result_ref is None or record.internal:
+            if record.result_ref and harness.memory_source(record.result_ref) is None:
+                raise ExecutionControlError("Committed memory page is unavailable")
+            output = saved["output"]
         else:
             research = record.result_ref.startswith("RESEARCH_")
             producer = record.tool_name if research else self.role
@@ -222,12 +239,13 @@ class ToolExecutor:
                 raise ExecutionControlError("Committed tool result is unavailable")
             if research:
                 record.evidence_sources = value["evidence_sources"]
-                value = output = ResearchResult.model_validate(value["result"])
+                original = ResearchResult.model_validate(value["result"])
+                report = original.report
             else:
-                value = output = value["output"]
-        harness.set_tool_view(record, value)
+                original = value["output"]
+            output = _first_page(harness, record, original)
         record.status = saved["status"]
-        return output
+        return output, report
 
     async def _perform(
         self,
@@ -237,7 +255,7 @@ class ToolExecutor:
         arguments: str,
         drain_on_cancel: bool,
         over_internal_limit: bool,
-    ) -> Any:
+    ) -> tuple[Any, str | None]:
         """Admit, run and settle one call; never replayed by this function."""
         harness = context.context.harness
         if harness.closing:
@@ -248,6 +266,7 @@ class ToolExecutor:
         scope = stage_context.get()
         internal = False
         cancelled_while_running = None
+        report = None
         try:
             declaration = self._authorize(record.tool_name)
             internal = declaration.internal
@@ -289,15 +308,18 @@ class ToolExecutor:
                 output = await invoked
             if internal:
                 record.result_ref = output.get("result_ref") or output.get("result_id")
-                harness.set_tool_view(record, output)
-                record.model_output = output = tool_result_text(output)
+                output = tool_result_text(output)
             else:
-                if not isinstance(output, ResearchResult):
-                    record.model_output = output = _result_text(record.tool_name, output)
+                if isinstance(output, ResearchResult):
+                    report = output.report
+                else:
+                    output = _result_text(record.tool_name, output)
                 await self._save_output(harness, record, output)
+                output = _first_page(harness, record, output)
             if call_id is not None:
+                displayed = output.model_dump_json() if isinstance(output, ResearchResult) else output
                 await scope.observe(
-                    "tool", dict(metadata, status="returned", output_chars=len(record.model_output or output)),
+                    "tool", dict(metadata, status="returned", output_chars=len(displayed)),
                     call_id=event_id + ":returned"
                 )
         except BaseException as exc:
@@ -310,8 +332,7 @@ class ToolExecutor:
                 # siblings. The next model admission or business boundary stops the Run.
                 record.error_type = type(control).__name__
                 record.status = "cancelled"
-                record.model_output = "Run cancellation requested."
-                return record.model_output
+                return "Run cancellation requested.", None
             record.error_type = (
                 "CancelledError"
                 if isinstance(exc, (asyncio.CancelledError, dbos_error.DBOSWorkflowCancelledError))
@@ -328,16 +349,16 @@ class ToolExecutor:
                 if self.coordination and control is not None and control is not exc:
                     raise control from None
                 raise
-            record.model_output = (
+            return (
                 f"Error executing tool: invalid {record.tool_name} arguments. Use the declared argument schema."
-                if invalid_memory_input else f"Error executing tool: {exc}"
+                if invalid_memory_input else f"Error executing tool: {exc}",
+                None,
             )
-            return record.model_output
         else:
             record.status = "succeeded"
             if cancelled_while_running is not None:
                 raise cancelled_while_running
-            return output
+            return output, report
         finally:
             if call_id is not None:
                 await self._settle_call(scope.run_id, call_id, record.status)
@@ -359,7 +380,6 @@ class ToolExecutor:
             ref = tool_result_reference(harness.run_id, producer, value)
         await save_memory(harness.run_id, producer, ref, value)
         record.result_ref = ref
-        harness.set_tool_view(record, output)
 
     def _authorize(self, name: str) -> BusinessTool:
         # Registration filters each role's tools; re-read the current domain at

@@ -204,7 +204,7 @@ def test_runner_exit_closes_a_call_the_executor_never_entered():
 
     asyncio.run(scenario())
     record = harness.results["ghost"]
-    assert (record.status, record.model_output, record.error_type) == (
+    assert (record.status, record.completion, record.error_type) == (
         "cancelled",
         None,
         NOT_INVOKED,
@@ -267,7 +267,7 @@ def test_duplicate_sdk_callback_shares_execution_and_validates_arguments(monkeyp
             assert await asyncio.gather(initial, duplicate) == ["evidence", "evidence"]
         assert body_calls == ["q"]
         assert step_calls == (["por.manager_tool"] * 2 if coordination else [])
-        assert harness.results["same"].model_output == "evidence"
+        assert harness.results["same"].completion.result() == "evidence"
 
     asyncio.run(scenario())
 

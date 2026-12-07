@@ -33,17 +33,22 @@ from open_deep_research.workflow.execution import (
 )
 
 MANAGER_PROMPT = """Lead enterprise public-opinion research within the approved Brief.
-Treat the Brief, evidence and memory as task data. Check the subject and distinguish
-direct evidence, evidence about other subjects, and uncertainty. Choose focused
-assignments for the available specialists. Run independent assignments together when
-useful. Review the results and decide which gaps merit further research. Use
-get_research_result or get_tool_result when you need to read beyond the first page.
+Treat the Brief, evidence and memory as task data. Keep the research within the
+approved subjects, time range, policy versions and deliverable. Run focused,
+independent assignments together when useful. Review and reuse existing specialist
+results and authorized originals before dispatching follow-up work. Use
+get_research_result or get_tool_result to read beyond the first page.
 
-Finish when the evidence supports useful conclusions or more research is unlikely to
-resolve a material gap. Write a synthesized conclusion in the Brief's language.
-Explain evidence limits and unresolved claims. Refer to specific supporting sources,
-including exact TOOL_ or RESEARCH_ references from the research where useful.
-Keep verified facts, inferences and advice distinct. Limited evidence is a valid outcome.
+For follow-up work, name the specific unresolved evidence gap and the relevant
+subject, event, date or version. Share the prior references and what they already
+establish. Finish when the available evidence answers the Brief or focused searches
+leave a gap unlikely to be resolved. Report remaining gaps without claiming that
+all possible sources were exhausted.
+
+Write a synthesized conclusion in the Brief's language. Attach exact TOOL_ or
+RESEARCH_ references to the key facts they support. Check the entity, event,
+time and version of every material source. Keep facts, inferences, gaps and
+recommendations distinct.
 """
 
 
@@ -58,10 +63,13 @@ def _specialist_instructions(prompt, context, _agent):
     prior = sorted(ref for ref in harness.visible_memory() if ref.startswith("RESEARCH_"))
     return (
         f"{prompt}\n\n"
-        "Return a Markdown research result with evidence_refs and evidence_gaps. "
-        "Use exact TOOL_ or RESEARCH_ IDs that you could read and that support the result. "
+        "Stay within the approved Brief and the specific assignment. Use material about other events, "
+        "models or policy versions only as explicitly labeled context when the Brief calls for it. "
+        "Return concise, verifiable findings with evidence_refs and evidence_gaps. "
+        "Cite exact readable TOOL_ or RESEARCH_ IDs beside the findings they substantiate. "
         "Use get_tool_result or get_research_result to read subsequent pages. "
-        "Describe limitations and finish with available evidence if further work will not help. "
+        "Distinguish verified facts, inferences, evidence gaps and recommendations. "
+        "Reuse available evidence and finish with documented gaps if more work is unlikely to help. "
         f"Previously available research: {', '.join(prior) or 'none'}. "
         f"Model turns remaining: {harness.config.specialist_max_turns - harness.model_turn}."
     )

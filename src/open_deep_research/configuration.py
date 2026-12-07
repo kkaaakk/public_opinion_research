@@ -105,18 +105,10 @@ class AgentMemoryConfig(BaseModel):
     """Per-Run limits for tool results and model input compaction."""
     model_config = ConfigDict(extra="forbid")
 
-    tool_result_max_chars: int = Field(default=2400, gt=0)
-    tool_result_preview_chars: int = Field(default=480, gt=0)
+    tool_result_max_chars: int = Field(default=6000, gt=0)
     compression_enabled: bool = True
     compact_threshold: float = Field(default=0.80, gt=0, lt=1)
     recent_model_turns: int = Field(default=3, ge=1)
-
-    @model_validator(mode="after")
-    def validate_preview_length(self) -> "AgentMemoryConfig":
-        if self.tool_result_preview_chars >= self.tool_result_max_chars:
-            raise ValueError("tool_result_preview_chars must be below tool_result_max_chars.")
-        return self
-
 
 # 集中声明研究系统的配置字段、默认值、校验规则与运行时读取方式。
 class Configuration(BaseModel):
@@ -771,6 +763,8 @@ class Configuration(BaseModel):
             }
         }
     )
+    plan_model_max_tokens: int = Field(default=4096, gt=0)
+    brief_revision_model_max_tokens: int = Field(default=4096, gt=0)
     final_report_model: str = Field(
         default="deepseek:deepseek-flash",
         metadata={
@@ -782,11 +776,12 @@ class Configuration(BaseModel):
         }
     )
     final_report_model_max_tokens: int = Field(
-        default=8192,
+        default=32768,
+        gt=0,
         metadata={
             "x_oap_ui_config": {
                 "type": "number",
-                "default": 8192,
+                "default": 32768,
                 "description": "Maximum output tokens for final report model"
             }
         }

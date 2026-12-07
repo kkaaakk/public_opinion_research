@@ -1,15 +1,16 @@
 """New Plan/Brief/report contracts through real structured-output and budget paths."""
 
 import asyncio
+import json
 from copy import deepcopy
 
 import pytest
 from budget_support import observe_model_usage
 from langchain_core.messages import HumanMessage
 from pydantic import ValidationError
-from sdk_model_support import Reply, install_sequence
+from sdk_model_support import Reply, context_limit_error, install_sequence
 
-from open_deep_research.llm.context import estimate_text_tokens
+from open_deep_research.llm.errors import ModelInvocationError
 from open_deep_research.workflow import intake
 from open_deep_research.workflow.brief import (
     PlanDecision,
@@ -26,6 +27,8 @@ CFG = {
         "final_report_model": "openai:gpt-4.1",
         "max_structured_output_retries": 1,
         "max_model_calls": 20,
+        "plan_model_max_tokens": 3100,
+        "brief_revision_model_max_tokens": 3500,
     }
 }
 
@@ -46,7 +49,7 @@ def ask():
 
 @pytest.mark.parametrize("decision", [ready(), ask()])
 def test_one_plan_model_request_and_actual_usage(monkeypatch, decision):
-    install_sequence(monkeypatch, Reply(decision, 4, 2))
+    requests = install_sequence(monkeypatch, Reply(decision, 4, 2))
     with observe_model_usage() as usage:
         result = asyncio.run(
             intake.plan_research([HumanMessage(content="Brand recall")], CFG)
@@ -54,29 +57,16 @@ def test_one_plan_model_request_and_actual_usage(monkeypatch, decision):
     assert result.model_dump() == decision
     assert usage["model_calls"] == 1
     assert usage["total_tokens"] == 6
+    assert requests[0].max_tokens == 3100
 
 
-@pytest.mark.parametrize(
-    "second,valid",
-    [(BRIEF, True), (BRIEF + "长" * 10000, False)],
-    ids=["compacted", "still-too-long"],
-)
-def test_overlimit_compacts_at_most_once_without_truncating(monkeypatch, second, valid):
-    long = BRIEF + "长" * 10000
-    assert estimate_text_tokens(long) > 2500
-    install_sequence(
-        monkeypatch,
-        Reply(ready(long), 4, 2),
-        Reply(ready(second), 4, 2),
-    )
+def test_long_brief_passes_through_one_plan_response(monkeypatch):
+    long = BRIEF + "evidence needed " * 1000
+    install_sequence(monkeypatch, Reply(ready(long.strip()), 4, 2))
     with observe_model_usage() as usage:
-        if valid:
-            result = asyncio.run(intake.plan_research([], CFG))
-            assert result.brief_md == BRIEF
-        else:
-            with pytest.raises(ValueError, match="after one compaction"):
-                asyncio.run(intake.plan_research([], CFG))
-    assert usage["model_calls"] == 2 and usage["total_tokens"] == 12
+        result = asyncio.run(intake.plan_research([], CFG))
+    assert result.brief_md == long.strip()
+    assert usage["model_calls"] == 1 and usage["total_tokens"] == 6
 
 
 @pytest.mark.parametrize(
@@ -130,7 +120,7 @@ def test_versions_bind_exact_content_and_revision():
         != brief_metadata(BRIEF, 1, "run")["version"]
     )
     with pytest.raises(ValueError):
-        validate_brief(BRIEF + "长" * 10000)
+        validate_brief(" ")
     assert validate_brief(BRIEF) == BRIEF
 
 
@@ -158,75 +148,58 @@ def test_invalid_model_decision_is_a_billed_failure(monkeypatch):
     assert usage["model_calls"] == 1 and usage["total_tokens"] == 6
 
 
-def test_brief_compaction_cannot_ask_for_clarification(monkeypatch):
-    install_sequence(
+def test_plan_retries_truncation_with_the_complete_original_transcript(monkeypatch):
+    requests = install_sequence(
         monkeypatch,
-        Reply(ready(BRIEF + "长" * 10000), 4, 2),
-        Reply(ask(), 4, 2),
-    )
-    with (
-        observe_model_usage() as usage,
-        pytest.raises(ValueError, match="compaction must return ready"),
-    ):
-        asyncio.run(intake.plan_research([], CFG))
-    assert usage["model_calls"] == 2
-
-
-def test_invalid_compaction_cannot_hide_extra_structured_retries(monkeypatch):
-    install_sequence(
-        monkeypatch,
-        Reply(ready(BRIEF + "长" * 10000), 4, 2),
-        Reply(ready("  "), 4, 2),
+        Reply("partial", 4, 2, status="length"),
+        Reply(ready(), 4, 2),
     )
     cfg = deepcopy(CFG)
-    cfg["configurable"]["max_structured_output_retries"] = 3
+    cfg["configurable"]["max_structured_output_retries"] = 2
+    transcript = ["Original requirement " * 300, "Image context", "Clarification question and reply"]
     with observe_model_usage() as usage:
-        with pytest.raises(Exception):
-            asyncio.run(intake.plan_research([], cfg))
+        result = asyncio.run(intake.plan_research([HumanMessage(content=text) for text in transcript], cfg))
+    assert result.brief_md == BRIEF
+    assert requests[0].prompt == requests[1].prompt
+    assert all(text in requests[1].prompt for text in transcript)
     assert usage["model_calls"] == 2 and usage["total_tokens"] == 12
 
 
-@pytest.mark.parametrize("compact", [False, True])
-def test_revision_uses_current_brief_context_and_independent_compaction(
-    monkeypatch, compact
-):
-    import json
-
+def test_revision_uses_current_brief_transcript_and_its_own_output_limit(monkeypatch):
     feedback = "Compare the competitor's support complaints."
-    changed = BRIEF + "\n\n" + feedback
-    long = changed + "\n" + "长" * 10000
-    script = [Reply({"brief_md": long if compact else changed}, 4, 2)]
-    if compact:
-        script.append(Reply({"brief_md": changed}, 4, 2))
-    requests = install_sequence(monkeypatch, *script)
-    state = {
-        "workflow": {"brief": BRIEF},
-        "messages": [
-            HumanMessage(content="Original subject"),
-            HumanMessage(content="Image context: blue package"),
-            HumanMessage(content="Clarification: only confirmed allegations"),
-        ],
-    }
+    changed = BRIEF + "\n\n" + feedback + "\n" + "additional scope " * 1000
+    requests = install_sequence(monkeypatch, Reply({"brief_md": changed.strip()}, 4, 2))
+    messages = [
+        HumanMessage(content="Original subject"),
+        HumanMessage(content="Image context: blue package"),
+        HumanMessage(content="Clarification: only confirmed allegations"),
+    ]
     with observe_model_usage() as usage:
-        brief, error = asyncio.run(
-            intake.revise_brief(BRIEF, state["messages"], CFG, feedback=feedback)
-        )
-    assert error is None and brief == changed
-    assert usage["model_calls"] == 1 + compact
-    for request in requests:
-        prompt = request.messages
-        assert prompt[0]["role"] == "system"
-        assert feedback not in prompt[0]["content"]
-        data = json.loads(prompt[-1]["content"])
-        assert data["current_brief"] == BRIEF and data["feedback"] == feedback
-        assert all(
-            part in data["request_context"]
-            for part in ("Original subject", "blue package", "only confirmed")
-        )
-    if compact:
-        assert (
-            json.loads(requests[1].messages[-1]["content"])["candidate_brief"] == long
-        )
+        brief, error = asyncio.run(intake.revise_brief(BRIEF, messages, CFG, feedback=feedback))
+    assert error is None and brief == changed.strip()
+    assert usage["model_calls"] == 1
+    request, = requests
+    assert request.max_tokens == 3500
+    assert request.messages[0]["role"] == "system"
+    assert feedback not in request.messages[0]["content"]
+    data = json.loads(request.messages[-1]["content"])
+    assert data["current_brief"] == BRIEF and data["feedback"] == feedback
+    assert all(message.content in data["request_context"] for message in messages)
+
+
+def test_plan_and_revision_surface_context_limit_without_shortening(monkeypatch):
+    requests = install_sequence(monkeypatch, context_limit_error(), context_limit_error())
+    cfg = deepcopy(CFG)
+    cfg["configurable"]["max_structured_output_retries"] = 3
+    messages = [HumanMessage(content="Full original scope " * 1000)]
+    with pytest.raises(ModelInvocationError, match="context window exceeded"):
+        asyncio.run(intake.plan_research(messages, cfg))
+    assert asyncio.run(intake.revise_brief(BRIEF, messages, cfg, feedback="Clarify the scope")) == (
+        BRIEF, "context_limit",
+    )
+    assert len(requests) == 2
+    assert messages[0].content in requests[0].prompt
+    assert messages[0].content in json.loads(requests[1].messages[-1]["content"])["request_context"]
 
 
 def test_revision_structured_retry_is_billed_as_two_calls(monkeypatch):

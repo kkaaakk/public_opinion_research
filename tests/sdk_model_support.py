@@ -7,9 +7,11 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
 from agents import Usage, generation_span
 from agents.items import ModelResponse
 from agents.testing import assistant_message, function_call
+from openai import BadRequestError
 from pydantic import BaseModel
 
 from open_deep_research.llm import generation
@@ -179,6 +181,14 @@ def install_sequence(patch, *replies):
 
     install_inference(patch, respond)
     return requests
+
+
+def context_limit_error():
+    return BadRequestError(
+        "Model context window exceeded",
+        response=httpx.Response(400, request=httpx.Request("POST", "https://provider.test/responses")),
+        body={"code": "context_length_exceeded"},
+    )
 
 
 async def run_report_model(model_ref="openai:report-fixture", *, prompt="Write the report."):

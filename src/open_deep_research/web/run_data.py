@@ -58,7 +58,6 @@ def _json_default(value: Any) -> Any:
         }
     if isinstance(value, BaseException):
         from open_deep_research.budget import BudgetExceeded
-        from open_deep_research.runtime.sdk_context import SDKContextLimitExceeded
         from open_deep_research.workflow.execution import persisted_control_error
 
         control = persisted_control_error(value)
@@ -66,8 +65,6 @@ def _json_default(value: Any) -> Any:
             return {"__por_budget_exhausted__": control.resource}
         if control is not None:
             return {"__por_control_error__": "ExecutionControlError"}
-        if isinstance(value, SDKContextLimitExceeded):
-            return {"__por_context_limit__": str(value)}
         if isinstance(value, ModelInvocationError):
             return {"__por_model_error__": {
                 "error_type": value.error_type,
@@ -103,9 +100,7 @@ def loads(value: str) -> Any:
 
             return BudgetExceeded()
         if "__por_context_limit__" in item:
-            from open_deep_research.runtime.sdk_context import SDKContextLimitExceeded
-
-            return SDKContextLimitExceeded(item["__por_context_limit__"])
+            return RuntimeError(item["__por_context_limit__"])
         if "__por_model_error__" in item:
             data = item["__por_model_error__"]
             return ModelInvocationError(data["error_type"], context_limit=data.get("context_limit", False))
@@ -212,6 +207,8 @@ def sdk_observation(payload: dict) -> dict:
         "in_flight_calls",
         "unexecuted_calls",
         "removed_turns",
+        "last_input_tokens",
+        "covered_history_until",
     }
     result = {
         key: value[:160]

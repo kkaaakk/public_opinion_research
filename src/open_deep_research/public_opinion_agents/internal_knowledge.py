@@ -31,21 +31,21 @@ AGENT = PublicOpinionAgentSpec(
         "Sources.",
     ),
     prompt=(
-        "Use internal knowledge as the source of truth for company-side facts. Preserve "
-        "citations and metadata. When searches return no relevant support, record that "
-        "plainly. Do not manufacture product facts, policy exceptions, or approved response "
-        "language."
+        "Check that the source matches the assigned entity, vehicle or product, event and policy "
+        "version. Preserve citations and source locators. Report a search miss as a limit of the "
+        "queries and evidence returned. Even repeated misses cannot establish what the entire "
+        "knowledge base contains. Report policies as rules and documented execution as observations."
     ),
     tool_policy=(
         "Use rag_search for all internal company/product/playbook claims.",
         "Search for exact entities and material names first. Split distinct questions into focused queries.",
         "Do not use web_search or social platform collection tools; external evidence belongs to public_signal.",
-        "Follow up only for a material gap with different search terms. A miss describes this search's coverage, not whether a document exists.",
+        "Follow up only for a material gap with a focused change in search terms. Record unresolved gaps and stop when further searches add no relevant support.",
     ),
     report_policy=(
         "Keep citations and representative verbatim excerpts close to each key fact. Preserve page, line, and chunk locators.",
         "Separate durable internal facts from historical incident notes and temporary memory.",
-        "Flag stale or missing internal knowledge instead of filling gaps from assumption.",
+        "Label stale or mismatched records and identify claims without retrieved support.",
     ),
     execution_strategy=(
         "Identify internal evidence needs from the research brief and upstream public signals.",

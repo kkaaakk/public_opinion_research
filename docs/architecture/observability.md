@@ -63,7 +63,7 @@ run_submit                                API; only for a newly accepted Run
 Within each invocation OpenInference creates SDK trace/Agent/LLM/Tool spans.
 `sdk_invocation` also covers exceptional callback cleanup after Runner exits.
 Rolling compaction has a separate business span. Usage uses the physical model and tool ledgers.
-Context/compaction tokens are estimates, not provider usage.
+Compaction spans carry the previous model response's input Usage when available.
 
 Plan, image extraction, report generation and compaction call SDK Model directly. Manager and specialist requests run through their SDK Agent loops. Tool return events carry the number of characters shown to the model.
 Each admitted request produces one OpenInference SDK LLM span when tracing
