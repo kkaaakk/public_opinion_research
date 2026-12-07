@@ -20,7 +20,7 @@ from open_deep_research.models.providers import parse_model_ref, sdk_api_for
 from open_deep_research.workflow.dbos_config import native_client
 from open_deep_research.workflow.execution import stage_context
 
-SDK_RUNTIME_VERSION = "sdk-manager-v11"
+SDK_RUNTIME_VERSION = "sdk-manager-v12"
 
 
 class MeteredModel(Model):

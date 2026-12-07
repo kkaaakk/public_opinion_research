@@ -1,6 +1,6 @@
 # 业务执行与 Agent Loop
 
-应用版本为 `por-manager-v12`，SDK Runtime 为 `sdk-manager-v11`。锁定依赖为 DBOS 3.3.0、官方 DBOSRunner 0.3.0 和 OpenAI Agents SDK 0.24.0。 [部署与恢复](dbos-deployment.md)
+应用版本为 `por-manager-v13`，SDK Runtime 为 `sdk-manager-v12`。锁定依赖为 DBOS 3.3.0、官方 DBOSRunner 0.3.0 和 OpenAI Agents SDK 0.24.0。 [部署与恢复](dbos-deployment.md)
 
 ## 执行架构
 
@@ -41,18 +41,17 @@ Manager 自主拆解任务、并行取证、复核及补研。两个专业 Agent
 
 ## Run 内记忆与上下文
 
-每次 SDK 调用使用独立的 `AgentContext` 和 Harness。Harness 管理身份、轮次、工具记录、引用权限和压缩状态。SDK 管理原始会话历史。
+每次 SDK 调用使用独立的 `AgentContext` 和 Harness。Harness 管理身份、工具记录、引用权限、模型轮次、实际 Usage 和压缩边界。SDK 维护包含已分页工具返回的原生历史。
 
 | 环节 | 职责 |
 | --- | --- |
 | 保存结果 | ToolExecutor 将成功的普通工具原文保存为 `TOOL_...`，将 SDK 原生专业成果保存为 `RESEARCH_...`。成果附带 Harness 校验的证据来源授权。记忆回查复用原引用。 |
-| L1 首次分页 | 模型输入过滤器展示完整短结果或长结果的第一页，保留引用、游标和回查方法。专业成果的证据引用和缺口与正文分页并列。 |
-| L1 历史遮蔽 | 上一轮实际输入 Usage 达到阈值时，较早完整轮次中的工具结果换成引用和短描述。近期结果、调用配对及待执行项仍在视图中。 |
-| L2 滚动摘要 | 同一阈值触发最多一次摘要调用，按字符上限选择完整旧轮次。摘要和进度保留事实、缺口、可读引用及短描述。游标绑定原始 SDK 历史前缀。 |
+| L1 首次分页 | ToolExecutor 保存完整原文后，向 SDK 返回带 Ref、字符偏移和回查入口的第一页，默认 6,000 字符。专业成果页附有已授权证据引用和缺口。回查工具直接返回请求的页。 |
+| L2 研究进度 | 上一轮实际输入 Usage 达到阈值时，按字符上限选择一批完整旧轮次，合并为关键发现与可见引用、已完成事项、证据缺口和后续方向。保留至少最近三个完整轮次及未闭合工具调用。 |
 
-两级压缩作用于发送给模型的输入视图。`get_research_result` 和 `get_tool_result` 在本 Run 内按 Harness 权限读原文。Manager 可访问已提交的专业成果和合法关联原文。专业 Agent 只继承此前可访问的引用，Internal Knowledge 也可读取 Public Signal 成果。每个专业调用的工具记录与压缩状态随调用结束释放。 [原文与成果查询](tools.md#l1-工具原文与成果查询)
+输入过滤器将原始任务、已接受的结构化研究进度和未压缩历史交给模型。进度更新失败时继续使用上次有效边界。摘要中舍弃的 Ref 仍保有原记录和授权。`get_research_result` 和 `get_tool_result` 在本 Run 内按 Harness 权限读原文。Manager 可访问已提交的专业成果和合法关联原文。专业 Agent 只继承此前可访问的引用，Internal Knowledge 也可读取 Public Signal 成果。 [原文与成果查询](tools.md#l1-工具原文与成果查询)
 
-`on_llm_end` 从 SDK 响应记录本次输入 Usage。原始 Usage 字段区分真实零值和缺失，下一轮过滤器直接读当前 Harness。缺失时继续首次分页，供应商返回上下文超限时沿现有失败边界退出。BudgetManager 按物理调用准入与结算，专业 Agent Tool 及内部读工具免占业务工具和搜索额度。
+`on_llm_end` 从 SDK 响应记录本次输入 Usage。原始 Usage 字段区分真实零值和缺失，下一轮过滤器直接读当前 Harness。低于阈值或缺失时沿用已有进度。供应商返回上下文超限时沿现有失败边界退出。BudgetManager 按物理调用准入与结算，专业 Agent Tool 及内部读工具免占业务工具和搜索额度。
 
 ## 持久化和恢复
 
@@ -60,8 +59,8 @@ Manager 自主拆解任务、并行取证、复核及补研。两个专业 Agent
 | --- | --- |
 | 根 Workflow | 冻结请求、图片和规划、时钟、澄清、审批与阶段事件。 |
 | DBOSRunner | `_model_call_step` 保存 Manager 的原生模型响应及其 Usage，重放后由同一 Hook 恢复。 |
-| `por.agent_context` | Manager 的历史遮蔽游标与滚动摘要。模型输入视图从 SDK 历史和工具回执重建。 |
-| `por.manager_tool` | 工具执行回执和原始结果引用。重放时从不可变记忆重建调用结果及可见权限。 |
+| `por.agent_context` | Manager 的结构化研究进度、已覆盖边界和原历史前缀哈希。 |
+| `por.manager_tool` | 工具执行回执、原始结果引用与内部查询已返回的页。重放时从不可变原文重建首次返回，内部查询沿用已提交的页。 |
 | `por.research_conclusion` | `ManagerResult` 的结论与成果引用，以及兼容工作台的复核事件。 |
 | `por.generate_report` | 前序可重试结果或已生成的完整 Markdown。 |
 | `por_domain.agent_memory` | Run 与角色范围内的完整工具及专业成果。 |

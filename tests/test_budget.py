@@ -288,8 +288,8 @@ def test_configuration_validates_memory_limits():
 
     with pytest.raises(ValueError, match="compact_threshold"):
         Configuration(memory={"compact_threshold": 1})
-    with pytest.raises(ValueError, match="tool_result_preview_chars"):
-        Configuration(memory={"tool_result_max_chars": 1000, "tool_result_preview_chars": 1000})
+    with pytest.raises(ValueError, match="tool_result_max_chars"):
+        Configuration(memory={"tool_result_max_chars": 0})
 
 
 

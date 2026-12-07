@@ -208,7 +208,6 @@ def sdk_observation(payload: dict) -> dict:
         "unexecuted_calls",
         "removed_turns",
         "last_input_tokens",
-        "summary_version",
         "covered_history_until",
     }
     result = {

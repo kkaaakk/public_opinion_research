@@ -6,7 +6,7 @@
 
 FastAPI 和 `por run` / `por smoke` 通过同一 RunClient 和 DBOSClient 提交任务。`por.run` 在 owner 分区内执行图片理解、普通 LLM 规划澄清及 Brief 审批。获批后，Manager 经 DBOSRunner 自主调度公开舆情和内部知识取证，复核证据并输出综合结论。两个专业 Agent 通过 SDK 原生 Agent Tool 独立运行。根 Workflow 提交结论及成果引用，调用普通模型生成 Markdown 并交付。
 
-`por.events` 交付原生 Stream，`por.lifecycle` 确认终态、处理取消和应用授权恢复。模型和工具各自结算调用账本。PostgreSQL 保存 Journal、请求和账本。应用版本为 `por-manager-v12`，SDK Runtime 为 `sdk-manager-v11`。旧版 Journal 由匹配发行版排空，历史报告按 Run ID 保留。 [执行架构](docs/architecture/agent-loop.md) · [部署和恢复](docs/architecture/dbos-deployment.md)
+`por.events` 交付原生 Stream，`por.lifecycle` 确认终态、处理取消和应用授权恢复。模型和工具各自结算调用账本。PostgreSQL 保存 Journal、请求和账本。应用版本为 `por-manager-v13`，SDK Runtime 为 `sdk-manager-v12`。旧版 Journal 由匹配发行版排空，历史报告按 Run ID 保留。 [执行架构](docs/architecture/agent-loop.md) · [部署和恢复](docs/architecture/dbos-deployment.md)
 
 ## 🆕 扩展功能
 
@@ -211,15 +211,14 @@ rag_multimodal_enabled: true
 
 ### Run 内记忆
 
-每次专业调用都有自己的 SDK 历史。补研使用当前任务、获批 Brief 和已接受成果引用。Manager 收到成果摘要及引用，可分页查阅完整正文。L1 在工具返回前保存原文。L2 滚动生成摘要和研究进度，并保护旧历史、摘要或进度中出现的可读引用。 [记忆与执行架构](docs/architecture/agent-loop.md#run-内记忆与上下文)
+每次专业调用都有自己的 SDK 历史。ToolExecutor 保存工具原文和完整专业成果，再把第一页及 Ref 返回给 SDK。模型可按授权回查后续页。L2 把早期完整轮次合并成结构化研究进度，记录关键发现及其引用、已完成事项、缺口和后续方向。 [记忆与执行架构](docs/architecture/agent-loop.md#run-内记忆与上下文)
 
 | 配置 | 默认值与作用 |
 | --- | --- |
-| `memory.tool_result_max_chars` | `2400`。普通工具与专业成果首次展示的正文页长，完整结果保存在 Run 内记忆。 |
-| `memory.tool_result_preview_chars` | `480`。遮蔽旧轮次工具正文时保留的描述字符数，须小于首次页长。 |
-| `memory.compression_enabled` / `memory.compact_threshold` | `true` / `0.80`。启用历史遮蔽及滚动摘要。按上一轮实际输入 Usage 和扣除输出上限后的窗口计算占用率。 |
+| `memory.tool_result_max_chars` | `6000`。普通工具与专业成果首次返回的正文页长，完整结果保存在 Run 内记忆。 |
+| `memory.compression_enabled` / `memory.compact_threshold` | `true` / `0.80`。启用研究进度压缩。按上一轮实际输入 Usage 和扣除输出上限后的窗口计算占用率。 |
 | `memory.recent_model_turns` | `3`。保留的最近完整模型交互轮次。 |
-| `rolling_compaction_model` / `rolling_compaction_model_max_tokens` | 历史摘要与研究进度共用的模型和单次输出上限。 |
+| `rolling_compaction_model` / `rolling_compaction_model_max_tokens` | 生成结构化研究进度的模型和单次输出上限。 |
 | `context_capacity_tokens` | 应用上下文窗口。未设置时按模型解析，未知别名默认 `32768`。 |
 
 ### 预算和 SDK 轮次

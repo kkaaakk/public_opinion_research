@@ -43,7 +43,7 @@ def test_ordinary_tool_failure_returns_a_tool_result(budget_db):
     assert "continued after tool" in result.report
     assert runtime.harness.results["call-1"].status == "failed"
     assert "search provider unavailable" in str(
-        runtime.harness.results["call-1"].model_output
+        runtime.harness.results["call-1"].completion.result()
     )
     assert result.budget["tool_calls"] == 1
 
@@ -78,7 +78,7 @@ def test_implicit_cancellation_context_stays_a_tool_error():
     assert len(runtime.model.calls) == 2
     assert "continued after tool" in result.report
     assert runtime.harness.results["call-1"].status == "failed"
-    assert "timed out" in str(runtime.harness.results["call-1"].model_output)
+    assert "timed out" in str(runtime.harness.results["call-1"].completion.result())
 
 
 def test_explicitly_wrapped_cancellation_propagates():

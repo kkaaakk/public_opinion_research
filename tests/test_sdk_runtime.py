@@ -274,7 +274,7 @@ def test_execution_boundary_denies_tools_outside_the_role(role, budget_db):
     asyncio.run(runtime.run("task"))
 
     assert runtime.harness.results["denied"].status == "failed"
-    assert "no longer authorized" in str(runtime.harness.results["denied"].model_output)
+    assert "no longer authorized" in str(runtime.harness.results["denied"].completion.result())
     assert runtime.budget_usage.get("tool_calls", 0) == 0
 
     tool = _tool(role)

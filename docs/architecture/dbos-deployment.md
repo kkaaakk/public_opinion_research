@@ -1,6 +1,6 @@
 # DBOS 部署、数据库和恢复
 
-当前应用版本为 `por-manager-v12`，由 `workflow/dbos_config.py:VERSION` 固定，并同时用于入队与 Executor 配置。SDK Runtime 版本为 `sdk-manager-v11`。新环境使用 `--initialize-only`，旧环境先盘点并排空。 [执行架构](agent-loop.md)
+当前应用版本为 `por-manager-v13`，由 `workflow/dbos_config.py:VERSION` 固定，并同时用于入队与 Executor 配置。SDK Runtime 版本为 `sdk-manager-v12`。新环境使用 `--initialize-only`，旧环境先盘点并排空。 [执行架构](agent-loop.md)
 
 ## Local setup
 
@@ -77,7 +77,7 @@ PostgreSQL/DBOS。Web 准入可接受本次 Run 的 RAG 开关，模型、预算
 | PostgreSQL `por_dbos` | DBOS 维护原生 Workflow 状态、队列、输入输出、Step 结果、消息、Events 与 Streams。`workflow_status`、`operation_outputs` 等表由库管理。应用执行写入使用原生 API，运维按 API 查询和恢复。 |
 | PostgreSQL `por_archive_native_recovery` | 已迁移的 RunFacts 安装保留历史产物和计费用量。`web/run_data.py:legacy_projection` 只读历史结果和用量下限。 |
 
-v11 沿用既有业务表及复合主键。v5 至 v11 的用量来自 `run_budget`。更早版本按原有只读路径汇总明细或归档用量。
+v13 沿用既有业务表及复合主键。v5 至 v13 的用量来自 `run_budget`。更早版本按原有只读路径汇总明细或归档用量。
 
 ## 历史查询与数据保留
 
@@ -89,19 +89,19 @@ v11 沿用既有业务表及复合主键。v5 至 v11 的用量来自 `run_budge
 
 ## 应用版本切换
 
-`por-manager-v12` 只执行同版 Journal。版本边界覆盖 Plan 和 Brief 调用、上下文检查点与报告重试的变更。切换前用匹配的 API、CLI 和 Executor 排空旧版 Run，包含等待审批、澄清、已提交的 AI 修改和旧取消、重试回执的处理。终态历史通过 Run API 读取旧版原生结果、Stream 和保留的业务用量。 [人工交互协议](research-brief.md#persistent-human-interaction)
+`por-manager-v13` 只执行同版 Journal。工具分页进入 SDK 原生历史，`por.agent_context` 保存结构化进度。v12 及更早的 Run 由匹配发行版排空或恢复。终态历史通过 Run API 读取旧版原生结果、Stream 和保留的业务用量。 [人工交互协议](research-brief.md#persistent-human-interaction)
 
 1. 停止旧版新 Run 准入。保留匹配版本的 API / Executor，处理排队、运行、人工等待及已接受的重试与取消。
 2. 用 `--migration-check` 盘点旧版根 Workflow、子 Workflow、`por.finalize` 与 relay。已交付失败且明确放弃重试的旧 Run，可以用匹配发行版取消它的闲置 relay，保留已提交的 Stream。确认旧进程退出并备份同一时间点的 `por_dbos` 和 `por_domain`。
-3. 尚有 `por_domain.units` 的 RunFacts 安装先用支持 `--migrate-domain` 的旧发行版完成原归档流程。用 v11 执行 `--initialize-only` 校验旧 Journal 状态。v5 至 v10 安装沿用现有表与记录，早期安装在同一事务内补齐预算汇总和模型状态列，并清理适用的退役字段。新装直接建立现行 schema。 [旧版归档流程](../audits/dbos-domain-simplification.md)
+3. 尚有 `por_domain.units` 的 RunFacts 安装先用支持 `--migrate-domain` 的旧发行版完成原归档流程。用 v13 执行 `--initialize-only` 校验旧 Journal 状态。v5 至 v12 安装沿用现有表与记录，早期安装在同一事务内补齐预算汇总和模型状态列，并清理适用的退役字段。新装直接建立现行 schema。 [旧版归档流程](../audits/dbos-domain-simplification.md)
 4. 用同一新版本启动 Executor 和 API，核对就绪后开放新 Run。已交付的旧 Run 保持只读。需要再次研究时提交新请求及新键。
-5. 回滚时先停止 v11 准入。v11 接纳的任务由对应发行版和数据库完成。恢复旧服务时使用切换前成对备份的数据库及匹配发行版。
+5. 回滚时先停止 v13 准入。v13 接纳的任务由对应发行版和数据库完成。恢复旧服务时使用切换前成对备份的数据库及匹配发行版。
 
 ## 故障恢复和用户重试
 
 - 进程中断由 DBOS 依据同版 Journal 接手。已提交的 Manager 模型回复、压缩状态和专业工具回执直接重放，模型输入视图从 SDK 历史与可见引用重建。未提交的专业工具重新从任务开始执行整个子 Agent，实际发起的调用分别计入本 Run 预算。已准入但未结算的模型次数保留，统计将用量标为不完整。
 - 用户从已交付失败终态的当前状态提交新键。RunClient 在同一个事务内写入授权并入队新代次 Lifecycle。Lifecycle 检查原完成时间，从根的失败位置 rewind，并沿用 owner 分区和原 `run_budget`。Journal 前缀保留，切点后的工作重新执行。准入检查已知失败资源及确定会重跑的模型 Step。
-- 报告失败时，rewind 重放已提交的 Manager journal 及 `por.research_conclusion`，复用专业成果和累计账本。前序截断回执重建失败切点的篇幅要求，已经提交的尝试沿用 journal 结果。报告已提交而交付失败时，续跑直接使用 journal 中的 Markdown。切换前保留 v10 及更早版本对应的执行器和配置，历史可通过原 Run ID 查询。
+- 报告失败时，rewind 重放已提交的 Manager journal 及 `por.research_conclusion`，复用专业成果和累计账本。前序重试回执重建失败切点的输入和篇幅要求，已经提交的尝试沿用 journal 结果。报告已提交而交付失败时，续跑直接使用 journal 中的 Markdown。旧 Run 由匹配发行版和原配置处理，历史可通过原 Run ID 查询。
 - 短时数据库故障会让控制与准入失败。API 可以在存储恢复后用原请求键查询确认。SSE 从最后完整游标再连接。切换期间的旧请求可凭原 Run ID 或已有提交键查询。
 - RunClient 在同一事务写入 `requests.cancel_requested` 和 Lifecycle 邮箱的 `cancel` 命令。排队及人工等待走原生取消，Lifecycle 唤醒人工等待中的根邮箱，使其检查原生取消并退出。执行中的 Run 先协作取消，已准入调用自然收尾，随后在调用或业务边界退出。协作退出为原生 `SUCCESS` 且结果带取消标记，业务终态为 `cancelled`。报告交付提交在先时，后到的取消意图不会覆盖正常结果。协作等待超过 60 秒后发出原生取消，随后进入有界退出确认。
 - 根退出后向当前代次发送 `finished`。Lifecycle 接收消息，空闲时每 30 秒通过原生状态兜底。已启动的原生 `CANCELLED` 还需对应 Executor 的退出确认。Lifecycle 检查所有 `admitted` 调用并读取预算。超过确认期限发布 `interrupted` 和已知用量。调用已结算和模型 Usage 完整性分别记录。终态预算和状态由同一代次的 `outcome` Event 与终态 Stream 使用。
@@ -134,7 +134,7 @@ Smoke 使用 `config.smoke.yaml`、Tavily、Public Signal 和独立报告步骤�
 
 Tavily 在默认配置开启。`social-research` 与 `enterprise-research` 需显式加入 `enabled_plugins`，分别使用 `APIFY_TOKEN` 与 `QCC_API_KEY`。按需单独验收插件，验收主链时使用默认设置。
 
-升级自定义 YAML 时，核对 `plan_model_max_tokens`、`brief_revision_model_max_tokens` 和 `final_report_model_max_tokens`。仓库默认值依次为 4096、4096 和 32768。自定义模型须支持所配置的输出上限。清理退役的 `rag_query_rewrite_*`、`summarization_model`、`summarization_model_max_tokens` 和 `max_content_length`。更早版本的 `memory.session_enabled`、`memory.working_memory_enabled` 和 `memory.offload_threshold` 亦应清理。 [配置字段](../../README.md#run-内记忆)
+升级自定义 YAML 时，移除 `memory.tool_result_preview_chars`。首次分页的 `memory.tool_result_max_chars` 默认变为 6000。核对 `plan_model_max_tokens`、`brief_revision_model_max_tokens` 和 `final_report_model_max_tokens`。仓库默认值依次为 4096、4096 和 32768。更早版本退役的字段按对应发行版说明清理。 [配置字段](../../README.md#run-内记忆)
 
 有只读访问权的验收者可核对根 journal 中先存在 `por.research_conclusion`，后出现 `por.generate_report`。从根原生结果读取综合结论和专业成果引用。
 

@@ -14,7 +14,7 @@ import time
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 from uuid import uuid4
 
 from agents import Agent, FunctionTool, RunConfig, RunContextWrapper, RunHooks, Runner
@@ -35,16 +35,8 @@ from open_deep_research.observability.telemetry import (
     observed,
     telemetry_enabled,
 )
-from open_deep_research.runtime.agent_memory import (
-    load_memory,
-    page,
-    references_in,
-    research_result_reference,
-    tool_result_reference,
-)
+from open_deep_research.runtime.agent_memory import references_in
 from open_deep_research.runtime.compaction import summarize_history
-from open_deep_research.state import ResearchResult
-from open_deep_research.tools import tool_result_text
 from open_deep_research.web.run_data import digest, dumps
 from open_deep_research.workflow.execution import (
     ExecutionControlError,
@@ -68,6 +60,12 @@ ToolStatus = Literal["pending", "running", "succeeded", "failed", "cancelled", "
 # The fixed reason recorded for a call the SDK observed but never handed to
 # ToolExecutor. The call is terminal without a result or a tool failure.
 NOT_INVOKED = "NotInvoked"
+
+
+class _ProgressCheckpoint(TypedDict):
+    progress: dict[str, Any]
+    covered_history_until: int
+    prefix_digest: str
 
 
 def _require_tool_pairs(items):
@@ -102,8 +100,6 @@ class ObservedToolResult:
     result_ref: str | None = None
     evidence_sources: dict[str, str] = field(default_factory=dict)
     internal: bool = False
-    model_output: str | None = None
-    description: str = ""
     completion: asyncio.Future[Any] | None = field(default=None, repr=False)
 
     def matches(self, name: str, arguments: str) -> bool:
@@ -290,9 +286,8 @@ class SDKContextHarness:
         self.model_turn = 0
         self.last_input_tokens: int | None = None
         self._response_starts: list[str] = []
-        self._shadow_before = 0
-        self.history_summary: dict | None = None
-        self._summary_failed_at: int | None = None
+        self.progress_checkpoint: _ProgressCheckpoint | None = None
+        self._failed_compaction_at: int | None = None
         self.tool_executor: ToolExecutor | None = None
         self._started = False
         self._closing = False
@@ -328,7 +323,7 @@ class SDKContextHarness:
             )
 
     async def durable_filter_model_input(self, data: CallModelData[Any]) -> ModelInputData:
-        """Checkpoint compaction decisions and rebuild pages from tool receipts."""
+        """Replay the structured progress at its committed SDK history boundary."""
         if self.closing:
             raise asyncio.CancelledError()
         prepared = None
@@ -337,32 +332,30 @@ class SDKContextHarness:
             nonlocal prepared
             prepared = await self.filter_model_input(data)
             return {
-                "shadow_before": self._shadow_before,
-                "summary": self.history_summary,
-                "summary_failed_at": self._summary_failed_at,
+                "checkpoint": self.progress_checkpoint,
+                "failed_at": self._failed_compaction_at,
             }
 
         saved = await DBOS.run_step_async(
             {"name": "por.agent_context", "preemptible": True}, prepare
         )
-        self.history_summary = saved["summary"]
-        self._summary_failed_at = saved["summary_failed_at"]
-        self._shadow_before = saved["shadow_before"]
+        self.progress_checkpoint = saved["checkpoint"]
+        self._failed_compaction_at = saved["failed_at"]
         if prepared is not None:
             return prepared
         original = data.model_data
-        window = self._tool_view(original, shadow_before=self._shadow_before)
-        if self.history_summary is None:
-            return window
-        covered = self.history_summary["covered_history_until"]
-        if digest(original.input[:covered]) != self.history_summary["prefix_digest"]:
-            raise ExecutionControlError("Committed compaction does not match SDK history")
+        checkpoint = self.progress_checkpoint
+        if checkpoint is None:
+            return original
         head, _ = self.history_units(original.input)
-        return self._render_input(window, len(head), self.history_summary)
+        covered = checkpoint["covered_history_until"]
+        if covered <= len(head) or digest(original.input[:covered]) != checkpoint["prefix_digest"]:
+            raise ExecutionControlError("Committed compaction does not match SDK history")
+        return self._render_input(original, len(head), checkpoint)
 
     @staticmethod
     async def filter_model_input(data: CallModelData[AgentContext]) -> ModelInputData:
-        """Apply the rolling summary to the model's copy of the SDK input."""
+        """Apply research progress to the model's copy of the SDK input."""
         harness = data.context.harness
         if harness.closing:
             raise asyncio.CancelledError()
@@ -435,36 +428,6 @@ class SDKContextHarness:
             and call.result_ref and call.result_ref.startswith("RESEARCH_")
         ]
 
-    def set_tool_view(self, call: ObservedToolResult, output: Any) -> None:
-        """Build the bounded view without altering the SDK's native tool output."""
-        if self.config is None or call.result_ref is None:
-            return
-        policy = self.config.memory
-        if call.internal:
-            # Memory readers already returned the requested page and cursor.
-            content = output["content"]
-        elif isinstance(output, ResearchResult):
-            content = output.report
-            call.model_output = tool_result_text({
-                "result_id": call.result_ref,
-                "section": "markdown",
-                "read_with": "get_research_result",
-                "evidence_refs": list(dict.fromkeys(
-                    ref for ref in output.evidence_refs if ref in call.evidence_sources
-                )),
-                "evidence_gaps": output.evidence_gaps,
-                **page(content, 0, policy.tool_result_max_chars),
-            })
-        else:
-            content = output
-            call.model_output = tool_result_text({
-                "result_ref": call.result_ref,
-                "tool_name": call.tool_name,
-                "read_with": "get_tool_result",
-                **page(content, 0, policy.tool_result_max_chars),
-            })
-        call.description = content[:policy.tool_result_preview_chars]
-
     def history_units(
         self, items: list[TResponseInputItem]
     ) -> tuple[list[TResponseInputItem], list[tuple[int, list[TResponseInputItem]]]]:
@@ -524,41 +487,17 @@ class SDKContextHarness:
                 return False
         return True
 
-    def _tool_view(self, data: ModelInputData, *, shadow_before: int = 0) -> ModelInputData:
-        """Apply first pages and optional old-turn masking to a copy of the input."""
-        view = None
-        for index, item in enumerate(data.input):
-            if item.get("type") != "function_call_output":
-                continue
-            call = self.results.get(item.get("call_id"))
-            if call is None or call.status != "succeeded" or not call.result_ref:
-                continue
-            output = call.model_output
-            if index < shadow_before:
-                research = call.result_ref.startswith("RESEARCH_")
-                output = tool_result_text({
-                    "result_id" if research else "result_ref": call.result_ref,
-                    "tool_name": call.tool_name,
-                    "read_with": "get_research_result" if research else "get_tool_result",
-                    "description": call.description,
-                })
-            if output is not None and output != item.get("output"):
-                if view is None:
-                    view = list(data.input)
-                view[index] = {**item, "output": output}
-        return data if view is None else ModelInputData(input=view, instructions=data.instructions)
-
-    def _render_input(self, data, task_end, summary):
-        if summary is None:
+    @staticmethod
+    def _render_input(
+        data: ModelInputData, task_end: int, checkpoint: _ProgressCheckpoint | None,
+    ) -> ModelInputData:
+        if checkpoint is None:
             return data
         memory = {
             "role": "user",
-            "content": (
-                f"<History Summary>\n{summary['text']}\n</History Summary>\n"
-                f"<Research Progress>\n{summary['progress']}\n</Research Progress>"
-            ),
+            "content": f"<Research Progress>\n{dumps(checkpoint['progress'])}\n</Research Progress>",
         }
-        covered = summary["covered_history_until"]
+        covered = checkpoint["covered_history_until"]
         return ModelInputData(
             instructions=data.instructions,
             input=[*data.input[:task_end], memory, *data.input[covered:]],
@@ -578,46 +517,7 @@ class SDKContextHarness:
             covered = end
         return covered, "\n".join(chunks)
 
-    async def _retain_references(self, summary, batch, prior_text, progress) -> str:
-        """Carry readable citations with excerpts from existing records or notes."""
-        assert self.config is not None
-        visible = self.visible_memory()
-        previous = "\n".join((prior_text, progress))
-        current = summary.rolling_summary + "\n" + summary.research_progress
-        carried = {}
-        for line in previous.splitlines():
-            ref, _, note = line.partition(": ")
-            if ref in visible and note:
-                carried[ref] = note
-        missed = (references_in(batch + "\n" + previous) - references_in(current)) & visible.keys()
-        missed.update(ref for ref, description in carried.items() if f"{ref}: {description}" not in current)
-        text = summary.rolling_summary
-        if not missed:
-            return text
-
-        descriptions = {
-            call.result_ref: call.description
-            for call in self.results.values()
-            if call.status == "succeeded" and call.description and call.result_ref in missed
-        }
-        notes = []
-        for ref in sorted(missed):
-            description = descriptions.get(ref) or carried.get(ref)
-            if not description and self.run_id:
-                role = visible[ref]
-                saved = await load_memory(self.run_id, role, ref)
-                if saved is not None:
-                    if ref.startswith("TOOL_") and tool_result_reference(self.run_id, role, saved) == ref:
-                        description = saved["output"]
-                    elif ref.startswith("RESEARCH_") and research_result_reference(self.run_id, role, saved) == ref:
-                        description = saved["result"]["report"]
-            excerpt = (description or "")[:self.config.memory.tool_result_preview_chars]
-            description = " ".join(excerpt.split()) or "Description unavailable."
-            notes.append(f"{ref}: {description}")
-        return text + "\nReferences:\n" + "\n".join(notes)
-
     async def _compact_history(self, data: ModelInputData, agent: Agent[Any]) -> ModelInputData:
-        self._shadow_before = 0
         cfg = self.config
         if cfg is None:
             return data
@@ -642,18 +542,17 @@ class SDKContextHarness:
                 break
             compactable.append((start, end))
 
-        previous = self.history_summary
+        previous = self.progress_checkpoint
         covered = previous["covered_history_until"] if previous else task_end
         if previous and (
             covered not in {end for _, end in compactable}
             or digest(items[:covered]) != previous["prefix_digest"]
         ):
-            # A changed SDK prefix cannot use the old summary's cursor.
-            self.history_summary = previous = None
-            self._summary_failed_at = None
+            # A changed SDK prefix invalidates the progress checkpoint.
+            self.progress_checkpoint = previous = None
+            self._failed_compaction_at = None
             covered = task_end
 
-        first_pages = self._tool_view(data)
         capacity = resolve_context_capacity(cfg.research_model, cfg.context_capacity_tokens)
         input_window = capacity - (agent.model_settings.max_tokens or 0)
         eligible = [(lo, hi) for lo, hi in compactable if lo >= covered]
@@ -662,56 +561,50 @@ class SDKContextHarness:
             policy.compression_enabled and eligible and usage is not None
             and usage > 0 and usage >= input_window * policy.compact_threshold
         ):
-            return self._render_input(first_pages, task_end, previous)
+            return self._render_input(data, task_end, previous)
 
-        self._shadow_before = eligible[-1][1]
-        window = self._tool_view(first_pages, shadow_before=self._shadow_before)
-        # Summarize at most one prefix of complete turns per observed Usage.
-        # Use first pages so their evidence survives the masked view.
-        end, batch = self._summary_batch(first_pages.input, eligible, covered)
-        if not batch or self._summary_failed_at == end:
-            return self._render_input(window, task_end, previous)
+        end, batch = self._summary_batch(items, eligible, covered)
+        if not batch or self._failed_compaction_at == end:
+            return self._render_input(data, task_end, previous)
 
-        prior_text = previous["text"] if previous else ""
-        progress = previous["progress"] if previous else ""
         try:
             with business_span("rolling_compaction", last_input_tokens=usage):
-                summary = await summarize_history(
+                updated = await summarize_history(
                     batch,
-                    previous_summary=prior_text,
-                    progress_text=progress,
+                    previous_progress=previous["progress"] if previous else None,
                     task_context=dumps(head),
                     model_name=cfg.rolling_compaction_model,
                     config=self.runtime_config,
                     max_tokens=cfg.rolling_compaction_model_max_tokens,
                 )
-            text = await self._retain_references(summary, batch, prior_text, progress)
+            progress = updated.model_dump(mode="json")
+            refs = references_in(dumps(progress))
+            refs.update(ref for finding in updated.findings for ref in finding.evidence_refs)
+            if not refs <= self.visible_memory().keys():
+                raise ValueError("Research progress contains an unavailable reference")
         except Exception as exc:
             if is_execution_control_failure(exc):
                 raise
-            self._summary_failed_at = end
+            self._failed_compaction_at = end
             await self._observe(
                 "harness", stage="rolling_compact", status="failed",
                 error_type=type(exc).__name__, last_input_tokens=usage,
             )
             LOGGER.warning("SDK rolling compaction failed safely (%s)", type(exc).__name__)
-            return self._render_input(window, task_end, previous)
+            return self._render_input(data, task_end, previous)
 
-        checkpoint = {
-            "text": text,
-            "progress": summary.research_progress,
-            "version": previous["version"] + 1 if previous else 1,
+        checkpoint: _ProgressCheckpoint = {
+            "progress": progress,
             "covered_history_until": end,
             "prefix_digest": digest(items[:end]),
         }
         await self._observe(
             "harness", stage="rolling_compact", status="completed",
-            summary_version=checkpoint["version"], covered_history_until=end,
-            last_input_tokens=usage,
+            covered_history_until=end, last_input_tokens=usage,
         )
-        self.history_summary = checkpoint
-        self._summary_failed_at = None
-        return self._render_input(window, task_end, checkpoint)
+        self.progress_checkpoint = checkpoint
+        self._failed_compaction_at = None
+        return self._render_input(data, task_end, checkpoint)
 
     @observed("sdk_invocation")
     async def run(

@@ -17,7 +17,7 @@ from test_sdk_runtime import TOKENS, _tool
 from open_deep_research.public_opinion_agents import (
     PUBLIC_OPINION_AGENT_ORDER as RESEARCH_ROLES,
 )
-from open_deep_research.runtime.compaction import RollingCompactOutput
+from open_deep_research.runtime.compaction import ResearchProgress
 from open_deep_research.runtime.sdk_context import SDKContextHarness
 from open_deep_research.state import ResearchResult
 from open_deep_research.workflow import manager, reporting
@@ -110,10 +110,10 @@ def install_sdk(
         if schema is None:
             assert not request.tools
             return FINAL_REPORT
-        if schema == "RollingCompactOutput":
-            return RollingCompactOutput(
-                rolling_summary="Older verified research history summarized.",
-                research_progress="Verify the remaining claim.",
+        if schema == "ResearchProgress":
+            return ResearchProgress(
+                findings=[], completed_tasks=["Checked the earlier evidence."],
+                evidence_gaps=["One claim remains unresolved."], next_steps=["Verify the remaining claim."],
             )
         if schema == "BriefRevision":
             assert request.messages[0]["role"] == "system"

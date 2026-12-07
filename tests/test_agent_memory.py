@@ -6,12 +6,15 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
+from agents import Agent
+from agents.testing import ScriptedModel, assistant_message, function_call
 from agents.tool_context import ToolContext
 from sqlalchemy.exc import SQLAlchemyError
 
 from open_deep_research.configuration import Configuration
 from open_deep_research.ids import stable_id
 from open_deep_research.runtime import agent_memory
+from open_deep_research.runtime import tool_executor as runtime_tools
 from open_deep_research.runtime.agent_memory import (
     load_memory,
     research_result_reference,
@@ -22,11 +25,13 @@ from open_deep_research.runtime.sdk_context import ObservedToolResult, SDKContex
 from open_deep_research.runtime.tool_executor import ToolExecutor
 from open_deep_research.state import ResearchResult
 from open_deep_research.tools import business_tool
+from open_deep_research.tools.manager import ToolManager
 from open_deep_research.tools.memory import (
     RESULT_PAGE_CHARS,
     get_research_result,
     get_tool_result,
 )
+from open_deep_research.web.run_data import RunJSON
 from open_deep_research.workflow.execution import ExecutionControlError
 
 
@@ -58,16 +63,17 @@ def memory_db(monkeypatch):
     return SimpleNamespace(rows=rows, writes=writes)
 
 
-def _harness(role, *tools, run_id="run", attempt="attempt"):
+def _harness(role, *tools, run_id="run", attempt="attempt", coordination=False):
     harness = SDKContextHarness(
         role=role, task_id="assignment", attempt_id=attempt,
-        config=Configuration(memory={"tool_result_max_chars": 120, "tool_result_preview_chars": 30}),
+        config=Configuration(memory={"tool_result_max_chars": 120}),
     )
     harness.run_id = run_id
     declarations = [*tools, get_research_result, get_tool_result]
     harness.tool_executor = ToolExecutor(
         role, frozenset(tool.domain for tool in declarations), {},
         {tool.name: tool for tool in declarations},
+        coordination=coordination,
     )
     return harness
 
@@ -105,7 +111,7 @@ def test_agent_memory_writes_are_immutable_and_scoped(memory_db):
 @pytest.mark.parametrize("domain,size", [
     ("web_search", 10), ("web_search", 500), ("core", 10), ("core", 500),
 ])
-def test_tool_executor_saves_every_success_once_and_pages_the_model_view(memory_db, domain, size):
+def test_tool_executor_saves_original_once_and_returns_a_page(memory_db, domain, size):
     original = "evidence " * size + "https://example.test/source"
 
     @business_tool(domain=domain)
@@ -121,12 +127,12 @@ def test_tool_executor_saves_every_success_once_and_pages_the_model_view(memory_
         failure = await _invoke(harness, lookup.name, "failed", fail=True)
         assert failure == "Error executing tool: provider unavailable"
         assert harness.results["failed"].result_ref is None
-        assert output == original
         record = harness.results["lookup"]
-        visible = json.loads(record.model_output)
+        visible = json.loads(output)
         ref = visible["result_ref"]
         assert record.result_ref == ref
         assert visible["content"] == original[:120]
+        assert visible["tool_name"] == lookup.name and visible["offset"] == 0
         assert visible["next_offset"] == (120 if len(original) > 120 else None)
         assert visible["read_with"] == "get_tool_result"
         first = json.loads(await _invoke(harness, "get_tool_result", "page1", result_ref=ref, limit=60))
@@ -139,7 +145,7 @@ def test_tool_executor_saves_every_success_once_and_pages_the_model_view(memory_
     asyncio.run(scenario())
 
 
-def test_first_page_of_large_evidence_retains_the_original(memory_db):
+def test_sdk_native_history_keeps_the_page_and_memory_keeps_the_original(memory_db):
     full = "Verifiable opening and source https://example.test/notice\n" + "原文" * 15000
 
     @business_tool(domain="web_search")
@@ -148,13 +154,65 @@ def test_first_page_of_large_evidence_retains_the_original(memory_db):
 
     async def scenario():
         harness = _harness("public_signal", lookup)
-        assert await _invoke(harness, lookup.name, "long-page") == full
-        visible = json.loads(harness.results["long-page"].model_output)
+        model = ScriptedModel([
+            [function_call(lookup.name, {}, call_id="long-page")],
+            [assistant_message("Evidence collected")],
+        ])
+        agent = Agent(name="fixture", model=model, tools=ToolManager.bind([lookup]))
+        result = await harness.run(agent, "Check the notice")
+        actual = next(item for item in result.to_input_list() if item.get("type") == "function_call_output")
+        sent = next(item for item in model.calls[1].input if item.get("type") == "function_call_output")
+        assert sent == actual
+        visible = json.loads(actual["output"])
         assert visible["content"] == full[:120] and visible["next_offset"] == 120
         stored = await load_memory("run", "public_signal", visible["result_ref"])
         assert stored["output"] == full
 
     asyncio.run(scenario())
+
+
+def test_committed_first_page_and_memory_read_replay_without_tool_invocation(memory_db, monkeypatch):
+    original = "Unicode 原文 " * 100
+    journal, calls = [], []
+    serializer = RunJSON()
+    replay = None
+
+    @business_tool(domain="web_search")
+    async def lookup(_context: ToolContext):
+        calls.append("lookup")
+        return original
+
+    async def step(_options, execute):
+        if replay is not None:
+            return serializer.deserialize(next(replay))
+        saved = await execute()
+        journal.append(serializer.serialize(saved))
+        return saved
+
+    monkeypatch.setattr(runtime_tools.DBOS, "run_step_async", step)
+
+    async def dispatch():
+        harness = _harness("manager", lookup, coordination=True)
+        first = await _invoke(harness, lookup.name, "original")
+        ref = json.loads(first)["result_ref"]
+        harness.model_turn += 1
+        requested = await _invoke(harness, "get_tool_result", "read", result_ref=ref, offset=120, limit=240)
+        return first, requested, ref
+
+    first, page, ref = asyncio.run(dispatch())
+    saved_first, saved_read = map(serializer.deserialize, journal)
+    assert saved_first["ref"] == saved_read["ref"] == ref
+    assert saved_first["output"] is None and saved_read["output"] == page
+    assert json.loads(page)["content"] == original[120:360]
+    assert asyncio.run(load_memory("run", "manager", ref))["output"] == original
+    replay = iter(journal)
+
+    def unexpected_read(*_args):
+        pytest.fail("Committed memory reads return their saved page")
+
+    monkeypatch.setattr("open_deep_research.tools.memory.load_memory", unexpected_read)
+    assert asyncio.run(dispatch()) == (first, page, ref)
+    assert calls == ["lookup"] and memory_db.writes == [("run", "manager", ref)]
 
 
 def test_original_visibility_requires_own_call_or_accepted_evidence(memory_db):

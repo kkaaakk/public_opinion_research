@@ -1116,9 +1116,9 @@ def test_heimao_and_qichacha_share_tool_ledger_and_saved_originals(
     assert records["over-budget"].status == "failed"
     for key, name in (("heimao", "social-research@2.2.0"), ("qichacha", "enterprise-research@1.0.0")):
         skill = records[key]
-        original = memory["fixture-run", "public_signal", skill.result_ref]["output"] if skill.result_ref else skill.model_output
+        original = memory["fixture-run", "public_signal", skill.result_ref]["output"] if skill.result_ref else skill.completion.result()
         assert 'plugin="' + name + '"' in original
-    assert source_url in records["data"].model_output
+    assert source_url in records["data"].completion.result()
     risk_ref = records["risk"].result_ref
     assert json.loads(memory["fixture-run", "public_signal", risk_ref]["output"])["structured_content"] == risk_data
     visible_risk = next(
@@ -1126,7 +1126,7 @@ def test_heimao_and_qichacha_share_tool_ledger_and_saved_originals(
         for item in history
         if item.get("call_id") == "risk" and item["type"] == "function_call_output"
     )
-    assert visible_risk == records["risk"].model_output
+    assert visible_risk == records["risk"].completion.result()
     assert json.loads(visible_risk)["result_ref"] == risk_ref
     assert fixture.calls == [
         ("apify", actor_name, actor_args),
@@ -1263,8 +1263,8 @@ def test_agent_sees_skill_summary_and_loads_it_through_executor(tmp_path, budget
 
     record = runtime.harness.results["skill"]
     assert record.status == "succeeded"
-    assert "Use the platform guidance" in str(record.model_output)
-    assert "XHS Skill" in str(record.model_output)
+    assert "Use the platform guidance" in str(record.completion.result())
+    assert "XHS Skill" in str(record.completion.result())
     assert result.budget["tool_calls"] == 1
     # load_skill is a read-only tool: it never opens a protected operation receipt.
 
@@ -1294,9 +1294,9 @@ def test_load_skill_rejects_unknown_and_path_names(tmp_path):
     asyncio.run(runtime.run("task"))
 
     assert runtime.harness.results["unknown"].status == "failed"
-    assert "not enabled or authorized" in str(runtime.harness.results["unknown"].model_output)
+    assert "not enabled or authorized" in str(runtime.harness.results["unknown"].completion.result())
     assert runtime.harness.results["traversal"].status == "failed"
-    assert "lowercase" in str(runtime.harness.results["traversal"].model_output)
+    assert "lowercase" in str(runtime.harness.results["traversal"].completion.result())
 
     skills = {"xiaohongshu": load_role_plugins(config, "public_signal", SOCIAL_DOMAINS).skills[0]}
     with pytest.raises(ValueError, match="lowercase"):
@@ -1400,9 +1400,9 @@ def test_agent_runs_apify_actor_chain_through_tool_executor(
     assert runtime.harness.results["skill"].status == "succeeded"
     for call_id in ("run", "items"):
         assert runtime.harness.results[call_id].status == "succeeded"
-    assert "run-1" in str(runtime.harness.results["run"].model_output)
+    assert "run-1" in str(runtime.harness.results["run"].completion.result())
     assert "https://www.xiaohongshu.com/explore/n1" in str(
-        runtime.harness.results["items"].model_output
+        runtime.harness.results["items"].completion.result()
     )
     assert budget_db.usage("fixture-run")["tool_calls"] == 3
     assert [row["status"] for row in budget_db.receipts("tool_calls")] == ["returned"] * 3
@@ -1436,7 +1436,7 @@ def test_failed_actor_is_reported_as_tool_failure(tmp_path):
 
     record = runtime.harness.results["run"]
     assert record.status == "failed"
-    assert "synthetic actor failure" in str(record.model_output)
+    assert "synthetic actor failure" in str(record.completion.result())
 
 
 # 验证空数据集只返回空结果，不会制造帖子或 URL。
@@ -1467,8 +1467,8 @@ def test_empty_dataset_returns_no_synthetic_evidence(tmp_path):
 
     record = runtime.harness.results["empty"]
     assert record.status == "succeeded"
-    assert "ds-empty" in str(record.model_output)
-    assert "http" not in str(record.model_output).lower()
+    assert "ds-empty" in str(record.completion.result())
+    assert "http" not in str(record.completion.result()).lower()
 
 
 # 验证插件声明的 MCP 工具经现有 ToolExecutor 执行并计入预算。
@@ -1494,7 +1494,7 @@ def test_plugin_mcp_tool_runs_through_existing_tool_executor(tmp_path, budget_db
 
     record = runtime.harness.results["mcp"]
     assert record.status == "succeeded"
-    assert "plugin-echo:brand" in str(record.model_output)
+    assert "plugin-echo:brand" in str(record.completion.result())
     assert result.budget["tool_calls"] == 1
 
 
@@ -1557,8 +1557,8 @@ def test_global_and_plugin_mcp_servers_load_once_and_execute(tmp_path, monkeypat
     runtime = _runtime("public_signal", tools=tools, model=model, budget_db=budget_db)
     result = asyncio.run(runtime.run("task"))
 
-    assert "global-echo:g" in str(runtime.harness.results["global"].model_output)
-    assert "plugin-echo:p" in str(runtime.harness.results["plugin"].model_output)
+    assert "global-echo:g" in str(runtime.harness.results["global"].completion.result())
+    assert "plugin-echo:p" in str(runtime.harness.results["plugin"].completion.result())
     assert result.budget["tool_calls"] == 2
 
 

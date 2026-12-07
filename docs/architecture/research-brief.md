@@ -162,8 +162,9 @@ derived from native phase and plan events; research records `brief_locked` and c
 `research_assignment` injects this same Markdown and version as user
 task data, once in each role's initial SDK input. Fixed AgentSpec/System instructions
 and tool admission remain unchanged. SDK history compaction keeps the pre-response
-input head verbatim; it compacts response/tool units, not that initial assignment.
-Tool context is refreshed separately by the Harness. Follow-up Producers receive
+input head verbatim and replaces complete old response/tool units with structured
+research progress. ToolExecutor prepares tool pages before they reach SDK history.
+Follow-up Producers receive
 the original Brief plus their scoped Gap tasks. Evidence, Finding and source
 ownership are unchanged. A provider context rejection during research fails the
 invocation through the existing recovery boundary.
