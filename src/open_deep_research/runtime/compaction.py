@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from open_deep_research.llm.generation import generate_structured
 from open_deep_research.web.run_data import dumps
@@ -11,11 +11,18 @@ from open_deep_research.web.run_data import dumps
 NonemptyText = Annotated[str, Field(min_length=1)]
 
 
+class EvidenceReference(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    ref: NonemptyText
+    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
 class Finding(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
 
     content: NonemptyText
-    evidence_refs: list[str]
+    evidence_refs: list[EvidenceReference]
 
 
 class ResearchProgress(BaseModel):
@@ -41,9 +48,16 @@ async def summarize_history(
         "Update the research progress for the original task using the prior progress and "
         "newly covered history as research records. Retain concise, relevant findings. "
         "Merge duplicates and correct findings superseded by later evidence. "
-        "Distinguish confirmed facts from analysis in each finding. Use evidence_refs "
-        "for the exact existing references that support it. Report unsupported questions "
-        "as evidence gaps. Record completed work to avoid repeating it. "
+        "Distinguish confirmed facts from analysis in each finding. Each evidence_refs "
+        "entry pairs a ref with a description. Copy the exact original result ID from "
+        "the history or prior progress into ref. Never invent or alter an ID. Briefly and "
+        "objectively describe what the tool returned and how it supports this finding. "
+        "Avoid restating the finding and omit empty or irrelevant results. When merging "
+        "progress, keep each retained ID with its description and the finding it supports. "
+        "Update descriptions when new source details or a revised finding change that support. "
+        "If prior progress has a bare ID and the history lacks details of its support, "
+        "keep the ID in evidence_gaps for follow-up. Report unsupported questions as "
+        "evidence gaps. Record completed work to avoid repeating it. "
         "Suggest possible next steps as guidance for the Agent's own decisions. "
         "Preserve key dates, figures and conflicting evidence when they matter to the task.\n\n"
         f"Original task:\n{task_context}\n\n"

@@ -6,9 +6,10 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
-from agents import Agent
-from agents.testing import ScriptedModel, assistant_message, function_call
+from agents import Agent, Usage
+from agents.testing import ModelStep, ScriptedModel, assistant_message, function_call
 from agents.tool_context import ToolContext
+from sdk_model_support import install_inference
 from sqlalchemy.exc import SQLAlchemyError
 
 from open_deep_research.configuration import Configuration
@@ -31,7 +32,7 @@ from open_deep_research.tools.memory import (
     get_research_result,
     get_tool_result,
 )
-from open_deep_research.web.run_data import RunJSON
+from open_deep_research.web.run_data import RunJSON, dumps
 from open_deep_research.workflow.execution import ExecutionControlError
 
 
@@ -169,6 +170,94 @@ def test_sdk_native_history_keeps_the_page_and_memory_keeps_the_original(memory_
         assert stored["output"] == full
 
     asyncio.run(scenario())
+
+
+def test_sdk_rolling_progress_keeps_evidence_linked_and_the_original_readable(memory_db, monkeypatch):
+    notice = "The signed county notice schedules weekday pilot service from April 3.\n" + "原文附录 " * 200
+    sources = {
+        "notice": notice,
+        "roster": "The staffing roster assigns 12 drivers to the weekday pilot.",
+        "no_matches": [],
+        "faq": "The agency FAQ lists office hours.",
+    }
+
+    @business_tool(domain="web_search")
+    async def lookup(_context: ToolContext, source: str):
+        return sources[source]
+
+    harness = _harness("public_signal", lookup)
+    harness.config.context_capacity_tokens = 4000
+    harness.config.memory.recent_model_turns = 1
+    prompts = []
+    summaries = []
+
+    def summarize(request):
+        prompts.append(request.prompt)
+        merged = bool(summaries)
+        findings = [{
+            "content": "Weekday pilot service is scheduled from April 3." if merged else "The pilot is scheduled from April 3.",
+            "evidence_refs": [{
+                "ref": harness.results["notice"].result_ref,
+                "description": (
+                    "Signed county notice specifies both the start date and the weekday schedule."
+                    if merged else "The signed county notice gives the pilot's start date."
+                ),
+            }],
+        }]
+        if merged:
+            findings.append({
+                "content": "The pilot has 12 drivers assigned.",
+                "evidence_refs": [{
+                    "ref": harness.results["roster"].result_ref,
+                    "description": "Operator staffing roster gives the driver allocation for the pilot.",
+                }],
+            })
+        progress = {"findings": findings, "completed_tasks": [], "evidence_gaps": [], "next_steps": []}
+        summaries.append(progress)
+        return progress
+
+    def read_notice(call):
+        progress = json.loads(call.input[1]["content"].splitlines()[1])
+        reference = progress["findings"][0]["evidence_refs"][0]["ref"]
+        return ModelStep(
+            output=[function_call("get_tool_result", {"result_ref": reference, "offset": 120}, call_id="read-notice")],
+            usage=Usage(input_tokens=100),
+        )
+
+    install_inference(monkeypatch, summarize)
+    model = ScriptedModel([
+        [function_call(lookup.name, {"source": "notice"}, call_id="notice")],
+        [
+            function_call(lookup.name, {"source": "roster"}, call_id="roster"),
+            function_call(lookup.name, {"source": "no_matches"}, call_id="no-matches"),
+        ],
+        [function_call(lookup.name, {"source": "faq"}, call_id="faq")],
+        ModelStep.respond(read_notice),
+        [assistant_message("Checked the pilot notice and staffing roster.")],
+    ], default_usage=Usage(input_tokens=3600))
+    agent = Agent(name="fixture", model=model, tools=ToolManager.bind([lookup, get_tool_result]))
+    result = asyncio.run(harness.run(agent, "Check the pilot schedule and staffing"))
+
+    first, merged = summaries
+    assert dumps(first) in prompts[1]
+    first_ref = first["findings"][0]["evidence_refs"][0]
+    notice_ref = merged["findings"][0]["evidence_refs"][0]
+    assert notice_ref["ref"] == first_ref["ref"]
+    assert notice_ref["description"] != first_ref["description"]
+    for call, summary in zip(model.calls[2:4], summaries, strict=True):
+        assert call.input[1]["content"] == f"<Research Progress>\n{dumps(summary)}\n</Research Progress>"
+    assert [
+        item["call_id"] for item in model.calls[3].input if item.get("type") == "function_call_output"
+    ] == ["faq"]
+    outputs = {
+        item["call_id"]: json.loads(item["output"])
+        for item in result.to_input_list() if item.get("type") == "function_call_output"
+    }
+    assert outputs["notice"]["result_ref"] == notice_ref["ref"] == outputs["read-notice"]["result_ref"]
+    assert merged["findings"][1]["evidence_refs"][0]["ref"] == outputs["roster"]["result_ref"]
+    assert outputs["notice"]["next_offset"] == outputs["read-notice"]["offset"] == 120
+    assert outputs["notice"]["content"] + outputs["read-notice"]["content"] == notice
+    assert outputs["read-notice"]["next_offset"] is None
 
 
 def test_committed_first_page_and_memory_read_replay_without_tool_invocation(memory_db, monkeypatch):
