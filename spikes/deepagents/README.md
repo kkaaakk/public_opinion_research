@@ -163,8 +163,11 @@ fixture Skill 包含 `SKILL.md` 与 `references/escalation-matrix.md`。
   模型 profile 有 `max_input_tokens` 时使用 85% 触发、保留 10%；没有 profile 时回退为
   170,000 tokens 触发、保留 6 条消息。
 - 本轮显式配置 `trigger=("messages", 5)`、`keep=("messages", 2)`，避免真实长上下文成本。
-- 被压缩的旧消息会先追加写入 backend 的 `/conversation_history/{session_id}.md`；摘要消息
-  包含该路径。`state["messages"]` 保留原始消息，摘要只改变发送给模型的有效输入。
+- 触发判断使用 `count_tokens_approximately` 统计 system + messages + tool schemas；模型返回的
+  `usage_metadata` 用于记录每次调用的实际 token 消耗（见结果 JSON 的 `usage`）。
+- 被压缩的旧消息会先追加写入 backend 的 `/conversation_history/{session_id}.md`；历史文件按
+  XML 序列化消息，保留 tool call 与 tool result 的 id 关联。摘要消息包含该路径。
+  `state["messages"]` 保留原始消息，摘要只改变发送给模型的有效输入。
 - 本轮同时观察到：摘要文本保留了早期证据 ID（摘要保留）、历史文件保留完整原文（原文仍存在）、
   模型实际 `read_file` 历史文件并引用（成功回查）。三者是不同事实，不能互相替代。
 - 由于对话继续，本轮出现了第二次压缩，历史文件追加了第二个 `## Summarized at` 段；同一
