@@ -1,6 +1,7 @@
 """Execution fencing and idempotent status of tool receipts."""
 
 import asyncio
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -11,7 +12,6 @@ from test_tool_budget import _executor
 
 from open_deep_research.budget import BudgetManager
 from open_deep_research.configuration import Configuration
-from open_deep_research.runtime import tool_executor
 from open_deep_research.tools import business_tool
 from open_deep_research.workflow import execution
 
@@ -89,14 +89,32 @@ def test_a_settlement_write_failure_never_masks_the_tool(monkeypatch, caplog):
 
 
 def test_cancellation_after_tool_completion_propagates_after_ledger_write(monkeypatch):
-    finished = []
-    monkeypatch.setattr(BudgetManager, "settle_tool", lambda *args: finished.append(args) or True)
-
-    async def owned(write, *args):
-        return write(*args), asyncio.CancelledError()
-
-    monkeypatch.setattr(tool_executor, "owned_io", owned)
     executor, _ = _executor(lookup)
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(executor._settle_call("run", "physical-id", "succeeded"))
-    assert finished == [("run", "physical-id", "returned")]
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        writing = asyncio.Event()
+        release_write = threading.Event()
+        finished = []
+
+        def settle(*args):
+            loop.call_soon_threadsafe(writing.set)
+            assert release_write.wait(timeout=5)
+            finished.append(args)
+            return True
+
+        monkeypatch.setattr(BudgetManager, "settle_tool", settle)
+        settling = asyncio.create_task(executor._settle_call("run", "physical-id", "succeeded"))
+        try:
+            await asyncio.wait_for(writing.wait(), timeout=5)
+            settling.cancel()
+            await asyncio.sleep(0)
+            assert not settling.done() and not finished
+        finally:
+            release_write.set()
+
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(settling, timeout=5)
+        assert finished == [("run", "physical-id", "returned")]
+
+    asyncio.run(scenario())

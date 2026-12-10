@@ -566,8 +566,8 @@ def test_native_manual_edits_create_new_versions_and_only_one_approval_enters_ma
     _, models, _, _ = domain_facts
     entering = []
 
-    async def start_manager(run_id, state, config):
-        entering.append(state.brief)
+    async def start_manager(run_id, brief, config):
+        entering.append(brief)
         raise RuntimeError("Reached the Manager gate")
 
     monkeypatch.setattr(manager, "run_manager", start_manager)

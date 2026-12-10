@@ -736,10 +736,9 @@ def test_apify_calls_again_on_reentry_and_keeps_structured_status(
     for index, output in enumerate((first, second), start=1):
         expected = {
             "runId": f"run-{index}",
-            "status": actor_status,
-            "defaultDatasetId": f"ds-{index}",
+            "actorStatus": actor_status,
+            "datasetId": f"ds-{index}",
         }
-        assert output["structured_content"] == expected
-        assert json.loads(output["content"][0]["text"]) == expected
+        assert output == expected
     assert [status for _, status in outcomes] == ["returned", "returned"]
     assert len({call_id for call_id, _ in outcomes}) == 2
