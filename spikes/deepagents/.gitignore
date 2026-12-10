@@ -1,0 +1,9 @@
+# Spike-local environment and raw run artifacts
+.venv/
+.env
+__pycache__/
+*.pyc
+
+# Raw logs and transcript dumps; sanitized evidence is kept in results/
+results/**/raw/
+*.log
