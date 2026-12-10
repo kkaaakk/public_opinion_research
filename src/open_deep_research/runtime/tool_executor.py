@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from agents import FunctionTool
@@ -307,7 +308,8 @@ class ToolExecutor:
             else:
                 output = await invoked
             if internal:
-                record.result_ref = output.get("result_ref") or output.get("result_id")
+                if isinstance(output, Mapping):
+                    record.result_ref = output.get("result_ref") or output.get("result_id")
                 output = tool_result_text(output)
             else:
                 if isinstance(output, ResearchResult):

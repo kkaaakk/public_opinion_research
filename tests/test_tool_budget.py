@@ -154,4 +154,4 @@ def test_manager_tool_replay_bills_only_new_physical_child_calls(
     assert len(requests) == budget_db.usage()["model_calls"] == 2
     assert budget_db.usage()["tool_calls"] == 0
     assert not budget_db.receipts("tool_calls")
-    assert saved["tool_call_id"] == "same-sdk-call" and "budget" not in saved
+    assert saved["call_id"] == "same-sdk-call" and "budget" not in saved

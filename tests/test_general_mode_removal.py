@@ -13,6 +13,7 @@ Covers:
 import pytest
 
 from open_deep_research.configuration import Configuration
+from open_deep_research.public_opinion_agents.registry import PUBLIC_OPINION_AGENT_SPECS
 from open_deep_research.state import (
     ManagerResult,
     ResearchQuestion,
@@ -51,11 +52,8 @@ class TestUniqueMode:
 
     # 验证业务角色类型不包含旧通用研究角色。
     def test_general_research_not_in_business_agent_role(self):
-        """ResearchRole no longer contains general_research."""
-        from open_deep_research.state import ResearchRole
-
-        # Literal type — extract allowed values
-        allowed = set(ResearchRole.__args__)
+        """The runtime registry only exposes the two research agents."""
+        allowed = set(PUBLIC_OPINION_AGENT_SPECS)
         assert "general_research" not in allowed
         assert "public_signal" in allowed
         assert allowed == {"public_signal", "internal_knowledge"}
