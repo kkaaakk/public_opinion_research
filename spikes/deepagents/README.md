@@ -99,9 +99,12 @@ LangChain/LangGraph 之上的 Harness 组合层。
 - 子 Agent 上下文隔离：子 Agent 的模型输入只有自己的 system prompt + 委派说明；父 Agent 的
   私有标记未出现。
 - 可独立配置：instructions、tools、model 均按子 Agent 声明生效；`ls_model_name` 分别为
-  `deepseek-flash` 与 `deepseek-chat`。
+  `deepseek-flash` 与 `deepseek-chat`。默认 `general-purpose` 子 Agent 由源码自动加入
+  （本轮未单独调用）。
 - 并行：两个 `task` 的 start/end 区间重叠；子 Agent 内部工具是否重叠受模型时延影响，不作为
   并行委派的唯一判据。
+- 动态委派 ≠ 动态创建：运行期可以按名称选择已声明的子 Agent；但新增子 Agent 定义需要重建图，
+  不是运行期能力。
 - 限制：必须由模型在同一消息中发出多个 `task` 才并行；单轮单调用仍是串行。子 Agent 是
   stateless/isolated 的，父 Agent 只能看到最终文本，看不到中间过程。
 
@@ -139,8 +142,10 @@ fixture Skill 包含 `SKILL.md` 与 `references/escalation-matrix.md`。
   `ESCALATION-CODE-OWL-42` 与“等级 3”。
 - 主 Agent 配置 `skills=["/skills/"]` 时可见该 Skill；子 Agent 未配置 skills 时不可见；
   子 Agent 自己声明 `skills=["/skills/"]` 时，父 Agent 不可见、子 Agent 可见。
-- Skills 通过 backend API 扫描和下载，不直接读宿主机磁盘；使用 `StateBackend` 时必须通过
-  `invoke({"files": ...})` + `create_file_data()` 预置文件。
+- Skills 通过 backend API 扫描和下载，不直接读宿主机磁盘；多个 source 按顺序加载，同名
+  Skill 后者覆盖前者，结果缓存在 `skills_metadata`。使用 `StateBackend` 时必须通过
+  `invoke({"files": ...})` + `create_file_data()` 预置文件。初始系统提示包含 name、
+  description、SKILL.md 路径及可选的 license/compatibility/allowed-tools 注记。
 - 限制：Skill 正文不会自动注入；是否读取取决于模型决策。Skills 每个 thread 只加载一次，
   修改后需将 `skills_metadata` 置为 `None` 才会重新加载。
 
