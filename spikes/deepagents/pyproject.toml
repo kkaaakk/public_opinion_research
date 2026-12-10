@@ -1,7 +1,7 @@
 [project]
 name = "por-deepagents-spike"
 version = "0.1.0"
-description = "POR Spike 01: Deep Agents native harness verification"
+description = "POR Spike 01-02: Deep Agents native harness and durable execution verification"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 dependencies = [
@@ -11,6 +11,8 @@ dependencies = [
     "langgraph==1.3.1",
     "langchain-openai==1.8.8",
     "python-dotenv>=1.0,<2",
+    "langgraph-checkpoint-postgres==3.2.1",
+    "psycopg[binary]>=3.2",
 ]
 
 [tool.uv]

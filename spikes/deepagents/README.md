@@ -1,17 +1,22 @@
-# POR Spike 01 — Deep Agents 原生 Harness 验证
+# POR Spikes 01–02 — Deep Agents、持久化执行与运行治理
 
 本目录是 Public Opinion Research（POR）技术 Spike 的独立实验工程。目标是验证 Deep Agents
-原生 Harness 的能力边界，为后续架构决策提供实际证据，而不是建设新版生产工程。
+原生 Harness、LangGraph 持久化执行和运行治理的能力边界，为后续架构决策提供实际证据，
+而不是建设新版生产工程。
 
-- 分支：`codex/spike-01-native-harness`
+- Spike 01 分支：`codex/spike-01-native-harness`
+- Spike 02 分支：`codex/spike-02-runtime-governance`
 - Python：3.11.9
-- 模型：`deepseek-flash`（OpenAI 兼容接口，`https://api.deepseek.com`）；实验 A 的
-  `sentiment-analyst` 使用 `deepseek-chat` 以验证子 Agent 独立模型配置
+- 模型：`deepseek-flash`（OpenAI 兼容接口，`https://api.deepseek.com`）；Spike 01 实验 A 的
+  `sentiment-analyst` 使用 `deepseek-chat` 以验证子 Agent 独立模型配置；Spike 02 仅实验 A
+  使用真实模型，其余使用确定性模拟模型
 - 锁定依赖：`deepagents==0.7.48`、`langchain==1.5.3`、`langchain-core==1.9.3`、
-  `langgraph==1.3.1`、`langchain-openai==1.8.8`（完整锁定见 `uv.lock`）
+  `langgraph==1.3.1`、`langchain-openai==1.8.8`；Spike 02 新增
+  `langgraph-checkpoint-postgres==3.2.1`、`psycopg[binary]>=3.2`（完整锁定见 `uv.lock`）
 
-本工程不修改 `src/`、生产配置或根依赖，不依赖旧 POR 运行时实现，也不接入 Tavily、Apify、
-Milvus 或 PostgreSQL。
+本工程不修改 `src/`、生产配置或根依赖，不依赖旧 POR 运行时实现，也不接入 Tavily、Apify
+或 Milvus。Spike 01 不接入 PostgreSQL；Spike 02 使用独立实验数据库
+`por_spike02`（容器 `por-spike02-postgres`，端口 `55432`），不触碰生产数据库。
 
 ## 快速开始
 
@@ -23,6 +28,19 @@ uv run python 01_native_harness/subagents.py
 uv run python 01_native_harness/workspace.py
 uv run python 01_native_harness/skills.py
 uv run python 01_native_harness/context_management.py
+```
+
+Spike 02 需要先启动独立 PostgreSQL（见 `02_durable_execution/README.md`），然后：
+
+```powershell
+uv run python 02_durable_execution/a_checkpoint_basics.py
+uv run python 02_durable_execution/a_durability_delay.py
+uv run python 02_durable_execution/b_fault_recovery.py
+uv run python 02_durable_execution/c_workspace_persistence.py
+uv run python 02_durable_execution/d1_budget.py
+uv run python 02_durable_execution/d2_cancel_retry.py
+uv run python 02_durable_execution/d3_observability.py
+uv run python 02_durable_execution/d4_hitl_permissions.py
 ```
 
 `common/config.py` 先加载仓库根 `.env`，再加载本目录 `.env`（不覆盖已有值）。真实 Key 不会
@@ -38,7 +56,12 @@ spikes/deepagents/
 ├── .env.example
 ├── common/
 │   ├── config.py          # DeepSeek 模型构造、版本记录
-│   └── recording.py       # astream_events 证据记录、状态摘要、结果落盘
+│   ├── recording.py       # astream_events 证据记录、状态摘要、结果落盘
+│   ├── ledger.py          # Spike 02 跨进程 SQLite 执行账本
+│   ├── scripted_model.py  # Spike 02 确定性脚本模型
+│   ├── pg.py              # Spike 02 PostgreSQL saver/检查工具
+│   ├── faults.py          # Spike 02 真实进程终止注入
+│   └── evidence.py        # Spike 02 脱敏证据落盘
 ├── fixtures/
 │   └── skills/public-opinion-triage/
 │       ├── SKILL.md
@@ -49,14 +72,35 @@ spikes/deepagents/
 │   ├── workspace.py
 │   ├── skills.py
 │   └── context_management.py
-└── results/01_native_harness/
-    ├── subagents.json
-    ├── workspace.json
-    ├── skills.json
-    └── context_management.json
+├── 02_durable_execution/
+│   ├── README.md
+│   ├── a_checkpoint_basics.py
+│   ├── a_durability_delay.py
+│   ├── b_child.py
+│   ├── b_fault_recovery.py
+│   ├── c_workspace_persistence.py
+│   ├── d1_budget.py
+│   ├── d2_cancel_retry.py
+│   ├── d3_observability.py
+│   └── d4_hitl_permissions.py
+├── results/01_native_harness/
+│   ├── subagents.json
+│   ├── workspace.json
+│   ├── skills.json
+│   └── context_management.json
+└── results/02_durable_execution/
+    ├── a_checkpoint.json
+    ├── a_durability_delay.json
+    ├── b_fault_recovery.json
+    ├── c_workspace.json
+    ├── d1_budget.json
+    ├── d2_cancel_retry.json
+    ├── d3_observability.json
+    └── d4_hitl_permissions.json
 ```
 
-本轮不创建 `02_durable_execution/` 或 `03_por_integration/`，避免为尚未开展的实验预写实现。
+Spike 02 只新增实验与 `common/` 辅助模块，不创建 `03_por_integration/`，避免为尚未开展的
+实验预写实现。
 
 ## 原生 Harness 的实际构成
 
@@ -181,7 +225,124 @@ fixture Skill 包含 `SKILL.md` 与 `references/escalation-matrix.md`。
   为 `None`，默认走 170k / 6 条消息的回退，而不是 85%。POR 需要显式配置阈值，并评估摘要
   对证据引用的保留质量。
 
-## 原生能力矩阵
+## Spike 02 — 持久化执行与运行治理
+
+Spike 02 使用独立 PostgreSQL 17.6 实验库（`por_spike02`，容器
+`por-spike02-postgres`，端口 `55432`）和 `AsyncPostgresSaver`。除实验 A 的真实模型阶段外，其余实验使用确定性脚本模型
+和外部 SQLite 账本；故障注入通过 `taskkill /T /F` 真实终止子进程，不用 Python 异常代替。
+详细运行方式见 [02_durable_execution/README.md](02_durable_execution/README.md)。
+
+### A. Checkpoint 范围与恢复粒度
+
+真实模型线程 3 次调用、9,056 tokens；初始进程退出后，新进程用同一 `thread_id` 追加一轮，
+模型输入包含上一进程的工具结果并引用 `CHECKPOINT-A7F3`。新 thread 的 `aget_tuple` 为
+`None`。`usage_metadata` 随消息持久化（含 cache_read），`files` 与工具调用/结果也可读。
+
+实际表为 `checkpoints`（checkpoint JSONB + metadata）、`checkpoint_blobs`（大值 BYTEA）、
+`checkpoint_writes`（task 级中间写入）和 `checkpoint_migrations`。锁定版本的 `messages`/
+`files` 使用 DeltaChannel：最新 checkpoint 的 `channel_values` 可能只有
+`__pregel_tasks`，消息正文在 `checkpoint_writes`/delta snapshot 中，必须通过
+`graph.aget_state()` 还原，不能直接读 JSONB 当作完整消息。
+
+Durability 实测（工具入口终止）：`sync`/`async` 各保留 4 个 checkpoint，恢复后模型决策
+复用、工具重执行 1 次；`exit` 为 0 个 checkpoint，恢复报
+`EmptyInputError: Received no input for __start__`。把每次 checkpoint 写入人为延迟 2 秒后，
+`sync` 在工具入口前已有 4 个 checkpoint，`async` 为 0 且无法恢复——`async` 只调度写入，
+不保证进程死亡前落盘。
+
+### B. 故障恢复矩阵
+
+“重复”指对已提交工作的重复尝试；恢复过程仍可能有新的最终答案模型调用。
+
+| 中断场景 | 恢复粒度 | 重复模型调用 | 重复工具调用 | 状态一致性 | 结论 |
+|---|---|---|---|---|---|
+| 模型结果已持久化后终止 | 模型节点已提交，工具未开始 | 0 | 1 次 | 一致，最终含证据 | 模型结果复用；工具必须重跑 |
+| 工具执行中终止 | 工具节点未提交 | 0 | attempt 2 次、完成 1 次 | 一致；外部副作用有重复窗口 | 无工具级 exactly-once |
+| 并行工具部分完成 | 已完成工具 pending write 复用 | 0 | 完成项 0、未完成项 +1 | 一致；两个证据都进入最终答案 | 并行任务按 task 独立提交 |
+| Subagent 执行中终止 | 子图 checkpoint 存在（`tools:<task_uuid>`，`next=["tools"]`） | worker +1 | 子工具 +1 | 一致；最终含证据 | 父 `task` 重新委派，不从子图内部继续 |
+| 并行 Subagent 部分完成 | 已完成子任务在父层 pending write 复用 | fast 0、slow +1 | fast 0、slow +1 | 一致；两个证据都进入最终答案 | 完成项复用，未完成项重新委派 |
+| Workspace 写入后终止 | 文件写入已提交 | 0 | 后续工具 +1 | 文件仍在，恢复后可读 | `files` 随 checkpoint 持久化 |
+
+Subagent 的 namespace 实测为 `tools:<task_id>`，子图确实保存了消息和 `next`；但
+`SubAgentMiddleware` 恢复时用新的 `HumanMessage` 重新调用子图，因此实际是重新委派。恢复
+必须由应用显式发起（同 thread 的 `ainvoke(None)` 或重新提交输入），本地库没有异常任务扫描、
+租约或自动重启。
+
+### C. Workspace 与存储
+
+StateBackend 的文件在 `files` 通道，跨进程可从 PostgreSQL 读取。初始 run 生成 34,862 字符
+offload、6,569 字符历史文件、2,031/25,056 字符报告和 100,000 字符大文件；15 个
+checkpoint、13 个 blob、39 个 write，blob payload 129,736 bytes、write payload 435,944
+bytes；恢复后为 22/17/58、131,316/572,525 bytes。大文件主要放大 blob/write，checkpoint
+JSON 只增约 9.5KB，且没有自动 GC。
+
+上下文压缩实测模型输入消息数为 2、4、6、8 → 摘要后 6 → 再次摘要后 5；`state["messages"]`
+保留原始消息，历史文件保留模型可见消息原文。大工具结果的历史归档是 stub，完整 payload
+仍在 `/large_tool_results/`；两处都需要保留。FilesystemBackend 对照显示文件写入真实目录、
+新进程可读，但不进入 `files` 状态。StoreBackend 本轮只读源码，未实测。
+
+### D. 运行治理能力矩阵
+
+统一分类：原生支持 / 配置支持 / 需要轻量扩展 / 需要应用层实现 / 尚未验证。
+
+| 能力 | 原生机制 | 实际验证结果 | 限制 | 后续建议 |
+|---|---|---|---|---|
+| 模型调用次数限制 | `ModelCallLimitMiddleware` | 原生支持；thread_limit=2 生效并跨进程保留 | run_limit 用 UntrackedValue，不跨 run；只管次数 | 直接使用；业务 Run 级预算另行记录 |
+| 工具调用次数限制 | `ToolCallLimitMiddleware` | 原生支持；并行两个请求只放行 1 个 | 计数键 `__all__`；重试尝试不计入 | 直接使用；与业务配额解耦 |
+| Token 预算 | 无原生中间件 | 仅能取 `usage_metadata` | 无预算/估算/超支拦截 | 应用层 BudgetManager |
+| 父子预算共享 | 每图独立 state | 父 1 次、子 2 次，互不占用 | 非共享池 | 应用层汇总子 Agent Usage |
+| 摘要调用统计 | 摘要模型直接调用 | ledger 3 次模型调用，graph 计数只到 2 | 绕过 ModelCallLimit | 应用层单独计费 |
+| 取消传播 | asyncio cancellation | 异步工具收到 `CancelledError`；checkpoint 可恢复 | 同步阻塞工具不停止 | 工具用可取消异步实现 |
+| 工具超时 | 无原生字段 | `asyncio.wait_for` 包装 + ToolRetry 可用 | 属应用层扩展 | 统一工具执行器实现 |
+| 模型超时/重试 | `ChatOpenAI(timeout,max_retries)`、`ModelRetryMiddleware` | 配置存在；模拟异常重试 3 次 | 传输层超时未对真实慢端点实测 | 配置 + 中间件 |
+| 工具重试 | `ToolRetryMiddleware` | 3 次实际尝试后成功 | 进程内，不是 exactly-once | 用于瞬时错误；外部副作用需幂等 |
+| HITL 审批/拒绝 | `HumanInTheLoopMiddleware` + interrupt | 跨进程 approve 执行 1 次；reject 不执行 | 本地库无审批 UI/任务状态 | 应用层审批入口 + Run 状态 |
+| 文件权限 deny | `FilesystemPermission` | `/secrets/**` 写入被拒绝 | 只覆盖文件工具层 | 敏感路径统一配置 |
+| 文件权限 interrupt | `FilesystemPermission(mode="interrupt")` | 读私有路径暂停，批准后可读、拒绝不可读 | 依赖 HITL | 用于敏感读 |
+| 执行事件 | `astream_events` | 身份、Usage、工具耗时、task、文件事件可获取 | 摘要/中断无专用事件 | 应用侧脱敏 collector |
+| Subagent 内部恢复 | 子图 checkpoint + `task` | namespace 存在，但父层重新委派 | 未从子图 `next` 继续 | 需要时自定义 CompiledSubAgent |
+| 自动异常恢复 | 无 | 必须显式 `ainvoke(None)` 或重提输入 | 本地库无 supervisor | 轻量应用层扫描/重入 |
+
+### DBOS 保留判断
+
+| 能力 | LangGraph 原生支持 | 应用层是否需要补充 | 是否有必要引入额外框架 |
+|---|---|---|---|
+| Agent 状态持久化 | 是（PostgreSQL checkpointer） | 否 | 否 |
+| 进程级故障恢复 | 部分（checkpoint + 显式重入） | 是（状态扫描/重入） | 视自动恢复需求 |
+| Subagent 恢复 | checkpoint 有，内部续跑无 | 是（重委派策略/结果复用） | 否 |
+| 人工中断与继续 | 是（interrupt/Command） | 是（审批入口、Run 状态） | 否 |
+| 后台任务调度 | 本地库无 | 是 | 可用 Agent Server/平台；DBOS 待评估 |
+| 异常任务自动恢复 | 无 | 是 | 先轻量 supervisor；不足再评估 DBOS |
+| 取消与超时 | 取消原生；工具超时需扩展 | 是（统一工具执行器） | 否 |
+| 执行事件获取 | 是（`astream_events`） | 是（collector/脱敏） | 否 |
+
+结论：本轮没有发现必须保留 DBOS 的阻塞性理由。LangGraph 已覆盖状态、HITL、取消和重试；
+缺少的是后台调度、异常任务发现/自动重启、运行状态与租约。先用简单的应用层 Run 状态 +
+扫描/重入即可；如果后续要求跨进程调度、租约、定时任务或外部副作用的强一致恢复，再对
+DBOS 或其他方案做独立 Spike，不在本轮集成。
+
+### 七个问题的回答
+
+1. **LangGraph 的实际恢复粒度是什么？** 超步/节点级 checkpoint，不是工具内部。模型节点
+   已提交的结果可复用；未提交的工具/子图任务会重跑；并行任务的已完成 write 可按 task 复用。
+2. **Deep Agents 子 Agent 能否从内部执行状态恢复？** 子图 checkpoint 和 namespace 存在，
+   但父 `task` 会用新输入重新委派，实测 worker 模型和工具各重复一次；不能依赖内部续跑。
+3. **StateBackend 是否适合作为 MVP Workspace？** 适合小文件、thread 级工作区；大文件和
+   历史会放大 checkpoint 存储且无自动 GC。MVP 可保留小产物，大原文/归档放对象存储或
+   StoreBackend，State 只留清单和引用。
+4. **哪些旧版运行治理模块可以直接删除或替代？** Agent 状态/会话 checkpoint、HITL 审批
+   骨架、工具结果截断/历史压缩、调用次数限流、模型/工具瞬时重试、执行事件采集可由
+   LangGraph/Deep Agents 原生或中间件替代。Run 生命周期/业务状态机、Token 预算与物理回执、
+   权限/证据授权、取消意图与重试授权、外部副作用幂等仍需保留或自研。
+5. **哪些能力仍然必须自行实现？** Run 状态与自动恢复 supervisor、Token 预算/计费对账、
+   业务审批与权限治理、工具幂等/副作用策略、多租户 Workspace 保留策略、交付与审计。
+6. **是否存在必须保留 DBOS 的理由？** 本轮没有。只有出现后台调度、自动异常恢复、租约、
+   定时任务或强一致外部副作用等明确需求时，才需要独立验证 DBOS。
+7. **Spike 03 需要进一步验证什么？** 真实长上下文下的摘要质量与证据保留、Token 预算与
+   Run 级对账、子 Agent 内部续跑/自定义 CompiledSubAgent、Workspace 保留与 GC、
+   AsyncSubAgent/QuickJS、部署级后台任务与自动恢复、DBOS 对照（仅在需求明确时）。
+
+## Spike 01 原生能力矩阵
 
 | 能力 | 原生实现机制 | 实验结果 | 已知限制 | POR 后续处理建议 |
 |---|---|---|---|---|
@@ -196,7 +357,7 @@ fixture Skill 包含 `SKILL.md` 与 `references/escalation-matrix.md`。
 | 历史上下文压缩 | `SummarizationMiddleware` 按 token/message/fraction 触发，保留窗口，摘要 + 历史落盘 | 配置支持；实测 message 触发、摘要和历史落盘 | DeepSeek profile 为 `None` → 170k/6 条回退；摘要额外模型调用；可能重复压缩；摘要不保证保留证据 ID | 显式配置 trigger/keep；关键事实写入 Skill/提示或结构化摘要；纳入评测 |
 | 压缩后原文回查 | 历史写入 `/conversation_history/{session}.md`；摘要消息带路径；`read_file` 可读 | 原生支持；实测回查并引用早期证据 | 仅 backend 可写可读时；`StateBackend` 仅线程内；历史文件会增长 | 生产落 Store/对象存储；建立证据回查提示与审计记录 |
 
-## 五条技术结论
+## Spike 01 五条技术结论
 
 1. **原生 Harness 的核心组件**是 `create_deep_agent` 的 middleware 栈、Backend 协议、
    `task` 子 Agent、Skills、工具结果外部化、历史压缩，以及 LangGraph 的 State/checkpointer。
@@ -211,7 +372,8 @@ fixture Skill 包含 `SKILL.md` 与 `references/escalation-matrix.md`。
 4. **新版 POR 可以不再自研**：自研 Agent 基类/Harness、工具执行主循环、文件系统/工作区、
    工具结果存储与压缩器、Skill 加载器、子 Agent 编排器。仍需自研或配置：POR 领域 Agent、
    提示与结果契约、预算/生命周期/持久化策略、权限与证据治理、评测与回归。
-5. **主要缺口与风险**：运行时动态新增子 Agent 不支持；`StateBackend` 不具备跨进程持久化；
+5. **主要缺口与风险**：运行时动态新增子 Agent 不支持；Spike 01 的 `InMemorySaver` 场景下
+   `StateBackend` 不具备跨进程持久化（Spike 02 已用 PostgreSQL 验证跨进程读取）；
    DeepSeek 无 model profile 导致压缩阈值回退；摘要不保证保留证据 ID；并行依赖模型一次发出
    多个 `task`；Backend 权限只在工具层生效；默认 20k 外部化阈值与 85% 压缩阈值未在真实长
    上下文下验证；task planning 在锁定版本中未确认。
@@ -229,26 +391,33 @@ fixture Skill 包含 `SKILL.md` 与 `references/escalation-matrix.md`。
 | 外部化预览为“前 10 行” | 文档承诺；源码实际为头 5 行 + 尾 5 行，文档表述不精确 |
 | 动态 Subagent（QuickJS 代码内派发） | 官方文档 + 扩展说明；本轮未安装、未实测 |
 | task planning | 官方 overview 提及；锁定 0.7.48 源码未发现 todo/planning 工具，未验证 |
-| PostgreSQL/DBOS 持久化、崩溃恢复、取消/重试 | 尚未验证（Spike 02） |
-| AsyncSubAgent 远程部署、MemoryMiddleware、HITL、permissions、StoreBackend、FilesystemBackend/LocalShell 安全边界 | 尚未验证 |
+| PostgreSQL checkpoint 持久化、跨进程恢复、thread 隔离 | 官方文档 + 源码 + Spike 02 实测 |
+| durability sync/async/exit 差异 | 源码 + Spike 02 实测（含慢写入对照） |
+| Subagent checkpoint namespace 与恢复行为 | 源码 + Spike 02 实测：namespace 存在，实际重新委派 |
+| HITL 跨进程审批/拒绝、permissions deny/interrupt | 官方文档 + 源码 + Spike 02 实测 |
+| Model/ToolCallLimit、Model/ToolRetry、asyncio 取消 | 官方文档 + 源码 + Spike 02 实测 |
+| DBOS 与本方案集成 | 未集成、未验证 |
+| AsyncSubAgent 远程部署、MemoryMiddleware、StoreBackend、LocalShell/LangSmithSandbox 安全边界 | 尚未验证 |
 | DeepSeek 1M 真实长上下文、摘要质量、精确计费对账 | 尚未验证 |
 
-## Spike 02 需要继续验证
+## Spike 03 需要继续验证
 
-1. PostgreSQL checkpointer/Store 下的进程级持久化、崩溃恢复、thread 生命周期。
-2. Run 级预算准入、实际 Usage 对账、取消/超时/重试的幂等性。
-3. 多租户 Workspace 隔离、文件保留策略、Backend 权限与审计。
-4. QuickJS 动态子 Agent 的批量扇出、沙箱安全与角色注册表。
-5. DeepSeek 1M 上下文下的压缩阈值、摘要质量、证据 ID 保留率。
-6. Skills 库规范、版本化、校验、跨 thread 加载与权限。
-7. 结构化子 Agent 结果契约（`response_format`）与主 Agent 聚合。
-8. 流式事件、AsyncSubAgent/LangGraph 部署与可观测性。
+1. 真实长上下文下的摘要质量、证据 ID 保留率与压缩阈值。
+2. Run 级 Token 预算、实际 Usage 对账、超支拦截与物理回执。
+3. 子 Agent 内部续跑（自定义 CompiledSubAgent）与批量扇出。
+4. 多租户 Workspace 隔离、文件保留/GC、对象存储或 StoreBackend。
+5. AsyncSubAgent/QuickJS 的沙箱安全与角色注册表。
+6. 部署级后台任务、异常任务自动恢复与 LangGraph Agent Server。
+7. DBOS 对照（仅当后台调度/租约/强一致副作用成为明确需求）。
+8. HITL 的 edit/respond 决策、审批 UI 与 Run 状态联动。
+9. 结构化子 Agent 结果契约（`response_format`）与主 Agent 聚合。
 
 ## 运行成本
 
-最终保留的四份结果合计 **42 次模型调用、约 172k tokens**（A 6 次/22.4k，B 16 次/54.0k，
-C 10 次/35.4k，D 10 次/60.4k）。调试和失败重跑未计入该数字。每次运行的实际 Usage 见对应
-JSON 的 `usage` 字段。
+Spike 01 最终保留的四份结果合计 **42 次模型调用、约 172k tokens**（A 6 次/22.4k，B 16 次/
+54.0k，C 10 次/35.4k，D 10 次/60.4k）。Spike 02 只有实验 A 使用真实模型：**3 次调用、
+9,056 tokens**（初始 5,936 + 恢复 3,120）；其余实验使用确定性模拟模型，不产生 provider
+费用。调试和失败重跑未计入该数字。每次真实运行的实际 Usage 见对应 JSON 的 `usage` 字段。
 
 ## 源码与文档参考
 
@@ -267,6 +436,17 @@ JSON 的 `usage` 字段。
 | 压缩事件与有效消息 | `deepagents/middleware/summarization.py:161-188, 970-1016, 1667-1806` |
 | Skills 扫描与提示注入 | `deepagents/middleware/skills.py:691-742, 863-903, 1193-1237, 1341-1361` |
 | Backend 类型 | `deepagents/backends/__init__.py`；`deepagents/backends/filesystem.py:92-137` |
+| PostgreSQL 表结构 | `langgraph/checkpoint/postgres/base.py:46-94` |
+| `AsyncPostgresSaver` | `langgraph/checkpoint/postgres/aio.py:45-95` |
+| durability 默认值/语义 | `langgraph/pregel/main.py:2715-2716`；`langgraph/types.py:100` |
+| DeltaChannel | `langgraph/channels/delta.py:29` |
+| pending writes | `langgraph/checkpoint/postgres/base.py:314-384` |
+| Subagent task 与 checkpoint ns | `deepagents/middleware/subagents.py:701-738, 841-886, 933-936` |
+| 文件权限 | `deepagents/middleware/filesystem.py:391-460`；`deepagents/graph.py:296-307, 510-535` |
+| HITL interrupt/resume | `langchain/agents/middleware/human_in_the_loop.py:495-601, 761-862` |
+| Model/Tool call limit | `langchain/agents/middleware/model_call_limit.py:94-...`；`tool_call_limit.py:141-...` |
+| Model/Tool retry | `langchain/agents/middleware/model_retry.py:116-174`；`tool_retry.py:133-224` |
+| 摘要模型直接调用 | `langchain/agents/middleware/summarization.py:930-946, 982-987` |
 
 官方文档：
 
@@ -278,8 +458,11 @@ JSON 的 `usage` 字段。
 
 ## 边界声明
 
-- 本轮没有接入 PostgreSQL、DBOS、Tavily、Apify、Milvus，也没有做压力测试、故障恢复或完整
-  舆情研究。
-- 没有修改第三方框架源码；没有修改生产代码、业务配置或根依赖。
+- Spike 01 没有接入 PostgreSQL、DBOS、Tavily、Apify、Milvus；Spike 02 只接入独立实验
+  PostgreSQL，未接入 DBOS、真实舆情数据源或生产数据库。
+- 没有修改第三方框架源码；没有修改生产代码、业务配置或根依赖。Spike 02 的
+  `DelayedAsyncPostgresSaver` 是测试用子类，只延迟写入。
+- Spike 02 没有实现生产 RunManager、BudgetManager、Lifecycle、任务调度器或工具幂等账本，
+  也没有做压力测试或完整舆情研究。
 - 结论以实际运行证据为准；文档描述与源码不一致处已在“验证状态分级”中标出。
-- 本 Spike 完成后停止，不自动进入 Spike 02 或正式 MVP 开发。
+- Spike 02 完成后停止，不自动进入 Spike 03 或正式 MVP 开发。

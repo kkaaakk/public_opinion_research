@@ -7,3 +7,9 @@ __pycache__/
 # Raw logs and transcript dumps; sanitized evidence is kept in results/
 results/**/raw/
 *.log
+
+# Spike 02 runtime artifacts (kept locally, not committed)
+results/**/ledger.db*
+results/**/markers/
+results/**/child/
+results/**/fsbackend/

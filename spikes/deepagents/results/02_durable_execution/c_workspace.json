@@ -1,0 +1,839 @@
+{
+  "experiment": "C: workspace and persistence storage",
+  "generated_at": "2026-12-10T15:21:52+00:00",
+  "runtime": {
+    "python": "3.11.9",
+    "deepagents": "0.7.48",
+    "langchain": "1.5.3",
+    "langchain_core": "1.9.3",
+    "langchain_openai": "1.8.8",
+    "langgraph": "1.3.1",
+    "model": "deepseek-flash",
+    "base_url": "https://api.deepseek.com"
+  },
+  "thread": "spike02-c-20261210-232126-c785-state",
+  "fs_thread": "spike02-c-20261210-232126-c785-fs",
+  "initial_child": {
+    "exit_code": 0,
+    "marker_seen": false,
+    "killed": false,
+    "log_tail": "",
+    "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\c_initial.log"
+  },
+  "initial": {
+    "phase": "initial",
+    "thread_id": "spike02-c-20261210-232126-c785-state",
+    "pid": 31012,
+    "usage": {
+      "model_calls": 8,
+      "input_tokens": 5674,
+      "output_tokens": 140,
+      "total_tokens": 5814
+    },
+    "model_calls": [
+      {
+        "message_count": 2,
+        "summary": false
+      },
+      {
+        "message_count": 4,
+        "summary": true
+      },
+      {
+        "message_count": 6,
+        "summary": true
+      },
+      {
+        "message_count": 8,
+        "summary": true
+      },
+      {
+        "message_count": 1,
+        "summary": true
+      },
+      {
+        "message_count": 6,
+        "summary": true
+      },
+      {
+        "message_count": 1,
+        "summary": true
+      },
+      {
+        "message_count": 5,
+        "summary": true
+      }
+    ],
+    "ledger": {
+      "events": [
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 31012,
+          "ts": 1796916092.489345,
+          "detail": "{\"message_count\": 2, \"last_type\": \"HumanMessage\", \"last_name\": null, \"summary_request\": false}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 31012,
+          "ts": 1796916092.5176904,
+          "detail": "{\"message_count\": 4, \"last_type\": \"ToolMessage\", \"last_name\": \"evidence_lookup\", \"summary_request\": false}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 31012,
+          "ts": 1796916092.5439868,
+          "detail": "{\"message_count\": 6, \"last_type\": \"ToolMessage\", \"last_name\": \"bulk_export\", \"summary_request\": false}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 31012,
+          "ts": 1796916092.5674002,
+          "detail": "{\"message_count\": 8, \"last_type\": \"ToolMessage\", \"last_name\": \"read_file\", \"summary_request\": false}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 31012,
+          "ts": 1796916092.5885313,
+          "detail": "{\"message_count\": 1, \"last_type\": \"HumanMessage\", \"last_name\": null, \"summary_request\": true}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 31012,
+          "ts": 1796916092.600891,
+          "detail": "{\"message_count\": 6, \"last_type\": \"ToolMessage\", \"last_name\": \"write_file\", \"summary_request\": false}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 31012,
+          "ts": 1796916092.6268995,
+          "detail": "{\"message_count\": 1, \"last_type\": \"HumanMessage\", \"last_name\": null, \"summary_request\": true}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 31012,
+          "ts": 1796916092.6401024,
+          "detail": "{\"message_count\": 5, \"last_type\": \"ToolMessage\", \"last_name\": \"write_file\", \"summary_request\": false}"
+        }
+      ]
+    },
+    "state": {
+      "message_count": 13,
+      "messages": [
+        {
+          "type": "AIMessage",
+          "name": "spike02-workspace",
+          "chars": 0,
+          "preview": "",
+          "tool_call_id": null
+        },
+        {
+          "type": "ToolMessage",
+          "name": "evidence_lookup",
+          "chars": 145,
+          "preview": "EARLY RECORD for EV-battery-2026-12: verified complaint cluster detected. Evidence id: EARLY-EVIDENCE-552. Source: fixture://evidence/2026-12-06.",
+          "tool_call_id": "call_fixed_0"
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-workspace",
+          "chars": 0,
+          "preview": "",
+          "tool_call_id": null
+        },
+        {
+          "type": "ToolMessage",
+          "name": "bulk_export",
+          "chars": 1451,
+          "preview": "Tool result too large, the result of this tool call call_fixed_0 was saved in the filesystem at this path: /large_tool_results/call_fixed_0\n\nYou can read the result from the filesystem by using the read_file tool, but make sure to only read part of the result at a time.\n\nYou can do this by specifyin",
+          "tool_call_id": "call_fixed_0"
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-workspace",
+          "chars": 0,
+          "preview": "",
+          "tool_call_id": null
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_file",
+          "chars": 1959,
+          "preview": "[Output was truncated due to size limits. The file content is very large. Consider reformatting the file to make it easier to navigate. For example, if this is JSON, use execute(command='jq . /large_tool_results/call_fixed_0') to pretty-print it with line breaks. For other formats, you can use appro",
+          "tool_call_id": "call_fixed_0"
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-workspace",
+          "chars": 0,
+          "preview": "",
+          "tool_call_id": null
+        },
+        {
+          "type": "ToolMessage",
+          "name": "write_file",
+          "chars": 33,
+          "preview": "Updated file /workspace/report.md",
+          "tool_call_id": "call_fixed_0"
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-workspace",
+          "chars": 0,
+          "preview": "",
+          "tool_call_id": null
+        },
+        {
+          "type": "ToolMessage",
+          "name": "write_file",
+          "chars": 39,
+          "preview": "Updated file /workspace/report-final.md",
+          "tool_call_id": "call_fixed_0"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "write_file",
+          "chars": 31,
+          "preview": "Updated file /workspace/big.bin",
+          "tool_call_id": "call_fixed_1"
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-workspace",
+          "chars": 80,
+          "preview": "manager final: workspace files written; EARLY-EVIDENCE-552 OFFLOAD-EVIDENCE-9D4F",
+          "tool_call_id": null
+        }
+      ],
+      "files": {
+        "/large_tool_results/call_fixed_0": {
+          "chars": 34862,
+          "preview": "# Bulk archive export: EV battery recycling\nfixture://archive/2026-12\nrow 001: deterministic archival note for EV battery recycling; no additional evidence.\nrow 002: deterministic archival note for EV battery recycling; no additional evidence.\nrow 003: determi",
+          "contains_early": false,
+          "contains_offload": true,
+          "contains_summary_marker": false
+        },
+        "/workspace/report.md": {
+          "chars": 2031,
+          "preview": "# Report v1\nEARLY-EVIDENCE-552\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "contains_early": true,
+          "contains_offload": false,
+          "contains_summary_marker": false
+        },
+        "/conversation_history/session_dcccb5dae2724168a6a390111ac9f64b.md": {
+          "chars": 6569,
+          "preview": "## Summarized at 2026-12-10T15:21:32.583638+00:00\n\n<message type=\"human\">Follow the deterministic plan: look up early evidence, export the large archive, read the offloaded file, then write the workspace reports.</message>\n<message type=\"ai\">\n  <tool_call id=\"",
+          "contains_early": true,
+          "contains_offload": false,
+          "contains_summary_marker": true
+        },
+        "/workspace/report-final.md": {
+          "chars": 25056,
+          "preview": "# Report final\nEARLY-EVIDENCE-552\nOFFLOAD-EVIDENCE-9D4F\nBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+          "contains_early": true,
+          "contains_offload": true,
+          "contains_summary_marker": false
+        },
+        "/workspace/big.bin": {
+          "chars": 100000,
+          "preview": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+          "contains_early": false,
+          "contains_offload": false,
+          "contains_summary_marker": false
+        }
+      },
+      "summarization_event": {
+        "file_path": "/conversation_history/session_dcccb5dae2724168a6a390111ac9f64b.md",
+        "cutoff_index": 9,
+        "summary_preview": "You are in the middle of a conversation that has been summarized.\n\nThe full conversation history has been saved to /conversation_history/session_dcccb5dae2724168a6a390111ac9f64b.md should you need to refer back to it for details.\n\nA condensed summary follows:\n\n<summary>\nSUMMARY: early evidence EARLY-EVIDENCE-552 retained; offloaded archive and workspace report remain.\n</summary>"
+      },
+      "final_ai_text": "manager final: workspace files written; EARLY-EVIDENCE-552 OFFLOAD-EVIDENCE-9D4F",
+      "next": [],
+      "checkpoint_id": "1f1f4ad6-170f-6083-800d-7dfeffb7540f"
+    }
+  },
+  "resume_child": {
+    "exit_code": 0,
+    "marker_seen": false,
+    "killed": false,
+    "log_tail": "",
+    "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\c_resume.log"
+  },
+  "resume": {
+    "phase": "resume",
+    "thread_id": "spike02-c-20261210-232126-c785-state",
+    "pid": 14840,
+    "usage": {
+      "model_calls": 3,
+      "input_tokens": 32839,
+      "output_tokens": 115,
+      "total_tokens": 32954
+    },
+    "model_calls": [
+      {
+        "message_count": 7,
+        "summary": true
+      },
+      {
+        "message_count": 1,
+        "summary": true
+      },
+      {
+        "message_count": 6,
+        "summary": true
+      }
+    ],
+    "ledger": {
+      "events": [
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 31012,
+          "ts": 1796916092.489345,
+          "detail": "{\"message_count\": 2, \"last_type\": \"HumanMessage\", \"last_name\": null, \"summary_request\": false}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 31012,
+          "ts": 1796916092.5176904,
+          "detail": "{\"message_count\": 4, \"last_type\": \"ToolMessage\", \"last_name\": \"evidence_lookup\", \"summary_request\": false}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 31012,
+          "ts": 1796916092.5439868,
+          "detail": "{\"message_count\": 6, \"last_type\": \"ToolMessage\", \"last_name\": \"bulk_export\", \"summary_request\": false}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 31012,
+          "ts": 1796916092.5674002,
+          "detail": "{\"message_count\": 8, \"last_type\": \"ToolMessage\", \"last_name\": \"read_file\", \"summary_request\": false}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 31012,
+          "ts": 1796916092.5885313,
+          "detail": "{\"message_count\": 1, \"last_type\": \"HumanMessage\", \"last_name\": null, \"summary_request\": true}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 31012,
+          "ts": 1796916092.600891,
+          "detail": "{\"message_count\": 6, \"last_type\": \"ToolMessage\", \"last_name\": \"write_file\", \"summary_request\": false}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 31012,
+          "ts": 1796916092.6268995,
+          "detail": "{\"message_count\": 1, \"last_type\": \"HumanMessage\", \"last_name\": null, \"summary_request\": true}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 31012,
+          "ts": 1796916092.6401024,
+          "detail": "{\"message_count\": 5, \"last_type\": \"ToolMessage\", \"last_name\": \"write_file\", \"summary_request\": false}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 14840,
+          "ts": 1796916098.8986175,
+          "detail": "{\"message_count\": 7, \"last_type\": \"HumanMessage\", \"last_name\": null, \"summary_request\": false}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 14840,
+          "ts": 1796916098.9310186,
+          "detail": "{\"message_count\": 1, \"last_type\": \"HumanMessage\", \"last_name\": null, \"summary_request\": true}"
+        },
+        {
+          "kind": "model_call",
+          "name": "state-model",
+          "pid": 14840,
+          "ts": 1796916098.9429972,
+          "detail": "{\"message_count\": 6, \"last_type\": \"ToolMessage\", \"last_name\": \"read_file\", \"summary_request\": false}"
+        }
+      ]
+    },
+    "state": {
+      "message_count": 19,
+      "messages": [
+        {
+          "type": "AIMessage",
+          "name": "spike02-workspace",
+          "chars": 0,
+          "preview": "",
+          "tool_call_id": null
+        },
+        {
+          "type": "ToolMessage",
+          "name": "write_file",
+          "chars": 33,
+          "preview": "Updated file /workspace/report.md",
+          "tool_call_id": "call_fixed_0"
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-workspace",
+          "chars": 0,
+          "preview": "",
+          "tool_call_id": null
+        },
+        {
+          "type": "ToolMessage",
+          "name": "write_file",
+          "chars": 39,
+          "preview": "Updated file /workspace/report-final.md",
+          "tool_call_id": "call_fixed_0"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "write_file",
+          "chars": 31,
+          "preview": "Updated file /workspace/big.bin",
+          "tool_call_id": "call_fixed_1"
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-workspace",
+          "chars": 80,
+          "preview": "manager final: workspace files written; EARLY-EVIDENCE-552 OFFLOAD-EVIDENCE-9D4F",
+          "tool_call_id": null
+        },
+        {
+          "type": "HumanMessage",
+          "name": null,
+          "chars": 186,
+          "preview": "After restart, read these files and report their contents: /large_tool_results/call_fixed_0, /conversation_history/session_dcccb5dae2724168a6a390111ac9f64b.md, /workspace/report-final.md",
+          "tool_call_id": null
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-workspace",
+          "chars": 0,
+          "preview": "",
+          "tool_call_id": null
+        },
+        {
+          "type": "ToolMessage",
+          "name": "grep",
+          "chars": 32,
+          "preview": "/large_tool_results/call_fixed_0",
+          "tool_call_id": "call_fixed_0"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "grep",
+          "chars": 65,
+          "preview": "/conversation_history/session_dcccb5dae2724168a6a390111ac9f64b.md",
+          "tool_call_id": "call_fixed_1"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_file",
+          "chars": 456,
+          "preview": "[Output was truncated due to size limits. The file content is very large. Consider reformatting the file to make it easier to navigate. For example, if this is JSON, use execute(command='jq . /workspace/report-final.md') to pretty-print it with line breaks. For other formats, you can use appropriate",
+          "tool_call_id": "call_fixed_2"
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-workspace",
+          "chars": 220,
+          "preview": "resume verified: grep=/large_tool_results/call_fixed_0 | grep=/conversation_history/session_dcccb5dae2724168a6a390111ac9f64b.md | read_file=[Output was truncated due to size limits. The file content is very large. Consid",
+          "tool_call_id": null
+        }
+      ],
+      "files": {
+        "/large_tool_results/call_fixed_0": {
+          "chars": 34862,
+          "preview": "# Bulk archive export: EV battery recycling\nfixture://archive/2026-12\nrow 001: deterministic archival note for EV battery recycling; no additional evidence.\nrow 002: deterministic archival note for EV battery recycling; no additional evidence.\nrow 003: determi",
+          "contains_early": false,
+          "contains_offload": true,
+          "contains_summary_marker": false
+        },
+        "/workspace/report.md": {
+          "chars": 2031,
+          "preview": "# Report v1\nEARLY-EVIDENCE-552\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "contains_early": true,
+          "contains_offload": false,
+          "contains_summary_marker": false
+        },
+        "/conversation_history/session_dcccb5dae2724168a6a390111ac9f64b.md": {
+          "chars": 132406,
+          "preview": "## Summarized at 2026-12-10T15:21:32.583638+00:00\n\n<message type=\"human\">Follow the deterministic plan: look up early evidence, export the large archive, read the offloaded file, then write the workspace reports.</message>\n<message type=\"ai\">\n  <tool_call id=\"",
+          "contains_early": true,
+          "contains_offload": true,
+          "contains_summary_marker": true
+        },
+        "/workspace/report-final.md": {
+          "chars": 25056,
+          "preview": "# Report final\nEARLY-EVIDENCE-552\nOFFLOAD-EVIDENCE-9D4F\nBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+          "contains_early": true,
+          "contains_offload": true,
+          "contains_summary_marker": false
+        },
+        "/workspace/big.bin": {
+          "chars": 100000,
+          "preview": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+          "contains_early": false,
+          "contains_offload": false,
+          "contains_summary_marker": false
+        }
+      },
+      "summarization_event": {
+        "file_path": "/conversation_history/session_dcccb5dae2724168a6a390111ac9f64b.md",
+        "cutoff_index": 14,
+        "summary_preview": "You are in the middle of a conversation that has been summarized.\n\nThe full conversation history has been saved to /conversation_history/session_dcccb5dae2724168a6a390111ac9f64b.md should you need to refer back to it for details.\n\nA condensed summary follows:\n\n<summary>\nSUMMARY: early evidence EARLY-EVIDENCE-552 retained; offloaded archive and workspace report remain.\n</summary>"
+      },
+      "final_ai_text": "resume verified: grep=/large_tool_results/call_fixed_0 | grep=/conversation_history/session_dcccb5dae2724168a6a390111ac9f64b.md | read_file=[Output was truncated due to size limits. The file content is very large. Consid",
+      "next": [],
+      "checkpoint_id": "1f1f4ad6-532b-6548-8014-2e93dbfbc79e"
+    }
+  },
+  "storage": {
+    "files": {
+      "/large_tool_results/call_fixed_0": {
+        "chars": 34862,
+        "preview": "# Bulk archive export: EV battery recycling\nfixture://archive/2026-12\nrow 001: deterministic archival note for EV battery recycling; no additional evidence.\nrow 002: deterministic archival note for EV battery recycling; no additional evidence.\nrow 003: determi",
+        "contains_early": false,
+        "contains_offload": true,
+        "contains_summary_marker": false
+      },
+      "/workspace/report.md": {
+        "chars": 2031,
+        "preview": "# Report v1\nEARLY-EVIDENCE-552\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "contains_early": true,
+        "contains_offload": false,
+        "contains_summary_marker": false
+      },
+      "/conversation_history/session_dcccb5dae2724168a6a390111ac9f64b.md": {
+        "chars": 6569,
+        "preview": "## Summarized at 2026-12-10T15:21:32.583638+00:00\n\n<message type=\"human\">Follow the deterministic plan: look up early evidence, export the large archive, read the offloaded file, then write the workspace reports.</message>\n<message type=\"ai\">\n  <tool_call id=\"",
+        "contains_early": true,
+        "contains_offload": false,
+        "contains_summary_marker": true
+      },
+      "/workspace/report-final.md": {
+        "chars": 25056,
+        "preview": "# Report final\nEARLY-EVIDENCE-552\nOFFLOAD-EVIDENCE-9D4F\nBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+        "contains_early": true,
+        "contains_offload": true,
+        "contains_summary_marker": false
+      },
+      "/workspace/big.bin": {
+        "chars": 100000,
+        "preview": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+        "contains_early": false,
+        "contains_offload": false,
+        "contains_summary_marker": false
+      }
+    },
+    "state_after_initial": {
+      "checkpoints": {
+        "rows": 15,
+        "checkpoint_json_bytes": 16346
+      },
+      "blobs": {
+        "rows": 13,
+        "payload_bytes": 129736
+      },
+      "writes": {
+        "rows": 39,
+        "payload_bytes": 435944
+      },
+      "namespaces": [
+        {
+          "checkpoint_ns": "",
+          "n": 15
+        }
+      ],
+      "channels": [
+        {
+          "channel": "__pregel_tasks",
+          "n": 10,
+          "bytes": 127859
+        },
+        {
+          "channel": "__start__",
+          "n": 1,
+          "bytes": 325
+        },
+        {
+          "channel": "_summarization_event",
+          "n": 2,
+          "bytes": 1552
+        }
+      ]
+    },
+    "state_after_resume": {
+      "checkpoints": {
+        "rows": 22,
+        "checkpoint_json_bytes": 25859
+      },
+      "blobs": {
+        "rows": 17,
+        "payload_bytes": 131316
+      },
+      "writes": {
+        "rows": 58,
+        "payload_bytes": 572525
+      },
+      "namespaces": [
+        {
+          "checkpoint_ns": "",
+          "n": 22
+        }
+      ],
+      "channels": [
+        {
+          "channel": "__pregel_tasks",
+          "n": 12,
+          "bytes": 128291
+        },
+        {
+          "channel": "__start__",
+          "n": 2,
+          "bytes": 697
+        },
+        {
+          "channel": "_summarization_event",
+          "n": 3,
+          "bytes": 2328
+        }
+      ]
+    },
+    "fs_thread": {
+      "checkpoints": {
+        "rows": 14,
+        "checkpoint_json_bytes": 15534
+      },
+      "blobs": {
+        "rows": 6,
+        "payload_bytes": 704
+      },
+      "writes": {
+        "rows": 20,
+        "payload_bytes": 2676
+      },
+      "namespaces": [
+        {
+          "checkpoint_ns": "",
+          "n": 14
+        }
+      ],
+      "channels": [
+        {
+          "channel": "__pregel_tasks",
+          "n": 4,
+          "bytes": 275
+        },
+        {
+          "channel": "__start__",
+          "n": 2,
+          "bytes": 429
+        }
+      ]
+    },
+    "tables": {
+      "checkpoints": {
+        "rows": 216,
+        "total_bytes": 491520
+      },
+      "checkpoint_blobs": {
+        "rows": 129,
+        "total_bytes": 172032
+      },
+      "checkpoint_writes": {
+        "rows": 354,
+        "total_bytes": 327680
+      },
+      "checkpoint_migrations": {
+        "rows": 10,
+        "total_bytes": 24576
+      }
+    },
+    "sizes": {
+      "report_md": 2031,
+      "report_final_md": 25056,
+      "big_bin": 100000,
+      "offload": 34862,
+      "history": 6569
+    }
+  },
+  "filesystem_backend": {
+    "root": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\fsbackend\\20261210-232126-c785",
+    "initial_child": {
+      "exit_code": 0,
+      "marker_seen": false,
+      "killed": false,
+      "log_tail": "",
+      "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\c_fs_initial.log"
+    },
+    "initial": {
+      "phase": "fsbackend",
+      "thread_id": "spike02-c-20261210-232126-c785-fs",
+      "pid": 10268,
+      "state": {
+        "message_count": 4,
+        "messages": [
+          {
+            "type": "HumanMessage",
+            "name": null,
+            "chars": 31,
+            "preview": "Run filesystem phase fsbackend.",
+            "tool_call_id": null
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-fs",
+            "chars": 0,
+            "preview": "",
+            "tool_call_id": null
+          },
+          {
+            "type": "ToolMessage",
+            "name": "write_file",
+            "chars": 34,
+            "preview": "Updated file /workspace/fs-note.md",
+            "tool_call_id": "call_fixed_0"
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-fs",
+            "chars": 34,
+            "preview": "fs initial done: FS-FILE-TOKEN-4A1",
+            "tool_call_id": null
+          }
+        ],
+        "files": {},
+        "summarization_event": null,
+        "final_ai_text": "fs initial done: FS-FILE-TOKEN-4A1",
+        "next": [],
+        "checkpoint_id": "1f1f4ad6-903d-6bda-8005-7a32ae35b155"
+      },
+      "fs_root": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\fsbackend\\20261210-232126-c785",
+      "disk_files": [
+        "workspace\\fs-note.md"
+      ]
+    },
+    "resume_child": {
+      "exit_code": 0,
+      "marker_seen": false,
+      "killed": false,
+      "log_tail": "",
+      "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\c_fs_resume.log"
+    },
+    "resume": {
+      "phase": "fsresume",
+      "thread_id": "spike02-c-20261210-232126-c785-fs",
+      "pid": 34200,
+      "state": {
+        "message_count": 8,
+        "messages": [
+          {
+            "type": "HumanMessage",
+            "name": null,
+            "chars": 31,
+            "preview": "Run filesystem phase fsbackend.",
+            "tool_call_id": null
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-fs",
+            "chars": 0,
+            "preview": "",
+            "tool_call_id": null
+          },
+          {
+            "type": "ToolMessage",
+            "name": "write_file",
+            "chars": 34,
+            "preview": "Updated file /workspace/fs-note.md",
+            "tool_call_id": "call_fixed_0"
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-fs",
+            "chars": 34,
+            "preview": "fs initial done: FS-FILE-TOKEN-4A1",
+            "tool_call_id": null
+          },
+          {
+            "type": "HumanMessage",
+            "name": null,
+            "chars": 30,
+            "preview": "Run filesystem phase fsresume.",
+            "tool_call_id": null
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-fs",
+            "chars": 0,
+            "preview": "",
+            "tool_call_id": null
+          },
+          {
+            "type": "ToolMessage",
+            "name": "read_file",
+            "chars": 46,
+            "preview": "@@ lines 1-1 of 1 @@\nFS note FS-FILE-TOKEN-4A1",
+            "tool_call_id": "call_fixed_0"
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-fs",
+            "chars": 94,
+            "preview": "fs resume: Updated file /workspace/fs-note.md | @@ lines 1-1 of 1 @@\nFS note FS-FILE-TOKEN-4A1",
+            "tool_call_id": null
+          }
+        ],
+        "files": {},
+        "summarization_event": null,
+        "final_ai_text": "fs resume: Updated file /workspace/fs-note.md | @@ lines 1-1 of 1 @@\nFS note FS-FILE-TOKEN-4A1",
+        "next": [],
+        "checkpoint_id": "1f1f4ad6-ce4c-65de-800c-74407f9710e7"
+      },
+      "fs_root": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\fsbackend\\20261210-232126-c785",
+      "disk_files": [
+        "workspace\\fs-note.md"
+      ]
+    }
+  },
+  "checks": {
+    "initial_completed": true,
+    "offload_file_persisted": true,
+    "history_file_persisted": true,
+    "summarization_event_recorded": true,
+    "raw_messages_retained": true,
+    "resume_read_offload_after_restart": true,
+    "resume_read_history_after_restart": true,
+    "resume_read_workspace_after_restart": true,
+    "resume_completed": true,
+    "fs_backend_disk_file_exists": true,
+    "fs_backend_bypasses_state_files": true,
+    "fs_resume_read_disk_file": true,
+    "state_storage_growth_observed": true
+  },
+  "notes": [
+    "StateBackend files live in the LangGraph files channel and are read from PostgreSQL after restart.",
+    "FilesystemBackend writes a real host directory; its file content is not part of checkpoint state.",
+    "The summarization middleware archives original messages under /conversation_history/.",
+    "Storage numbers are PostgreSQL row sizes, not a stress test."
+  ]
+}

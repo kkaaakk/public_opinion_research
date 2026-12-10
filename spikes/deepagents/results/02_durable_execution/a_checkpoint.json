@@ -1,0 +1,1139 @@
+{
+  "experiment": "A: PostgreSQL checkpoint persistence",
+  "generated_at": "2026-12-10T15:33:25+00:00",
+  "runtime": {
+    "python": "3.11.9",
+    "deepagents": "0.7.48",
+    "langchain": "1.5.3",
+    "langchain_core": "1.9.3",
+    "langchain_openai": "1.8.8",
+    "langgraph": "1.3.1",
+    "model": "deepseek-flash",
+    "base_url": "https://api.deepseek.com"
+  },
+  "postgres": {
+    "dsn": "postgresql://postgres:***@localhost:55432/por_spike02",
+    "checkpointer": "AsyncPostgresSaver (langgraph-checkpoint-postgres 3.2.1)"
+  },
+  "thread": "spike02-a-20261210-233235-ddd7-main",
+  "initial_child": {
+    "exit_code": 0,
+    "marker_seen": false,
+    "marker_wait_s": null,
+    "killed": false,
+    "log_tail": "",
+    "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\a_initial.log"
+  },
+  "initial_result": {
+    "phase": "initial",
+    "thread_id": "spike02-a-20261210-233235-ddd7-main",
+    "pid": 46360,
+    "checkpoint_id": "1f1f4aef-0a41-6538-8005-9836517b6b53",
+    "usage": {
+      "model_calls": 2,
+      "input_tokens": 5836,
+      "output_tokens": 100,
+      "total_tokens": 5936
+    },
+    "event_count": 6,
+    "probe_hits_in_model_input": {
+      "01a26095-d188-7172-80fd-8e43f6f55822": false,
+      "01a26095-d46c-7306-8e8e-0145bb4e57af": true
+    },
+    "model_calls": [
+      {
+        "message_count": 2,
+        "last_message": {
+          "type": "human",
+          "name": null,
+          "content_chars": 154,
+          "content_preview": "You must call collect_evidence exactly once with query='EV battery recycling in Shanghai'. After it returns, answer with the exact evidence id and source."
+        }
+      },
+      {
+        "message_count": 4,
+        "last_message": {
+          "type": "tool",
+          "name": "collect_evidence",
+          "content_chars": 161,
+          "content_preview": "EVIDENCE-ID=CHECKPOINT-A7F3; source=fixture://durable/2026-12; query=EV battery recycling in Shanghai; detail=EV battery recycling volume rose 4% week over week.",
+          "tool_call_id": "call_00_ET_VxGKtugSrjInnrtK8YkD4508",
+          "status": "success"
+        }
+      }
+    ],
+    "state": {
+      "message_count": 4,
+      "messages": [
+        {
+          "type": "human",
+          "name": null,
+          "content_chars": 154,
+          "content_preview": "You must call collect_evidence exactly once with query='EV battery recycling in Shanghai'. After it returns, answer with the exact evidence id and source."
+        },
+        {
+          "type": "ai",
+          "name": "spike02-checkpoint-agent",
+          "content_chars": 0,
+          "content_preview": "",
+          "tool_calls": [
+            {
+              "name": "collect_evidence",
+              "id": "call_00_ET_VxGKtugSrjInnrtK8YkD4508",
+              "args": "{\"query\": \"EV battery recycling in Shanghai\"}"
+            }
+          ]
+        },
+        {
+          "type": "tool",
+          "name": "collect_evidence",
+          "content_chars": 161,
+          "content_preview": "EVIDENCE-ID=CHECKPOINT-A7F3; source=fixture://durable/2026-12; query=EV battery recycling in Shanghai; detail=EV battery recycling volume rose 4% week over week.",
+          "tool_call_id": "call_00_ET_VxGKtugSrjInnrtK8YkD4508",
+          "status": "success"
+        },
+        {
+          "type": "ai",
+          "name": "spike02-checkpoint-agent",
+          "content_chars": 204,
+          "content_preview": "Evidence collected.\n\n- **Evidence ID:** `CHECKPOINT-A7F3`\n- **Source:** `fixture://durable/2026-12`\n\nDetail: EV battery recycling volume rose 4% week over week (query: \"EV battery recycling in Shanghai\")."
+        }
+      ],
+      "files": {},
+      "summarization_event": false
+    }
+  },
+  "checkpoint_after_initial": {
+    "decoded": {
+      "exists": true,
+      "checkpoint_id": "1f1f4aef-0a41-6538-8005-9836517b6b53",
+      "checkpoint_ns": "",
+      "metadata": {
+        "step": 5,
+        "source": "loop",
+        "parents": {},
+        "lc_agent_name": "spike02-checkpoint-agent",
+        "ls_integration": "deepagents",
+        "counters_since_delta_snapshot": {
+          "files": [
+            0,
+            7
+          ],
+          "messages": [
+            4,
+            7
+          ]
+        }
+      },
+      "message_count": 4,
+      "messages": [
+        {
+          "type": "human",
+          "name": null,
+          "content_chars": 154,
+          "content_preview": "You must call collect_evidence exactly once with query='EV battery recycling in Shanghai'. After it returns, answer with the exact evidence id and source."
+        },
+        {
+          "type": "ai",
+          "name": "spike02-checkpoint-agent",
+          "content_chars": 0,
+          "content_preview": "",
+          "tool_calls": [
+            {
+              "name": "collect_evidence",
+              "id": "call_00_ET_VxGKtugSrjInnrtK8YkD4508",
+              "args": "{\"query\": \"EV battery recycling in Shanghai\"}"
+            }
+          ]
+        },
+        {
+          "type": "tool",
+          "name": "collect_evidence",
+          "content_chars": 161,
+          "content_preview": "EVIDENCE-ID=CHECKPOINT-A7F3; source=fixture://durable/2026-12; query=EV battery recycling in Shanghai; detail=EV battery recycling volume rose 4% week over week.",
+          "tool_call_id": "call_00_ET_VxGKtugSrjInnrtK8YkD4508",
+          "status": "success"
+        },
+        {
+          "type": "ai",
+          "name": "spike02-checkpoint-agent",
+          "content_chars": 204,
+          "content_preview": "Evidence collected.\n\n- **Evidence ID:** `CHECKPOINT-A7F3`\n- **Source:** `fixture://durable/2026-12`\n\nDetail: EV battery recycling volume rose 4% week over week (query: \"EV battery recycling in Shanghai\")."
+        }
+      ],
+      "usage_metadata": [
+        {
+          "input_tokens": 2867,
+          "output_tokens": 43,
+          "total_tokens": 2910,
+          "input_token_details": {
+            "cache_read": 2688
+          },
+          "output_token_details": {
+            "reasoning": 0
+          }
+        },
+        {
+          "input_tokens": 2969,
+          "output_tokens": 57,
+          "total_tokens": 3026,
+          "input_token_details": {
+            "cache_read": 2816
+          },
+          "output_token_details": {
+            "reasoning": 0
+          }
+        }
+      ],
+      "tool_call_ids": [
+        "call_00_ET_VxGKtugSrjInnrtK8YkD4508"
+      ],
+      "tool_messages": [
+        {
+          "name": "collect_evidence",
+          "tool_call_id": "call_00_ET_VxGKtugSrjInnrtK8YkD4508"
+        }
+      ],
+      "files": [],
+      "channel_keys": [
+        "files",
+        "messages"
+      ],
+      "checkpoint_channel_values_keys": [
+        "__pregel_tasks"
+      ]
+    },
+    "db": {
+      "checkpoints": {
+        "rows": 7,
+        "checkpoint_json_bytes": 6375
+      },
+      "blobs": {
+        "rows": 3,
+        "payload_bytes": 499
+      },
+      "writes": {
+        "rows": 10,
+        "payload_bytes": 2277
+      },
+      "namespaces": [
+        {
+          "checkpoint_ns": "",
+          "n": 7
+        }
+      ],
+      "channels": [
+        {
+          "channel": "__pregel_tasks",
+          "n": 2,
+          "bytes": 159
+        },
+        {
+          "channel": "__start__",
+          "n": 1,
+          "bytes": 340
+        }
+      ]
+    },
+    "checkpoints": [
+      {
+        "checkpoint_id": "1f1f4aef-0a41-6538-8005-9836517b6b53",
+        "parent_checkpoint_id": "1f1f4aef-0a3d-6a72-8004-c0a29bbea4a3",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "5",
+        "ts": "2026-12-10T15:32:42.396805+00:00",
+        "pending_writes": 0
+      },
+      {
+        "checkpoint_id": "1f1f4aef-0a3d-6a72-8004-c0a29bbea4a3",
+        "parent_checkpoint_id": "1f1f4aef-03a4-61d1-8003-16bcd9110252",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "4",
+        "ts": "2026-12-10T15:32:42.395301+00:00",
+        "pending_writes": 1
+      },
+      {
+        "checkpoint_id": "1f1f4aef-03a4-61d1-8003-16bcd9110252",
+        "parent_checkpoint_id": "1f1f4aef-0393-6ad6-8002-47a251987b5f",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "3",
+        "ts": "2026-12-10T15:32:41.703265+00:00",
+        "pending_writes": 2
+      },
+      {
+        "checkpoint_id": "1f1f4aef-0393-6ad6-8002-47a251987b5f",
+        "parent_checkpoint_id": "1f1f4aee-fc7e-66b5-8001-4d4a6079b81e",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "2",
+        "ts": "2026-12-10T15:32:41.696533+00:00",
+        "pending_writes": 2
+      },
+      {
+        "checkpoint_id": "1f1f4aee-fc7e-66b5-8001-4d4a6079b81e",
+        "parent_checkpoint_id": "1f1f4aee-fc78-6098-8000-bf50be3d62ac",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "1",
+        "ts": "2026-12-10T15:32:40.953822+00:00",
+        "pending_writes": 2
+      },
+      {
+        "checkpoint_id": "1f1f4aee-fc78-6098-8000-bf50be3d62ac",
+        "parent_checkpoint_id": "1f1f4aee-fc76-6be4-bfff-157a9655a4da",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "0",
+        "ts": "2026-12-10T15:32:40.951208+00:00",
+        "pending_writes": 1
+      },
+      {
+        "checkpoint_id": "1f1f4aee-fc76-6be4-bfff-157a9655a4da",
+        "parent_checkpoint_id": null,
+        "checkpoint_ns": "",
+        "source": "input",
+        "step": "-1",
+        "ts": "2026-12-10T15:32:40.950678+00:00",
+        "pending_writes": 2
+      }
+    ],
+    "pending_writes_latest": []
+  },
+  "resume_child": {
+    "exit_code": 0,
+    "marker_seen": false,
+    "marker_wait_s": null,
+    "killed": false,
+    "log_tail": "",
+    "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\a_resume.log"
+  },
+  "resume_result": {
+    "phase": "resume",
+    "thread_id": "spike02-a-20261210-233235-ddd7-main",
+    "pid": 40572,
+    "checkpoint_id": "1f1f4aef-4b98-6c68-800a-0e6b73678108",
+    "usage": {
+      "model_calls": 1,
+      "input_tokens": 3058,
+      "output_tokens": 62,
+      "total_tokens": 3120
+    },
+    "event_count": 2,
+    "probe_hits_in_model_input": {
+      "01a26095-ef80-7731-a2d9-3a750695b59a": true
+    },
+    "model_calls": [
+      {
+        "message_count": 6,
+        "last_message": {
+          "type": "human",
+          "name": null,
+          "content_chars": 142,
+          "content_preview": "Earlier in this conversation you called collect_evidence. Quote the exact evidence id from that earlier tool result. Do not call any tool now."
+        }
+      }
+    ],
+    "state": {
+      "message_count": 6,
+      "messages": [
+        {
+          "type": "human",
+          "name": null,
+          "content_chars": 154,
+          "content_preview": "You must call collect_evidence exactly once with query='EV battery recycling in Shanghai'. After it returns, answer with the exact evidence id and source."
+        },
+        {
+          "type": "ai",
+          "name": "spike02-checkpoint-agent",
+          "content_chars": 0,
+          "content_preview": "",
+          "tool_calls": [
+            {
+              "name": "collect_evidence",
+              "id": "call_00_ET_VxGKtugSrjInnrtK8YkD4508",
+              "args": "{\"query\": \"EV battery recycling in Shanghai\"}"
+            }
+          ]
+        },
+        {
+          "type": "tool",
+          "name": "collect_evidence",
+          "content_chars": 161,
+          "content_preview": "EVIDENCE-ID=CHECKPOINT-A7F3; source=fixture://durable/2026-12; query=EV battery recycling in Shanghai; detail=EV battery recycling volume rose 4% week over week.",
+          "tool_call_id": "call_00_ET_VxGKtugSrjInnrtK8YkD4508",
+          "status": "success"
+        },
+        {
+          "type": "ai",
+          "name": "spike02-checkpoint-agent",
+          "content_chars": 204,
+          "content_preview": "Evidence collected.\n\n- **Evidence ID:** `CHECKPOINT-A7F3`\n- **Source:** `fixture://durable/2026-12`\n\nDetail: EV battery recycling volume rose 4% week over week (query: \"EV battery recycling in Shanghai\")."
+        },
+        {
+          "type": "human",
+          "name": null,
+          "content_chars": 142,
+          "content_preview": "Earlier in this conversation you called collect_evidence. Quote the exact evidence id from that earlier tool result. Do not call any tool now."
+        },
+        {
+          "type": "ai",
+          "name": "spike02-checkpoint-agent",
+          "content_chars": 29,
+          "content_preview": "`EVIDENCE-ID=CHECKPOINT-A7F3`"
+        }
+      ],
+      "files": {},
+      "summarization_event": false
+    }
+  },
+  "checkpoint_after_resume": {
+    "decoded": {
+      "exists": true,
+      "checkpoint_id": "1f1f4aef-4b98-6c68-800a-0e6b73678108",
+      "checkpoint_ns": "",
+      "metadata": {
+        "step": 10,
+        "source": "loop",
+        "parents": {},
+        "lc_agent_name": "spike02-checkpoint-agent",
+        "ls_integration": "deepagents",
+        "counters_since_delta_snapshot": {
+          "files": [
+            0,
+            12
+          ],
+          "messages": [
+            6,
+            12
+          ]
+        }
+      },
+      "message_count": 6,
+      "messages": [
+        {
+          "type": "human",
+          "name": null,
+          "content_chars": 154,
+          "content_preview": "You must call collect_evidence exactly once with query='EV battery recycling in Shanghai'. After it returns, answer with the exact evidence id and source."
+        },
+        {
+          "type": "ai",
+          "name": "spike02-checkpoint-agent",
+          "content_chars": 0,
+          "content_preview": "",
+          "tool_calls": [
+            {
+              "name": "collect_evidence",
+              "id": "call_00_ET_VxGKtugSrjInnrtK8YkD4508",
+              "args": "{\"query\": \"EV battery recycling in Shanghai\"}"
+            }
+          ]
+        },
+        {
+          "type": "tool",
+          "name": "collect_evidence",
+          "content_chars": 161,
+          "content_preview": "EVIDENCE-ID=CHECKPOINT-A7F3; source=fixture://durable/2026-12; query=EV battery recycling in Shanghai; detail=EV battery recycling volume rose 4% week over week.",
+          "tool_call_id": "call_00_ET_VxGKtugSrjInnrtK8YkD4508",
+          "status": "success"
+        },
+        {
+          "type": "ai",
+          "name": "spike02-checkpoint-agent",
+          "content_chars": 204,
+          "content_preview": "Evidence collected.\n\n- **Evidence ID:** `CHECKPOINT-A7F3`\n- **Source:** `fixture://durable/2026-12`\n\nDetail: EV battery recycling volume rose 4% week over week (query: \"EV battery recycling in Shanghai\")."
+        },
+        {
+          "type": "human",
+          "name": null,
+          "content_chars": 142,
+          "content_preview": "Earlier in this conversation you called collect_evidence. Quote the exact evidence id from that earlier tool result. Do not call any tool now."
+        },
+        {
+          "type": "ai",
+          "name": "spike02-checkpoint-agent",
+          "content_chars": 29,
+          "content_preview": "`EVIDENCE-ID=CHECKPOINT-A7F3`"
+        }
+      ],
+      "usage_metadata": [
+        {
+          "input_tokens": 2867,
+          "output_tokens": 43,
+          "total_tokens": 2910,
+          "input_token_details": {
+            "cache_read": 2688
+          },
+          "output_token_details": {
+            "reasoning": 0
+          }
+        },
+        {
+          "input_tokens": 2969,
+          "output_tokens": 57,
+          "total_tokens": 3026,
+          "input_token_details": {
+            "cache_read": 2816
+          },
+          "output_token_details": {
+            "reasoning": 0
+          }
+        },
+        {
+          "input_tokens": 3058,
+          "output_tokens": 62,
+          "total_tokens": 3120,
+          "input_token_details": {
+            "cache_read": 2816
+          },
+          "output_token_details": {
+            "reasoning": 47
+          }
+        }
+      ],
+      "tool_call_ids": [
+        "call_00_ET_VxGKtugSrjInnrtK8YkD4508"
+      ],
+      "tool_messages": [
+        {
+          "name": "collect_evidence",
+          "tool_call_id": "call_00_ET_VxGKtugSrjInnrtK8YkD4508"
+        }
+      ],
+      "files": [],
+      "channel_keys": [
+        "files",
+        "messages"
+      ],
+      "checkpoint_channel_values_keys": [
+        "__pregel_tasks"
+      ]
+    },
+    "db": {
+      "checkpoints": {
+        "rows": 12,
+        "checkpoint_json_bytes": 12929
+      },
+      "blobs": {
+        "rows": 4,
+        "payload_bytes": 827
+      },
+      "writes": {
+        "rows": 16,
+        "payload_bytes": 3135
+      },
+      "namespaces": [
+        {
+          "checkpoint_ns": "",
+          "n": 12
+        }
+      ],
+      "channels": [
+        {
+          "channel": "__pregel_tasks",
+          "n": 2,
+          "bytes": 159
+        },
+        {
+          "channel": "__start__",
+          "n": 2,
+          "bytes": 668
+        }
+      ]
+    },
+    "checkpoints": [
+      {
+        "checkpoint_id": "1f1f4aef-4b98-6c68-800a-0e6b73678108",
+        "parent_checkpoint_id": "1f1f4aef-4b96-69eb-8009-d7cdceb8a738",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "10",
+        "ts": "2026-12-10T15:32:49.248368+00:00",
+        "pending_writes": 0
+      },
+      {
+        "checkpoint_id": "1f1f4aef-4b96-69eb-8009-d7cdceb8a738",
+        "parent_checkpoint_id": "1f1f4aef-45a6-64e7-8008-7b6196d80f4b",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "9",
+        "ts": "2026-12-10T15:32:49.247485+00:00",
+        "pending_writes": 1
+      },
+      {
+        "checkpoint_id": "1f1f4aef-45a6-64e7-8008-7b6196d80f4b",
+        "parent_checkpoint_id": "1f1f4aef-45a1-6298-8007-c3a2ca305071",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "8",
+        "ts": "2026-12-10T15:32:48.624765+00:00",
+        "pending_writes": 2
+      },
+      {
+        "checkpoint_id": "1f1f4aef-45a1-6298-8007-c3a2ca305071",
+        "parent_checkpoint_id": "1f1f4aef-459f-6da8-8006-584ecabf243f",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "7",
+        "ts": "2026-12-10T15:32:48.622658+00:00",
+        "pending_writes": 1
+      },
+      {
+        "checkpoint_id": "1f1f4aef-459f-6da8-8006-584ecabf243f",
+        "parent_checkpoint_id": "1f1f4aef-0a41-6538-8005-9836517b6b53",
+        "checkpoint_ns": "",
+        "source": "input",
+        "step": "6",
+        "ts": "2026-12-10T15:32:48.622122+00:00",
+        "pending_writes": 2
+      },
+      {
+        "checkpoint_id": "1f1f4aef-0a41-6538-8005-9836517b6b53",
+        "parent_checkpoint_id": "1f1f4aef-0a3d-6a72-8004-c0a29bbea4a3",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "5",
+        "ts": "2026-12-10T15:32:42.396805+00:00",
+        "pending_writes": 0
+      },
+      {
+        "checkpoint_id": "1f1f4aef-0a3d-6a72-8004-c0a29bbea4a3",
+        "parent_checkpoint_id": "1f1f4aef-03a4-61d1-8003-16bcd9110252",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "4",
+        "ts": "2026-12-10T15:32:42.395301+00:00",
+        "pending_writes": 1
+      },
+      {
+        "checkpoint_id": "1f1f4aef-03a4-61d1-8003-16bcd9110252",
+        "parent_checkpoint_id": "1f1f4aef-0393-6ad6-8002-47a251987b5f",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "3",
+        "ts": "2026-12-10T15:32:41.703265+00:00",
+        "pending_writes": 2
+      },
+      {
+        "checkpoint_id": "1f1f4aef-0393-6ad6-8002-47a251987b5f",
+        "parent_checkpoint_id": "1f1f4aee-fc7e-66b5-8001-4d4a6079b81e",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "2",
+        "ts": "2026-12-10T15:32:41.696533+00:00",
+        "pending_writes": 2
+      },
+      {
+        "checkpoint_id": "1f1f4aee-fc7e-66b5-8001-4d4a6079b81e",
+        "parent_checkpoint_id": "1f1f4aee-fc78-6098-8000-bf50be3d62ac",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "1",
+        "ts": "2026-12-10T15:32:40.953822+00:00",
+        "pending_writes": 2
+      },
+      {
+        "checkpoint_id": "1f1f4aee-fc78-6098-8000-bf50be3d62ac",
+        "parent_checkpoint_id": "1f1f4aee-fc76-6be4-bfff-157a9655a4da",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "0",
+        "ts": "2026-12-10T15:32:40.951208+00:00",
+        "pending_writes": 1
+      },
+      {
+        "checkpoint_id": "1f1f4aee-fc76-6be4-bfff-157a9655a4da",
+        "parent_checkpoint_id": null,
+        "checkpoint_ns": "",
+        "source": "input",
+        "step": "-1",
+        "ts": "2026-12-10T15:32:40.950678+00:00",
+        "pending_writes": 2
+      }
+    ],
+    "pending_writes_latest": []
+  },
+  "isolation": {
+    "fresh_thread_decoded": null,
+    "aget_tuple_is_none": true
+  },
+  "durability_modes": {
+    "sync": {
+      "child": {
+        "exit_code": 1,
+        "marker_seen": true,
+        "marker_wait_s": 5.648,
+        "killed": true,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\a_durability_sync_initial.log"
+      },
+      "resume_child": {
+        "exit_code": 0,
+        "marker_seen": false,
+        "marker_wait_s": null,
+        "killed": false,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\a_durability_sync_resume.log"
+      },
+      "checkpoints_after_kill": 4,
+      "latest_checkpoint_after_kill": {
+        "checkpoint_id": "1f1f4aef-8511-683d-8002-28ef5b513dcd",
+        "parent_checkpoint_id": "1f1f4aef-84d8-6a56-8001-45431ecf1831",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "2",
+        "ts": "2026-12-10T15:32:55.274706+00:00",
+        "pending_writes": 0
+      },
+      "pending_writes_after_kill": [],
+      "ledger_after_kill": {
+        "counts": {
+          "model_call:durability-model": 1,
+          "tool_start:slow_durability_tool": 1
+        },
+        "by_kind": {
+          "model_call": {
+            "durability-model": 1
+          },
+          "tool_start": {
+            "slow_durability_tool": 1
+          }
+        },
+        "total": 2
+      },
+      "resume_result": {
+        "mode": "sync",
+        "phase": "resume",
+        "thread_id": "spike02-a-20261210-233235-ddd7-durability-sync",
+        "pid": 42632,
+        "error": null,
+        "ledger": {
+          "counts": {
+            "model_call:durability-model": 2,
+            "tool_start:slow_durability_tool": 2,
+            "tool_done:slow_durability_tool": 1
+          },
+          "by_kind": {
+            "model_call": {
+              "durability-model": 2
+            },
+            "tool_start": {
+              "slow_durability_tool": 2
+            },
+            "tool_done": {
+              "slow_durability_tool": 1
+            }
+          },
+          "total": 5
+        }
+      },
+      "ledger_after_resume": {
+        "counts": {
+          "model_call:durability-model": 2,
+          "tool_start:slow_durability_tool": 2,
+          "tool_done:slow_durability_tool": 1
+        },
+        "by_kind": {
+          "model_call": {
+            "durability-model": 2
+          },
+          "tool_start": {
+            "slow_durability_tool": 2
+          },
+          "tool_done": {
+            "slow_durability_tool": 1
+          }
+        },
+        "total": 5
+      },
+      "checkpoints_after_resume": 7,
+      "messages_after_resume": 4,
+      "state_after_resume": {
+        "exists": true,
+        "checkpoint_id": "1f1f4aef-bf0b-6c4e-8005-51da57786890",
+        "checkpoint_ns": "",
+        "metadata": {
+          "step": 5,
+          "source": "loop",
+          "parents": {},
+          "lc_agent_name": "spike02-durability",
+          "ls_integration": "deepagents",
+          "counters_since_delta_snapshot": {
+            "files": [
+              0,
+              7
+            ],
+            "messages": [
+              4,
+              7
+            ]
+          }
+        },
+        "message_count": 4,
+        "messages": [
+          {
+            "type": "human",
+            "name": null,
+            "content_chars": 50,
+            "content_preview": "Call slow_durability_tool with topic='durability'."
+          },
+          {
+            "type": "ai",
+            "name": "spike02-durability",
+            "content_chars": 0,
+            "content_preview": "",
+            "tool_calls": [
+              {
+                "name": "slow_durability_tool",
+                "id": "call_fixed_0",
+                "args": "{\"topic\": \"durability\"}"
+              }
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "slow_durability_tool",
+            "content_chars": 31,
+            "content_preview": "DURABILITY-TOOL-DONE:durability",
+            "tool_call_id": "call_fixed_0",
+            "status": "success"
+          },
+          {
+            "type": "ai",
+            "name": "spike02-durability",
+            "content_chars": 58,
+            "content_preview": "durability probe complete: DURABILITY-TOOL-DONE:durability"
+          }
+        ],
+        "usage_metadata": [
+          {
+            "input_tokens": 27,
+            "output_tokens": 12,
+            "total_tokens": 39
+          },
+          {
+            "input_tokens": 35,
+            "output_tokens": 14,
+            "total_tokens": 49
+          }
+        ],
+        "tool_call_ids": [
+          "call_fixed_0"
+        ],
+        "tool_messages": [
+          {
+            "name": "slow_durability_tool",
+            "tool_call_id": "call_fixed_0"
+          }
+        ],
+        "files": [],
+        "channel_keys": [
+          "files",
+          "messages"
+        ],
+        "checkpoint_channel_values_keys": [
+          "__pregel_tasks"
+        ]
+      }
+    },
+    "async": {
+      "child": {
+        "exit_code": 1,
+        "marker_seen": true,
+        "marker_wait_s": 5.65,
+        "killed": true,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\a_durability_async_initial.log"
+      },
+      "resume_child": {
+        "exit_code": 0,
+        "marker_seen": false,
+        "marker_wait_s": null,
+        "killed": false,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\a_durability_async_resume.log"
+      },
+      "checkpoints_after_kill": 4,
+      "latest_checkpoint_after_kill": {
+        "checkpoint_id": "1f1f4aef-f870-66a8-8002-0dabdc356623",
+        "parent_checkpoint_id": "1f1f4aef-f82f-6967-8001-733c89869cb8",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "2",
+        "ts": "2026-12-10T15:33:07.372202+00:00",
+        "pending_writes": 0
+      },
+      "pending_writes_after_kill": [],
+      "ledger_after_kill": {
+        "counts": {
+          "model_call:durability-model": 1,
+          "tool_start:slow_durability_tool": 1
+        },
+        "by_kind": {
+          "model_call": {
+            "durability-model": 1
+          },
+          "tool_start": {
+            "slow_durability_tool": 1
+          }
+        },
+        "total": 2
+      },
+      "resume_result": {
+        "mode": "async",
+        "phase": "resume",
+        "thread_id": "spike02-a-20261210-233235-ddd7-durability-async",
+        "pid": 44172,
+        "error": null,
+        "ledger": {
+          "counts": {
+            "model_call:durability-model": 2,
+            "tool_start:slow_durability_tool": 2,
+            "tool_done:slow_durability_tool": 1
+          },
+          "by_kind": {
+            "model_call": {
+              "durability-model": 2
+            },
+            "tool_start": {
+              "slow_durability_tool": 2
+            },
+            "tool_done": {
+              "slow_durability_tool": 1
+            }
+          },
+          "total": 5
+        }
+      },
+      "ledger_after_resume": {
+        "counts": {
+          "model_call:durability-model": 2,
+          "tool_start:slow_durability_tool": 2,
+          "tool_done:slow_durability_tool": 1
+        },
+        "by_kind": {
+          "model_call": {
+            "durability-model": 2
+          },
+          "tool_start": {
+            "slow_durability_tool": 2
+          },
+          "tool_done": {
+            "slow_durability_tool": 1
+          }
+        },
+        "total": 5
+      },
+      "checkpoints_after_resume": 7,
+      "messages_after_resume": 4,
+      "state_after_resume": {
+        "exists": true,
+        "checkpoint_id": "1f1f4af0-3237-6264-8005-193bac2bab7e",
+        "checkpoint_ns": "",
+        "metadata": {
+          "step": 5,
+          "source": "loop",
+          "parents": {},
+          "lc_agent_name": "spike02-durability",
+          "ls_integration": "deepagents",
+          "counters_since_delta_snapshot": {
+            "files": [
+              0,
+              7
+            ],
+            "messages": [
+              4,
+              7
+            ]
+          }
+        },
+        "message_count": 4,
+        "messages": [
+          {
+            "type": "human",
+            "name": null,
+            "content_chars": 50,
+            "content_preview": "Call slow_durability_tool with topic='durability'."
+          },
+          {
+            "type": "ai",
+            "name": "spike02-durability",
+            "content_chars": 0,
+            "content_preview": "",
+            "tool_calls": [
+              {
+                "name": "slow_durability_tool",
+                "id": "call_fixed_0",
+                "args": "{\"topic\": \"durability\"}"
+              }
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "slow_durability_tool",
+            "content_chars": 31,
+            "content_preview": "DURABILITY-TOOL-DONE:durability",
+            "tool_call_id": "call_fixed_0",
+            "status": "success"
+          },
+          {
+            "type": "ai",
+            "name": "spike02-durability",
+            "content_chars": 58,
+            "content_preview": "durability probe complete: DURABILITY-TOOL-DONE:durability"
+          }
+        ],
+        "usage_metadata": [
+          {
+            "input_tokens": 27,
+            "output_tokens": 12,
+            "total_tokens": 39
+          },
+          {
+            "input_tokens": 35,
+            "output_tokens": 14,
+            "total_tokens": 49
+          }
+        ],
+        "tool_call_ids": [
+          "call_fixed_0"
+        ],
+        "tool_messages": [
+          {
+            "name": "slow_durability_tool",
+            "tool_call_id": "call_fixed_0"
+          }
+        ],
+        "files": [],
+        "channel_keys": [
+          "files",
+          "messages"
+        ],
+        "checkpoint_channel_values_keys": [
+          "__pregel_tasks"
+        ]
+      }
+    },
+    "exit": {
+      "child": {
+        "exit_code": 1,
+        "marker_seen": true,
+        "marker_wait_s": 5.549,
+        "killed": true,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\a_durability_exit_initial.log"
+      },
+      "resume_child": {
+        "exit_code": 0,
+        "marker_seen": false,
+        "marker_wait_s": null,
+        "killed": false,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\a_durability_exit_resume.log"
+      },
+      "checkpoints_after_kill": 0,
+      "latest_checkpoint_after_kill": null,
+      "pending_writes_after_kill": [],
+      "ledger_after_kill": {
+        "counts": {
+          "model_call:durability-model": 1,
+          "tool_start:slow_durability_tool": 1
+        },
+        "by_kind": {
+          "model_call": {
+            "durability-model": 1
+          },
+          "tool_start": {
+            "slow_durability_tool": 1
+          }
+        },
+        "total": 2
+      },
+      "resume_result": {
+        "mode": "exit",
+        "phase": "resume",
+        "thread_id": "spike02-a-20261210-233235-ddd7-durability-exit",
+        "pid": 35592,
+        "error": "EmptyInputError: Received no input for __start__",
+        "ledger": {
+          "counts": {
+            "model_call:durability-model": 1,
+            "tool_start:slow_durability_tool": 1
+          },
+          "by_kind": {
+            "model_call": {
+              "durability-model": 1
+            },
+            "tool_start": {
+              "slow_durability_tool": 1
+            }
+          },
+          "total": 2
+        }
+      },
+      "ledger_after_resume": {
+        "counts": {
+          "model_call:durability-model": 1,
+          "tool_start:slow_durability_tool": 1
+        },
+        "by_kind": {
+          "model_call": {
+            "durability-model": 1
+          },
+          "tool_start": {
+            "slow_durability_tool": 1
+          }
+        },
+        "total": 2
+      },
+      "checkpoints_after_resume": 0,
+      "messages_after_resume": null,
+      "state_after_resume": {
+        "exists": false
+      }
+    }
+  },
+  "table_stats": {
+    "checkpoints": {
+      "rows": 350,
+      "total_bytes": 720896
+    },
+    "checkpoint_blobs": {
+      "rows": 178,
+      "total_bytes": 196608
+    },
+    "checkpoint_writes": {
+      "rows": 572,
+      "total_bytes": 458752
+    },
+    "checkpoint_migrations": {
+      "rows": 10,
+      "total_bytes": 24576
+    }
+  },
+  "checks": {
+    "initial_run_completed": true,
+    "checkpoint_rows_written": true,
+    "model_messages_and_tool_result_persisted": true,
+    "usage_metadata_persisted": true,
+    "resume_process_completed": true,
+    "resume_model_input_contains_prior_tool_result": true,
+    "resume_increased_message_count": true,
+    "thread_state_isolated": true,
+    "resume_appended_to_same_thread": true,
+    "sync_checkpoint_survives_kill": true,
+    "sync_tool_reexecuted_once": true,
+    "sync_pending_model_result_reused": true,
+    "async_checkpoint_survives_kill": true,
+    "exit_mode_loses_mid_run_checkpoint": true,
+    "exit_resume_requires_new_input": true
+  },
+  "notes": [
+    "The real-model phases run in separate Python processes; the parent only reads PostgreSQL.",
+    "Durability probes use a deterministic model so the kill point is exactly the tool entry after the model result.",
+    "The fresh-thread read returns None, proving checkpoint reads are thread scoped."
+  ]
+}

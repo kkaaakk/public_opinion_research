@@ -1,0 +1,178 @@
+{
+  "experiment": "A extension: durability ordering with slow checkpoint writes",
+  "generated_at": "2026-12-10T15:30:13+00:00",
+  "delay_seconds": 2.0,
+  "results": {
+    "sync": {
+      "experiment": "spike02-a-delay-20261210-232937-b497-sync",
+      "thread": "spike02-a-delay-20261210-232937-b497-sync",
+      "delay_seconds": 2.0,
+      "initial_child": {
+        "exit_code": 1,
+        "marker_seen": true,
+        "marker_wait_s": 16.125,
+        "killed": true,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\a_delay_sync_initial.log"
+      },
+      "marker_wait_s": 16.125,
+      "checkpoints_after_kill": 4,
+      "ledger_after_kill": {
+        "counts": {
+          "model_call:durability-model": 1,
+          "tool_start:slow_durability_tool": 1
+        },
+        "by_kind": {
+          "model_call": {
+            "durability-model": 1
+          },
+          "tool_start": {
+            "slow_durability_tool": 1
+          }
+        },
+        "total": 2
+      },
+      "resume_child": {
+        "exit_code": 0,
+        "marker_seen": false,
+        "marker_wait_s": null,
+        "killed": false,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\a_delay_sync_resume.log"
+      },
+      "resume_result": {
+        "mode": "sync",
+        "phase": "resume",
+        "thread_id": "spike02-a-delay-20261210-232937-b497-sync",
+        "pid": 33268,
+        "error": null,
+        "ledger": {
+          "counts": {
+            "model_call:durability-model": 2,
+            "tool_start:slow_durability_tool": 2,
+            "tool_done:slow_durability_tool": 1
+          },
+          "by_kind": {
+            "model_call": {
+              "durability-model": 2
+            },
+            "tool_start": {
+              "slow_durability_tool": 2
+            },
+            "tool_done": {
+              "slow_durability_tool": 1
+            }
+          },
+          "total": 5
+        }
+      },
+      "ledger_after_resume": {
+        "counts": {
+          "model_call:durability-model": 2,
+          "tool_start:slow_durability_tool": 2,
+          "tool_done:slow_durability_tool": 1
+        },
+        "by_kind": {
+          "model_call": {
+            "durability-model": 2
+          },
+          "tool_start": {
+            "slow_durability_tool": 2
+          },
+          "tool_done": {
+            "slow_durability_tool": 1
+          }
+        },
+        "total": 5
+      },
+      "checkpoints_after_resume": 7
+    },
+    "async": {
+      "experiment": "spike02-a-delay-20261210-232937-b497-async",
+      "thread": "spike02-a-delay-20261210-232937-b497-async",
+      "delay_seconds": 2.0,
+      "initial_child": {
+        "exit_code": 1,
+        "marker_seen": true,
+        "marker_wait_s": 6.36,
+        "killed": true,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\a_delay_async_initial.log"
+      },
+      "marker_wait_s": 6.36,
+      "checkpoints_after_kill": 0,
+      "ledger_after_kill": {
+        "counts": {
+          "model_call:durability-model": 1,
+          "tool_start:slow_durability_tool": 1
+        },
+        "by_kind": {
+          "model_call": {
+            "durability-model": 1
+          },
+          "tool_start": {
+            "slow_durability_tool": 1
+          }
+        },
+        "total": 2
+      },
+      "resume_child": {
+        "exit_code": 0,
+        "marker_seen": false,
+        "marker_wait_s": null,
+        "killed": false,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\a_delay_async_resume.log"
+      },
+      "resume_result": {
+        "mode": "async",
+        "phase": "resume",
+        "thread_id": "spike02-a-delay-20261210-232937-b497-async",
+        "pid": 32964,
+        "error": "EmptyInputError: Received no input for __start__",
+        "ledger": {
+          "counts": {
+            "model_call:durability-model": 1,
+            "tool_start:slow_durability_tool": 1
+          },
+          "by_kind": {
+            "model_call": {
+              "durability-model": 1
+            },
+            "tool_start": {
+              "slow_durability_tool": 1
+            }
+          },
+          "total": 2
+        }
+      },
+      "ledger_after_resume": {
+        "counts": {
+          "model_call:durability-model": 1,
+          "tool_start:slow_durability_tool": 1
+        },
+        "by_kind": {
+          "model_call": {
+            "durability-model": 1
+          },
+          "tool_start": {
+            "slow_durability_tool": 1
+          }
+        },
+        "total": 2
+      },
+      "checkpoints_after_resume": 0
+    }
+  },
+  "checks": {
+    "sync_has_durable_checkpoint_at_kill": true,
+    "async_loses_all_checkpoints_at_kill": true,
+    "async_cannot_resume_without_input": true,
+    "sync_has_more_checkpoints_than_async": true
+  },
+  "notes": [
+    "The delay is a test-only wrapper around AsyncPostgresSaver.aput/aput_writes.",
+    "sync waits for the checkpoint write before the next step; async schedules it and continues.",
+    "A lost checkpoint is not necessarily a lost model call: resume behavior is recorded separately."
+  ]
+}
