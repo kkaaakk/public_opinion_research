@@ -1,22 +1,25 @@
-# POR Spikes 01–02 — Deep Agents、持久化执行与运行治理
+# POR Spikes 01–03 — Deep Agents、持久化执行、运行治理与最小集成
 
 本目录是 Public Opinion Research（POR）技术 Spike 的独立实验工程。目标是验证 Deep Agents
-原生 Harness、LangGraph 持久化执行和运行治理的能力边界，为后续架构决策提供实际证据，
-而不是建设新版生产工程。
+原生 Harness、LangGraph 持久化执行、运行治理和最小舆情场景集成，为后续架构决策提供实际
+证据，而不是建设新版生产工程。
 
 - Spike 01 分支：`codex/spike-01-native-harness`
 - Spike 02 分支：`codex/spike-02-runtime-governance`
+- Spike 03 分支：`codex/spike-03-por-integration`
 - Python：3.11.9
-- 模型：`deepseek-flash`（OpenAI 兼容接口，`https://api.deepseek.com`）；Spike 01 实验 A 的
-  `sentiment-analyst` 使用 `deepseek-chat` 以验证子 Agent 独立模型配置；Spike 02 仅实验 A
-  使用真实模型，其余使用确定性模拟模型
+- 模型：Spike 01/02 使用 `deepseek-flash`（OpenAI 兼容接口，`https://api.deepseek.com`）；
+  Spike 01 实验 A 的 `sentiment-analyst` 使用 `deepseek-chat` 以验证子 Agent 独立模型配置；
+  Spike 03 使用 DeepSeek-V4.1-Flash，直连端点余额中断后改由 DashScope OpenAI 兼容端点
+  提供同族模型（详见 [03_por_integration/README.md](03_por_integration/README.md)）
 - 锁定依赖：`deepagents==0.7.48`、`langchain==1.5.3`、`langchain-core==1.9.3`、
   `langgraph==1.3.1`、`langchain-openai==1.8.8`；Spike 02 新增
   `langgraph-checkpoint-postgres==3.2.1`、`psycopg[binary]>=3.2`（完整锁定见 `uv.lock`）
 
-本工程不修改 `src/`、生产配置或根依赖，不依赖旧 POR 运行时实现，也不接入 Tavily、Apify
-或 Milvus。Spike 01 不接入 PostgreSQL；Spike 02 使用独立实验数据库
-`por_spike02`（容器 `por-spike02-postgres`，端口 `55432`），不触碰生产数据库。
+本工程不修改 `src/`、生产配置或根依赖，不依赖旧 POR 运行时实现。Spike 01 不接入
+PostgreSQL；Spike 02 使用独立实验数据库 `por_spike02`（容器 `por-spike02-postgres`，端口
+`55432`）；Spike 03 使用独立实验数据库 `por_spike03`（容器 `por-spike03-postgres`，端口
+`15543`），并接入 Tavily 真实检索。三者都不触碰生产数据库。
 
 ## 快速开始
 
@@ -41,6 +44,18 @@ uv run python 02_durable_execution/d1_budget.py
 uv run python 02_durable_execution/d2_cancel_retry.py
 uv run python 02_durable_execution/d3_observability.py
 uv run python 02_durable_execution/d4_hitl_permissions.py
+```
+
+Spike 03 需要独立 PostgreSQL（`spike03` 库）、`TAVILY_API_KEY` 与 DashScope 或 DeepSeek
+凭证（见 `03_por_integration/README.md`），然后：
+
+```powershell
+uv run python 03_por_integration/a_autonomy.py
+uv run python 03_por_integration/b_context_evidence.py
+uv run python 03_por_integration/c_trace_usage.py
+uv run python 03_por_integration/d_recovery.py
+uv run python 03_por_integration/e_metrics.py
+uv run python 03_por_integration/verify_citations.py
 ```
 
 `common/config.py` 先加载仓库根 `.env`，再加载本目录 `.env`（不覆盖已有值）。真实 Key 不会
@@ -83,24 +98,47 @@ spikes/deepagents/
 │   ├── d2_cancel_retry.py
 │   ├── d3_observability.py
 │   └── d4_hitl_permissions.py
+├── 03_por_integration/
+│   ├── README.md
+│   ├── scenario.md
+│   ├── final_tech_selection.md
+│   ├── porlib.py          # Tavily、参考工具、Agent 组装、事件/Usage 采集
+│   ├── a_autonomy.py
+│   ├── b_context_evidence.py
+│   ├── c_trace_usage.py
+│   ├── d_child.py
+│   ├── d_recovery.py
+│   ├── e_metrics.py
+│   ├── verify_citations.py
+│   └── fixtures/
+│       ├── references/REF-01..05.md
+│       └── skills/public-opinion-assessment/
 ├── results/01_native_harness/
 │   ├── subagents.json
 │   ├── workspace.json
 │   ├── skills.json
 │   └── context_management.json
-└── results/02_durable_execution/
-    ├── a_checkpoint.json
-    ├── a_durability_delay.json
-    ├── b_fault_recovery.json
-    ├── c_workspace.json
-    ├── d1_budget.json
-    ├── d2_cancel_retry.json
-    ├── d3_observability.json
-    └── d4_hitl_permissions.json
+├── results/02_durable_execution/
+│   ├── a_checkpoint.json
+│   ├── a_durability_delay.json
+│   ├── b_fault_recovery.json
+│   ├── c_workspace.json
+│   ├── d1_budget.json
+│   ├── d2_cancel_retry.json
+│   ├── d3_observability.json
+│   └── d4_hitl_permissions.json
+└── results/03_por_integration/
+    ├── a_autonomy.json
+    ├── b_context_evidence.json
+    ├── c_trace_usage.json
+    ├── d_recovery.json
+    ├── e_metrics.json
+    ├── citation_verification.json
+    └── 失败/迭代运行 *.json
 ```
 
-Spike 02 只新增实验与 `common/` 辅助模块，不创建 `03_por_integration/`，避免为尚未开展的
-实验预写实现。
+每轮 Spike 只新增自己的实验目录与 `results/` 证据，不修改前一轮实验代码；Spike 03
+复用 `common/` 的配置、PostgreSQL、账本与故障注入模块。
 
 ## 原生 Harness 的实际构成
 
@@ -342,6 +380,52 @@ DBOS 或其他方案做独立 Spike，不在本轮集成。
    Run 级对账、子 Agent 内部续跑/自定义 CompiledSubAgent、Workspace 保留与 GC、
    AsyncSubAgent/QuickJS、部署级后台任务与自动恢复、DBOS 对照（仅在需求明确时）。
 
+## Spike 03 — 最小舆情场景集成与最终技术选型
+
+Spike 03 把前两轮验证的能力组合成一个真实企业舆情研究任务，验证技术路线是否满足新版
+POR 的核心需求。它不是 MVP，不实现生产 RunManager/BudgetManager/Lifecycle/Supervisor，
+不引入 QuickJS、AsyncSubAgent、DBOS、Milvus 或正式 Sandbox。
+
+- 分支：`codex/spike-03-por-integration`
+- 场景：西贝莜面村 2025 年 9 月「预制菜」舆情（2025-09-10 至 2025-09-30）
+- 材料：`REF-01`–`REF-05` 固定参考材料（含唯一证据编号与原文 URL）+ Tavily 真实检索
+  + `public-opinion-assessment` Skill（风险矩阵与引用规则）
+- 模型：DeepSeek-V4.1-Flash。首轮直连 `api.deepseek.com` 时余额耗尽（402），后续改用
+  DashScope OpenAI 兼容端点；失败运行单独保留，模型家族不变
+
+### 五个实验的实际结果
+
+| 实验 | 结果 |
+|---|---|
+| A 原生能力组合 | 25 次模型请求、294,037 输入 tokens、173.1s；读取 Skill 正文/参考、10 次真实检索、同一轮并行委派 2 个子 Agent（58.6s/74.4s）、子 Agent 写入 2 个 workspace 文件；主 Agent 用 `task` 摘要汇总，未直接读文件；最终 11,146 字符研判，35 个 REF、21 个 URL、`POR-RISK-L4` |
+| B 上下文与证据 | 实验阈值 20,000/1,200 tokens；7 次原生摘要、历史归档 71,067 字符（7 段）、3 个工具结果外部化；压缩后 13 次回查原文；最终 13,569 字符研判，31 个 REF、15 个 URL、`POR-RISK-L4`；21/15/8/9 处事实分级标注 |
+| C 轨迹与 Usage | A/B/D 合计 94 次模型请求、1,148,397 输入 / 175,501 输出 tokens、129 次工具调用；主/子/摘要/恢复可按身份与 namespace 区分；摘要无专用事件，按输入标记识别；未做账单对账 |
+| D 真实恢复 | 两个子 Agent 完成并写入 workspace 后 `taskkill /T /F`；恢复进程 2 次模型请求、0 次子 Agent 重跑、1 次受控工具重执行、2 次读 workspace；最终 11,568 字符研判，34 个 REF、8 个 URL、`POR-RISK-L4`；checkpoint 57→64 |
+| E 运行开销 | A/B/D 分别 173.1s/553.2s/202.6s；输入峰值 37,921/23,633/未知；checkpoint 68/112/64；blob 1.02/1.45/1.22MB；无重复检索，但 A/B 重复读取同一 REF 2–4 次 |
+
+引用核验：A/B/D 三份报告共 343 处 REF 引用，0 个虚构 REF、0 个未知 URL、0 个可能错配；
+关键事实命中 9/10、10/10、9/10。A 未显式使用「分析推断」标签，B 标注最完整；这属于
+提示遵循问题，不是引用错误。
+
+### 本轮结论
+
+1. Deep Agents + LangGraph + PostgreSQL **满足最小闭环**：自主组合工具/Skill/子 Agent、
+   证据引用、压缩后回查、进程终止后恢复都实际完成。
+2. **不需要保留 DBOS**；没有发现架构级阻塞，不需要重新选型。
+3. 旧版 Agent 主循环、Harness、工具执行、工作区、压缩/归档、Skill 加载、子 Agent 编排、
+   checkpoint、HITL 骨架、瞬时重试、调用次数限流可以不再迁移。
+4. 必须应用层实现：Run 生命周期/自动恢复、Token 预算与物理回执、权限/证据授权、
+   工具幂等、Workspace 保留/GC、交付与审计。
+5. 已知但 MVP 可接受的限制：子 Agent 不内部续跑、摘要不保证保留证据 ID、StateBackend
+   存储放大、DeepSeek 无 model profile、reasoning 计入 `max_tokens`、并行依赖模型决策。
+6. MVP 设计重点：Run/Thread/Tenant 边界、恢复 supervisor、预算记账、证据治理、
+   压缩/存储策略、工具幂等、模型适配、交付/API、评测。
+
+完整能力矩阵与六个问题的回答见
+[03_por_integration/final_tech_selection.md](03_por_integration/final_tech_selection.md)；
+实验运行方式、逐项证据与失败记录见
+[03_por_integration/README.md](03_por_integration/README.md)。
+
 ## Spike 01 原生能力矩阵
 
 | 能力 | 原生实现机制 | 实验结果 | 已知限制 | POR 后续处理建议 |
@@ -399,25 +483,38 @@ DBOS 或其他方案做独立 Spike，不在本轮集成。
 | DBOS 与本方案集成 | 未集成、未验证 |
 | AsyncSubAgent 远程部署、MemoryMiddleware、StoreBackend、LocalShell/LangSmithSandbox 安全边界 | 尚未验证 |
 | DeepSeek 1M 真实长上下文、摘要质量、精确计费对账 | 尚未验证 |
+| 真实 Tavily 检索、Skill 按需读取、并行 task、子 Agent 写 workspace | 官方文档 + 源码 + Spike 03 A/B 实测 |
+| 压缩后回查原文并完成报告 | Spike 03 B 实测（20,000/1,200 实验阈值）；生产 111,411 阈值未触发 |
+| 子 Agent 已完成结果跨进程复用、未完成工具重执行 | Spike 03 D 实测 |
+| 生产压缩阈值 111,411 tokens（131,072 × 0.85） | 配置存在；A 的输入峰值 37,921，未触发 |
+| DeepSeek 官方端点长期可用性 | 未验证；Spike 03 首轮遇到 402 余额中断 |
+| 报告事实分级标注的一致性 | 观测到差异：B 完整，A 未使用「分析推断」标签 |
 
-## Spike 03 需要继续验证
+## MVP 前仍需解决
 
-1. 真实长上下文下的摘要质量、证据 ID 保留率与压缩阈值。
-2. Run 级 Token 预算、实际 Usage 对账、超支拦截与物理回执。
-3. 子 Agent 内部续跑（自定义 CompiledSubAgent）与批量扇出。
-4. 多租户 Workspace 隔离、文件保留/GC、对象存储或 StoreBackend。
-5. AsyncSubAgent/QuickJS 的沙箱安全与角色注册表。
-6. 部署级后台任务、异常任务自动恢复与 LangGraph Agent Server。
-7. DBOS 对照（仅当后台调度/租约/强一致副作用成为明确需求）。
+Spike 03 已完成技术路线验收，以下问题进入 MVP 详细设计，不再作为 Spike 任务：
+
+1. Run 生命周期与自动恢复 supervisor：异常任务发现、租约、重入、取消。
+2. Run 级 Token 预算、物理调用回执、主/子/摘要/重试/恢复的 Usage 汇总与超支拦截。
+3. 多租户 Workspace 隔离、文件保留/GC、对象存储或 StoreBackend。
+4. 证据授权、引用审计、压缩后回查的生产级约束。
+5. 工具幂等/外部副作用策略、超时与取消的统一执行器。
+6. 结构化子 Agent 结果契约（`response_format`）与批量扇出。
+7. 部署级后台任务、异常任务自动恢复与 LangGraph Agent Server。
 8. HITL 的 edit/respond 决策、审批 UI 与 Run 状态联动。
-9. 结构化子 Agent 结果契约（`response_format`）与主 Agent 聚合。
+9. DeepSeek/其他供应商的余额、限流、reasoning token 预算与故障降级。
+10. 旧版 POR 的 RAG、Apify、Tavily、History 投影与新版 Run 边界的迁移顺序。
 
 ## 运行成本
 
 Spike 01 最终保留的四份结果合计 **42 次模型调用、约 172k tokens**（A 6 次/22.4k，B 16 次/
 54.0k，C 10 次/35.4k，D 10 次/60.4k）。Spike 02 只有实验 A 使用真实模型：**3 次调用、
 9,056 tokens**（初始 5,936 + 恢复 3,120）；其余实验使用确定性模拟模型，不产生 provider
-费用。调试和失败重跑未计入该数字。每次真实运行的实际 Usage 见对应 JSON 的 `usage` 字段。
+费用。Spike 03 的最终证据运行（A/B/C/D/E）合计 **94 次模型请求、1,148,397 输入 /
+175,501 输出 tokens**；失败与迭代运行另计 **188 次请求、2,983,618 输入 / 257,706 输出
+tokens**（DeepSeek 余额中断、递归上限、输出预算与阈值调试）。调试和失败重跑在
+Spike 01/02 中未计入保留结果，在 Spike 03 中单独列示。每次真实运行的实际 Usage 见对应
+JSON 的 `usage` 字段。
 
 ## 源码与文档参考
 
@@ -459,10 +556,13 @@ Spike 01 最终保留的四份结果合计 **42 次模型调用、约 172k token
 ## 边界声明
 
 - Spike 01 没有接入 PostgreSQL、DBOS、Tavily、Apify、Milvus；Spike 02 只接入独立实验
-  PostgreSQL，未接入 DBOS、真实舆情数据源或生产数据库。
+  PostgreSQL；Spike 03 接入独立实验 PostgreSQL 与 Tavily，未接入 DBOS、Apify、Milvus、
+  生产数据库或生产 API。
 - 没有修改第三方框架源码；没有修改生产代码、业务配置或根依赖。Spike 02 的
   `DelayedAsyncPostgresSaver` 是测试用子类，只延迟写入。
-- Spike 02 没有实现生产 RunManager、BudgetManager、Lifecycle、任务调度器或工具幂等账本，
-  也没有做压力测试或完整舆情研究。
+- Spike 02 没有实现生产 RunManager、BudgetManager、Lifecycle、任务调度器或工具幂等账本。
+- Spike 03 没有实现生产 RunManager、BudgetManager、Lifecycle、Supervisor、正式 Skill 库、
+  数据/评测中台或 Sandbox；没有做压力测试，也没有运行旧版 POR 全量测试。
+- Spike 03 的模型由 DashScope OpenAI 兼容端点提供；直连 DeepSeek 的余额中断已单独记录。
 - 结论以实际运行证据为准；文档描述与源码不一致处已在“验证状态分级”中标出。
-- Spike 02 完成后停止，不自动进入 Spike 03 或正式 MVP 开发。
+- Spike 03 完成后停止，等待人工验收，不自动进入 MVP 开发。

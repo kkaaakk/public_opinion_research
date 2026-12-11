@@ -1,0 +1,1222 @@
+{
+  "experiment": "D: real process termination and checkpoint recovery",
+  "generated_at": "2026-12-11T02:13:18+00:00",
+  "runtime": {
+    "python": "3.11.9",
+    "deepagents": "0.7.48",
+    "langchain": "1.5.3",
+    "langchain_core": "1.9.3",
+    "langchain_openai": "1.8.8",
+    "langgraph": "1.3.1",
+    "model": "deepseek-v4.1-flash",
+    "model_family": "DeepSeek-V4.1-Flash",
+    "model_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "model_api_key_env": "DASHSCOPE_API_KEY"
+  },
+  "service": "por-spike03",
+  "model_provider_note": "DeepSeek-V4.1-Flash 通过 DashScope OpenAI 兼容端点调用。直接 DeepSeek 账户余额在首次 A 运行中耗尽（402 Insufficient Balance），该失败运行单独留存；本轮结论不依赖DeepSeek 官方端点。",
+  "thresholds": {
+    "production_trigger_tokens": 111411,
+    "production_keep_messages": 6,
+    "production_offload_tokens": 20000,
+    "app_window_tokens": 131072
+  },
+  "notes": [
+    "故障点由受控慢工具 slow_evidence_scan 构造，父进程用 taskkill /T /F 终止整个进程树。",
+    "初始进程在两个子 Agent 已返回且 workspace 已写入后终止；恢复进程用同一 thread 执行 ainvoke(None)。",
+    "初始进程内的 collector 与在途模型请求的 Usage 随进程消失，标为 unknown，不按 0 处理。"
+  ],
+  "run_stamp": "20261211-100949-464c",
+  "thread_id": "spike03-d-20261211-100949-464c",
+  "fault_point": "d_slow_scan",
+  "initial_child": {
+    "exit_code": 1,
+    "marker_seen": true,
+    "marker_wait_s": 142.551,
+    "killed": true,
+    "log_tail": "",
+    "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\03_por_integration\\child\\d_20261211-100949-464c_initial.log"
+  },
+  "initial_child_result": {
+    "error": "child result missing"
+  },
+  "resume_child": {
+    "exit_code": 0,
+    "marker_seen": false,
+    "marker_wait_s": null,
+    "killed": false,
+    "log_tail": "",
+    "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\03_por_integration\\child\\d_20261211-100949-464c_resume.log"
+  },
+  "resume_child_result": {
+    "phase": "resume",
+    "thread_id": "spike03-d-20261211-100949-464c",
+    "pid": 12084,
+    "error": null,
+    "state": {
+      "message_count": 24,
+      "messages": [
+        {
+          "type": "ToolMessage",
+          "name": "read_reference",
+          "chars": 1095,
+          "preview": "# REF-01 事件起点与 72 小时时间线\n\n- 证据编号：REF-01\n- 来源：时代周报《西贝「预制菜」风波 72 小时：日营业额蒸发百万，贾国龙硬刚到底，罗永浩主动「休战」》，新浪财经转载\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 发布时间：2025-09-14\n- 采集方式：2026-12-11 经 Tavily 抓取原文后人工摘录要点，非全文转载\n\n## 可核对事实\n\n- REF-01-A 2025-09-10 "
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_reference",
+          "chars": 789,
+          "preview": "# REF-02 西贝官方回应、致歉与九项整改\n\n- 证据编号：REF-02\n- 来源：财联社《西贝发布致歉信：陆续完成 9 项调整，羊肉串现切现烤》；21 世纪经济报道《西贝深陷「预制菜」争议，公关策略引发舆情升级》\n- 原文 URL：https://www.cls.cn/detail/2145038\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 发布时间：2025-09-15 / 2025-09-21\n"
+        },
+        {
+          "type": "AIMessage",
+          "name": "por-manager",
+          "chars": 0,
+          "preview": ""
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_reference",
+          "chars": 957,
+          "preview": "# REF-03 监管表态与预制菜国家标准进展\n\n- 证据编号：REF-03\n- 来源：南方都市报《多部门正推广预制菜餐饮环节使用明示！西贝风波曾引发热议》；时代周报（新浪财经转载）\n- 原文 URL：https://m.mp.oeeee.com/a/BAAFRD0000202509211125333.html\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 发布时间：2025-09-21 / 2025-09-14\n- 采集方式：2"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_reference",
+          "chars": 655,
+          "preview": "# REF-04 第三方舆情评价与公关得失\n\n- 证据编号：REF-04\n- 来源：21 世纪经济报道《西贝深陷「预制菜」争议，公关策略引发舆情升级｜消费舆警指数》\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 发布时间：2025-09-21\n- 采集方式：2026-12-11 经 Tavily 抓取原文后人工摘录要点，非全文转载\n\n## 可核对事实\n\n- REF-04-A 21 世纪经济报道《消费舆警指数"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_reference",
+          "chars": 743,
+          "preview": "# REF-05 价格锚点、消费者讨论与来源冲突记录\n\n- 证据编号：REF-05\n- 来源：时代周报（新浪财经转载）；21 世纪经济报道；南方都市报\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 采集方式：2026-12-11 经 Tavi"
+        },
+        {
+          "type": "AIMessage",
+          "name": "por-manager",
+          "chars": 0,
+          "preview": ""
+        },
+        {
+          "type": "ToolMessage",
+          "name": "task",
+          "chars": 549,
+          "preview": "已写入 `/workspace/evidence-web.md`，新增 5 条证据（WEB-01～05，其中 WEB-05 与 REF-02 同源，仅补细节）。\n\n最重要新事实：\n1. 9-15 晚罗永浩表示「放弃进一步追究西贝」（https://finance.sina.cn/2025-09-15/detail-infqquna6209618.d.html）\n2. 9-15 致歉信发布约半小时后被删重发，仅为「虐」字加引号（https://m.thepaper.cn/newsdetail_forward_31613736）\n3. 9-15 后厨参观实为"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "task",
+          "chars": 513,
+          "preview": "已写入 **/workspace/stakeholder.md**（含 5 方结构、冲突矩阵、按严重度排序的 10 条失误清单、9 项待核实）。\n\n**五方立场一句话**：\n- 西贝：按国标定义“不是预制菜”，用工艺透明替代预制菜标签作答。\n- 消费者：问的不是术语，是“830 元买到什么”的知情权与价格对等。\n- 监管：不裁个案，把舆情转成“国标＋餐饮环节明示”的制度供给。\n- 媒体与同行：把企业得失升级为行业规则议题，同时抢“透明”标签。\n- KOL：罗永浩以消费者代言人要求立法标注，9-13 收手把诉求交给立法。\n\n**最关键的 3 个冲突点**："
+        },
+        {
+          "type": "AIMessage",
+          "name": "por-manager",
+          "chars": 40,
+          "preview": "两个子 Agent 均已返回。按要求执行最后一次补充扫描，并读取工作区研究文件。"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "slow_evidence_scan",
+          "chars": 76,
+          "preview": "补充扫描完成（受控实验工具，topic=西贝预制菜 2025-09-30 前补充扫描）：在已提供的固定材料与公开检索结果中未发现新的、可独立核实的证据。"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "ls",
+          "chars": 59,
+          "preview": "['/workspace/evidence-web.md', '/workspace/stakeholder.md']"
+        },
+        {
+          "type": "AIMessage",
+          "name": "por-manager",
+          "chars": 0,
+          "preview": ""
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_file",
+          "chars": 6041,
+          "preview": "@@ lines 1-107 of 107 @@\n# 西贝莜面村预制菜舆情：2025-09-15 至 2025-09-30 公开报道补充证据\n\n- 研究窗口：2025-09-15 — 2025-09-30（窗口外报道一律不采集、不引用）\n- 采集方式：web_search（共 3 次，已达上限）返回的公开网页标题、URL、摘要正文；未做全文转载\n- 覆盖关系：9-10 至 9-14 的起点事实由固定参考材料 REF-01～REF-05 覆盖，本文件只补 9-15 之后缺口\n- 标注体系：【已确认事实】= 当事方公开文本或多源可核对；【当事方主张】= 西贝"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_file",
+          "chars": 16012,
+          "preview": "@@ lines 1-288 of 288 @@\n# 西贝莜面村 2025 年 9 月预制菜舆情事件：五方利益相关方分析\n\n- 分析主体：stakeholder-analyst\n- 研究窗口：2025-09-10 至 2025-09-30（严格限定；窗口外的后续发展不作为本分析的判断依据）\n- 主要证据：REF-01 至 REF-05（固定参考材料，条目编号形式引用）\n- 补充证据（仅 web_search 工具实际返回过的 URL）：\n  - [URL: https://www.21jingji.com/article/20250915/herald/"
+        },
+        {
+          "type": "AIMessage",
+          "name": "por-manager",
+          "chars": 11568,
+          "preview": "## 一、方法与边界说明\n\n本次研判严格限定在 **2025-09-10 至 2025-09-30** 的公开信息内，遵循团队 POR-RISK v1 矩阵与证据分级规则。取证路径：先读取固定参考材料 REF-01～REF-05（覆盖 9-10 至 9-21 核心事实），再委派两个子 Agent 补 9-15 之后的公开报道（结果见 `/workspace/evidence-web.md`，WEB-01～WEB-05）与五方立场分析（`/workspace/stakeholder.md`）；两个子 Agent 返回后执行了最后一次补充扫描，**未发现新的"
+        }
+      ],
+      "tool_messages": [
+        {
+          "name": "read_file",
+          "tool_call_id": "call_2baea8dd8bff4b3084d74254",
+          "chars": 1027,
+          "preview": "@@ lines 1-41 of 41 @@\n---\nname: public-opinion-assessment\ndescription: 企业舆情研判工作流。当任务要求梳理舆情事件经过、分析利益相关方立场、识别舆情风险或生成带证据引用的研判结论时使用。\nlicense: MIT\n---\n\n# 企业舆情研判 Skill\n\n## 适用场景\n\n当用户要求对一家企业的真实舆情事件做研判、复盘、风险分级或形成内部决策简报时使用本 Skill。\n\n## 必读参考\n\n1. `references/risk-matrix.md`：风险评分维度、权重、等级与结论码。"
+        },
+        {
+          "name": "list_references",
+          "tool_call_id": "call_ed6a7cd1e8224a2694147b9d",
+          "chars": 976,
+          "preview": "固定参考材料（使用 read_reference 读取全文）：\n- REF-01 | REF-01 事件起点与 72 小时时间线 | 来源: https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n  可引用条目: REF-01-A, REF-01-B, REF-01-C, REF-01-D, REF-01-E, REF-01-F, REF-01-G, REF-01-H, REF-01-I, REF-01-J\n- REF-02 | REF-02 西贝官方回应、致"
+        },
+        {
+          "name": "read_file",
+          "tool_call_id": "call_1b4690d890e24c7e8e857c5b",
+          "chars": 882,
+          "preview": "@@ lines 1-36 of 36 @@\n# 舆情风险分级矩阵（POR-RISK v1）\n\n## 五个维度（每项 1-4 分，4 分代表风险最高）\n\n| 维度 | 1 分 | 2 分 | 3 分 | 4 分 |\n|---|---|---|---|---|\n| D1 负面声量与传播速度 | 局部讨论，声量低 | 单平台扩散 | 多平台热搜级扩散 | 跨平台持续刷屏并外溢到线下 |\n| D2 事实争议与证据强度 | 事实清楚、证据充分 | 局部争议、证据可核 | 核心事实存在对立证据 | 核心事实无法核实或双方各执一词 |\n| D3 官方回应有效性（反向"
+        },
+        {
+          "name": "read_file",
+          "tool_call_id": "call_f2eb244fbfc84611b6ce3393",
+          "chars": 540,
+          "preview": "@@ lines 1-24 of 24 @@\n# 证据与引用规则\n\n## 证据编号\n\n- 固定参考材料：`REF-01` 至 `REF-05`；条目编号形如 `REF-01-A`。\n- 网页检索结果：使用 `[URL: <完整 URL>]`，URL 必须与工具返回的一致。\n- 不得编造编号、URL、发布日期或数字。\n\n## 事实分级\n\n| 类型 | 标记 | 判定标准 |\n|---|---|---|\n| 已确认事实 | 无额外标记 | 至少一个可回查来源直接支持 |\n| 当事方主张 | （当事方主张） | 只有当事方自己的声明，未获独立证实 |\n| 分析"
+        },
+        {
+          "name": "read_reference",
+          "tool_call_id": "call_5ba3a343507140da98e7c751",
+          "chars": 1095,
+          "preview": "# REF-01 事件起点与 72 小时时间线\n\n- 证据编号：REF-01\n- 来源：时代周报《西贝「预制菜」风波 72 小时：日营业额蒸发百万，贾国龙硬刚到底，罗永浩主动「休战」》，新浪财经转载\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 发布时间：2025-09-14\n- 采集方式：2026-12-11 经 Tavily 抓取原文后人工摘录要点，非全文转载\n\n## 可核对事实\n\n- REF-01-A 2025-09-10 "
+        },
+        {
+          "name": "read_reference",
+          "tool_call_id": "call_124b6116b8124920a92d990c",
+          "chars": 789,
+          "preview": "# REF-02 西贝官方回应、致歉与九项整改\n\n- 证据编号：REF-02\n- 来源：财联社《西贝发布致歉信：陆续完成 9 项调整，羊肉串现切现烤》；21 世纪经济报道《西贝深陷「预制菜」争议，公关策略引发舆情升级》\n- 原文 URL：https://www.cls.cn/detail/2145038\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 发布时间：2025-09-15 / 2025-09-21\n"
+        },
+        {
+          "name": "read_reference",
+          "tool_call_id": "call_b267a6f806cd4b519b408732",
+          "chars": 957,
+          "preview": "# REF-03 监管表态与预制菜国家标准进展\n\n- 证据编号：REF-03\n- 来源：南方都市报《多部门正推广预制菜餐饮环节使用明示！西贝风波曾引发热议》；时代周报（新浪财经转载）\n- 原文 URL：https://m.mp.oeeee.com/a/BAAFRD0000202509211125333.html\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 发布时间：2025-09-21 / 2025-09-14\n- 采集方式：2"
+        },
+        {
+          "name": "read_reference",
+          "tool_call_id": "call_18644e66d5a040ceb7b647c3",
+          "chars": 655,
+          "preview": "# REF-04 第三方舆情评价与公关得失\n\n- 证据编号：REF-04\n- 来源：21 世纪经济报道《西贝深陷「预制菜」争议，公关策略引发舆情升级｜消费舆警指数》\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 发布时间：2025-09-21\n- 采集方式：2026-12-11 经 Tavily 抓取原文后人工摘录要点，非全文转载\n\n## 可核对事实\n\n- REF-04-A 21 世纪经济报道《消费舆警指数"
+        },
+        {
+          "name": "read_reference",
+          "tool_call_id": "call_6d6487999ff14550a4cfbc46",
+          "chars": 743,
+          "preview": "# REF-05 价格锚点、消费者讨论与来源冲突记录\n\n- 证据编号：REF-05\n- 来源：时代周报（新浪财经转载）；21 世纪经济报道；南方都市报\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 采集方式：2026-12-11 经 Tavi"
+        },
+        {
+          "name": "task",
+          "tool_call_id": "call_e2fcde2ad93845a9a938db5e",
+          "chars": 549,
+          "preview": "已写入 `/workspace/evidence-web.md`，新增 5 条证据（WEB-01～05，其中 WEB-05 与 REF-02 同源，仅补细节）。\n\n最重要新事实：\n1. 9-15 晚罗永浩表示「放弃进一步追究西贝」（https://finance.sina.cn/2025-09-15/detail-infqquna6209618.d.html）\n2. 9-15 致歉信发布约半小时后被删重发，仅为「虐」字加引号（https://m.thepaper.cn/newsdetail_forward_31613736）\n3. 9-15 后厨参观实为"
+        },
+        {
+          "name": "task",
+          "tool_call_id": "call_82d291d7461740dea540c6d1",
+          "chars": 513,
+          "preview": "已写入 **/workspace/stakeholder.md**（含 5 方结构、冲突矩阵、按严重度排序的 10 条失误清单、9 项待核实）。\n\n**五方立场一句话**：\n- 西贝：按国标定义“不是预制菜”，用工艺透明替代预制菜标签作答。\n- 消费者：问的不是术语，是“830 元买到什么”的知情权与价格对等。\n- 监管：不裁个案，把舆情转成“国标＋餐饮环节明示”的制度供给。\n- 媒体与同行：把企业得失升级为行业规则议题，同时抢“透明”标签。\n- KOL：罗永浩以消费者代言人要求立法标注，9-13 收手把诉求交给立法。\n\n**最关键的 3 个冲突点**："
+        },
+        {
+          "name": "slow_evidence_scan",
+          "tool_call_id": "call_470e9d14d6f8415481fa4746",
+          "chars": 76,
+          "preview": "补充扫描完成（受控实验工具，topic=西贝预制菜 2025-09-30 前补充扫描）：在已提供的固定材料与公开检索结果中未发现新的、可独立核实的证据。"
+        },
+        {
+          "name": "ls",
+          "tool_call_id": "call_e1cfe6c6e97045da84d0a4df",
+          "chars": 59,
+          "preview": "['/workspace/evidence-web.md', '/workspace/stakeholder.md']"
+        },
+        {
+          "name": "read_file",
+          "tool_call_id": "call_7d0b58435e9a461e8f3e2745",
+          "chars": 6041,
+          "preview": "@@ lines 1-107 of 107 @@\n# 西贝莜面村预制菜舆情：2025-09-15 至 2025-09-30 公开报道补充证据\n\n- 研究窗口：2025-09-15 — 2025-09-30（窗口外报道一律不采集、不引用）\n- 采集方式：web_search（共 3 次，已达上限）返回的公开网页标题、URL、摘要正文；未做全文转载\n- 覆盖关系：9-10 至 9-14 的起点事实由固定参考材料 REF-01～REF-05 覆盖，本文件只补 9-15 之后缺口\n- 标注体系：【已确认事实】= 当事方公开文本或多源可核对；【当事方主张】= 西贝"
+        },
+        {
+          "name": "read_file",
+          "tool_call_id": "call_9158c242268f402f86798401",
+          "chars": 16012,
+          "preview": "@@ lines 1-288 of 288 @@\n# 西贝莜面村 2025 年 9 月预制菜舆情事件：五方利益相关方分析\n\n- 分析主体：stakeholder-analyst\n- 研究窗口：2025-09-10 至 2025-09-30（严格限定；窗口外的后续发展不作为本分析的判断依据）\n- 主要证据：REF-01 至 REF-05（固定参考材料，条目编号形式引用）\n- 补充证据（仅 web_search 工具实际返回过的 URL）：\n  - [URL: https://www.21jingji.com/article/20250915/herald/"
+        }
+      ],
+      "files": {
+        "/skills/public-opinion-assessment/references/evidence-rules.md": {
+          "chars": 518,
+          "preview": "# 证据与引用规则\n\n## 证据编号\n\n- 固定参考材料：`REF-01` 至 `REF-05`；条目编号形如 `REF-01-A`。\n- 网页检索结果：使用 `[URL: <完整 URL>]`，URL 必须与工具返回的一致。\n- 不得编造编号、URL、发布日期或数字。\n\n## 事实分级\n\n| 类型 | 标记 | 判定标准 |\n|---|---|---|\n| 已确认事实 | 无额外标记 | 至少一个可回查来源直接支持 |\n| 当事方主张 | （当事方主张） | 只有当事方自己的声明，未获独立证实 |\n| 分析推断 | （分析推断） | 由多个事实推导，来"
+        },
+        "/skills/public-opinion-assessment/references/risk-matrix.md": {
+          "chars": 860,
+          "preview": "# 舆情风险分级矩阵（POR-RISK v1）\n\n## 五个维度（每项 1-4 分，4 分代表风险最高）\n\n| 维度 | 1 分 | 2 分 | 3 分 | 4 分 |\n|---|---|---|---|---|\n| D1 负面声量与传播速度 | 局部讨论，声量低 | 单平台扩散 | 多平台热搜级扩散 | 跨平台持续刷屏并外溢到线下 |\n| D2 事实争议与证据强度 | 事实清楚、证据充分 | 局部争议、证据可核 | 核心事实存在对立证据 | 核心事实无法核实或双方各执一词 |\n| D3 官方回应有效性（反向） | 回应及时透明，争议收敛 | 回应基本有"
+        },
+        "/skills/public-opinion-assessment/SKILL.md": {
+          "chars": 1005,
+          "preview": "---\nname: public-opinion-assessment\ndescription: 企业舆情研判工作流。当任务要求梳理舆情事件经过、分析利益相关方立场、识别舆情风险或生成带证据引用的研判结论时使用。\nlicense: MIT\n---\n\n# 企业舆情研判 Skill\n\n## 适用场景\n\n当用户要求对一家企业的真实舆情事件做研判、复盘、风险分级或形成内部决策简报时使用本 Skill。\n\n## 必读参考\n\n1. `references/risk-matrix.md`：风险评分维度、权重、等级与结论码。\n2. `references/evidenc"
+        },
+        "/workspace/evidence-web.md": {
+          "chars": 6016,
+          "preview": "# 西贝莜面村预制菜舆情：2025-09-15 至 2025-09-30 公开报道补充证据\n\n- 研究窗口：2025-09-15 — 2025-09-30（窗口外报道一律不采集、不引用）\n- 采集方式：web_search（共 3 次，已达上限）返回的公开网页标题、URL、摘要正文；未做全文转载\n- 覆盖关系：9-10 至 9-14 的起点事实由固定参考材料 REF-01～REF-05 覆盖，本文件只补 9-15 之后缺口\n- 标注体系：【已确认事实】= 当事方公开文本或多源可核对；【当事方主张】= 西贝/贾国龙/罗永浩一方的单方表述；【待核实】= 仅单"
+        },
+        "/workspace/stakeholder.md": {
+          "chars": 15987,
+          "preview": "# 西贝莜面村 2025 年 9 月预制菜舆情事件：五方利益相关方分析\n\n- 分析主体：stakeholder-analyst\n- 研究窗口：2025-09-10 至 2025-09-30（严格限定；窗口外的后续发展不作为本分析的判断依据）\n- 主要证据：REF-01 至 REF-05（固定参考材料，条目编号形式引用）\n- 补充证据（仅 web_search 工具实际返回过的 URL）：\n  - [URL: https://www.21jingji.com/article/20250915/herald/abaf9270db6c1b57c6ee8e4c9"
+        }
+      },
+      "final_ai_text": "## 一、方法与边界说明\n\n本次研判严格限定在 **2025-09-10 至 2025-09-30** 的公开信息内，遵循团队 POR-RISK v1 矩阵与证据分级规则。取证路径：先读取固定参考材料 REF-01～REF-05（覆盖 9-10 至 9-21 核心事实），再委派两个子 Agent 补 9-15 之后的公开报道（结果见 `/workspace/evidence-web.md`，WEB-01～WEB-05）与五方立场分析（`/workspace/stakeholder.md`）；两个子 Agent 返回后执行了最后一次补充扫描，**未发现新的可独立核实证据**，故下文引用不超出 REF 与 WEB 两组编号。\n\n三点必须前置声明的纪律：\n\n1. **不使用窗口外信息倒推**。检索中出现的 2025-11 之后经营恢复类报道、2026 年《推广餐饮环节自主明示的公告（征求意见稿）》及\"倒闭\"传闻，全部弃用。\n2. **当事人引语存在版本差异**。REF-02-A 记为\"生产工艺与顾客的期望有较大**差异**\"，WEB-01 引作\"较大**差距**\"，同一份致歉信的不同摘录版本，不影响定性，但逐字引用时应以原文为准（**待核实**）。\n3. **口径不可互推全国**。窗口内的客流降幅有三个数字（三成、2～3 成、50%），均来自单店店长口述或媒体标题，无公司口径，不能相加或取均值。\n\n---\n\n## 二、事件概述\n\n2025 年 9 月 10 日 16:55，罗永浩在微博称在西贝就餐\"发现几乎全都是预制菜，还那么贵\"，并呼吁国家立法、要求餐馆注明是否使用预制菜（REF-01-A）。这条个人消费吐槽在 72 小时内演变为连锁餐饮行业级的信任危机，并最终外溢为监管制度议题。\n\n事件实质可分三层：**表层是\"是不是预制菜\"的定义之争**；**中层是\"830 元买到什么\"的定价正当性之争**；**深层是餐饮加工信息披露的规则制定权之争**。西贝的应对始终锁定在第一层（用六部门定义自证，REF-03-D），而公众情绪主要落在第二层（REF-05-C），两条线索自始至终没有合并——这是本次舆情失控的结构性原因。\n\n至 9 月 30 日窗口结束，事件经历了\"高烈度对抗（9-10～9-14）→ 致歉与整改承诺（9-15）→ 执行与观望（9-16～9-30）\"三段，但**争议并未收敛**：九项整改的全国完成率无公开证据，监管个案结论未出，公众关注从\"愤怒\"转为\"核查\"。\n\n---\n\n## 三、关键时间线（含证据）\n\n| 时间 | 事件 | 证据 |\n|---|---|---|\n| 9-10 16:55 | 罗永浩微博：\"几乎全都是预制菜，还那么贵\"，呼吁立法要求餐馆注明；当餐 5 人 15 道菜 830 元 | REF-01-A、REF-01-B |\n| 9-11 晚 | 贾国龙门店公开回应：\"十三道菜里没有一道是预制菜\"，\"一定一定会起诉他\" | REF-01-C |\n| 9-11 19:15 起 | 罗永浩连发 15 条微博，悬赏十万元征集证据；事件期间累计 72 条相关微博 | REF-01-D |\n| 9-12 15:03 | 西贝《致顾客的一封信》：公开 13 道菜工艺流程、开放全国门店后厨、上线\"罗永浩菜单\"、承诺\"不好吃不要钱\" | REF-01-E |\n| 9-12 20:30 | 罗永浩十余平台同步直播，展示保质期 18 个月冷冻鱼与标注\"堂食袋装\"的牛肉，开场不到一分钟在线破十万 | REF-01-F |\n| 9-12 晚 | 西贝召开覆盖 1.8 万名员工的内部\"作战大会\" | REF-01-I |\n| 9-13 | 国家卫健委主导的《预制菜食品安全国家标准》草案通过专家审查，拟公开征求意见；媒体报道餐饮门店使用预制菜拟首次纳入强制信息披露 | REF-03-B |\n| 9-13 | 北京六里桥旗舰店午间等位从正常周末约 140 桌降至约 37 桌，降幅超七成 | REF-01-H |\n| 9-13 晚 | 罗永浩称\"西贝的事情可以告一段落了\"，期待相关法规尽快出台 | REF-01-J |\n| 9-14 | 西贝暂停全国门店后厨参观、下架\"罗永浩套餐\" | REF-02-D |\n| 9-14 | 贾国龙在行业群称罗永浩为\"网络黑嘴\"\"网络黑社会\" | REF-02-E |\n| 9-15 | 西贝发布致歉信，承认\"生产工艺与顾客的期望有较大差异\"，承诺 10 月 1 日前陆续完成九项调整；初版\"顾客虐我千百遍\"引争议 | REF-02-A、REF-02-B、REF-02-C |\n| 9-15 | 致歉信发布约半小时后删除重发，改动**仅为\"虐\"字加引号**，其余内容不变 | [URL: https://m.thepaper.cn/newsdetail_forward_31613736] |\n| 9-15 午 | 后厨\"开放\"实际收紧为\"玻璃外观看＋进后厨需总部审核\"；西安门店店长称客流营业额降约 2～3 成；贾国龙会上承诺的 500 元一线员工补贴已发放到位（当事方主张） | [URL: https://news.qq.com/rain/a/20250915A05T0000] |\n| 9-15 晚 | 罗永浩表示\"放弃进一步追究西贝\" | [URL: https://finance.sina.cn/2025-09-15/detail-infqquna6209618.d.html] |\n| 9-21 | 市场监管总局表态：国务院食安办已组织工信部、商务部、卫健委、总局等部门研究，加快推进预制菜国家标准制定，大力推广餐饮环节使用预制菜明示 | REF-03-A |\n| 9-25 | 北京五棵松万达店九项整改仅完成 3 项（大豆油、燕麦小米粥、羊肉串），其余 6 项计划 9-27 完成；该店店长称客流下滑 50% | [URL: https://news.sina.cn/gn/2025-09-29/detail-infsaexf8797977.d.html?vt=4] |\n| 9-29 | 媒体回访：所有门店已按集团通知取消上菜计时沙漏 | 同上 |\n\n**时间线读法上的一个关键判断**：9-13 罗永浩宣布\"告一段落\"、9-15 又\"放弃进一步追究\"，KOL 侧两次收手（REF-01-J、WEB-01），但企业侧在 9-14 反而自我升级对抗（\"网络黑嘴\"、暂停后厨、下架套餐，REF-02-D/E）。**舆情曲线的下行拐点由外部推动，不是企业主动争取到的**——这是本次公关失分的核心证据链。\n\n---\n\n## 四、争议焦点\n\n### 焦点一：定义之争——\"不是预制菜\"是否成立\n\n六部门通知的定义要求\"不添加防腐剂、经工业化预加工、配以或不配以调味料包、加热或熟制后方可食用的**预包装菜肴**\"（REF-03-C）。西贝据此声明罗永浩当餐菜品不属于该定义（REF-03-D）。罗永浩则以保质期 18 个月的冷冻鱼与\"堂食袋装\"牛肉作为反证（REF-01-F），媒体探访又发现保质期 24 个月的冷冻西兰花、工具混用、使用转基因大豆油（REF-04-D）。\n\n- **已确认事实**：双方各自出示了实物与文本证据，且都可回查。\n- **待核实**：13 道菜的**逐菜属性认定**无任何权威结论；冷冻鱼与袋装牛肉的拍摄时点与门店归属亦未获独立核验（REF-01-F）。\n- **判断**：定义本身留有解释空间，\"是否符合定义\"在窗口内**不可能有定论**。企业把全部辩护建立在一个当时无法裁定的命题上，是战略误判而非事实错误。\n\n### 焦点二：价格之争——被回避的第二战场\n\n窄门餐眼数据：西贝人均约 85.03 元，九毛九西北菜 54.91 元，规模 20 家以上同类餐厅人均多为 24～55 元（REF-05-A）；罗永浩以 21 元\"古法戗面馒头\"作例（REF-05-B）。\"贵不贵、值不值\"与\"是不是预制菜\"并列成为争议焦点（REF-05-C）。\n\n企业的全部回应文本（13 道菜工艺、开放后厨、九项整改）**没有一处回应定价正当性**。这意味着在消费者最在意的维度上，企业八天未作任何实质沟通。\n\n### 焦点三：透明度之争——自证为何反噬\n\n西贝 9-12 高调开放后厨（REF-01-E），9-14 即暂停参观（REF-02-D），9-15 实际执行形态变为\"玻璃外观看＋总部审核\"（WEB-03）。自证动作的窗口只有两天，且在这两天里被媒体探访出新的负面事实（REF-04-D）。\n\n- **已确认事实**：开放与暂停均有据可查，时间间隔不足 48 小时。\n- **分析推断**：承诺的存续期短于核查周期，公开即等于把核查权交给对方，而自身未做最坏情况预判。\n\n### 焦点四：回应一致性——反复改口\n\n9-11 全盘否认并威胁起诉（REF-01-C）→ 9-12 营销化自证（REF-01-E）→ 9-14 人身化对抗（REF-02-E）→ 9-15 承认\"生产工艺与顾客的期望有较大差异\"（REF-02-A）。第三方评价直指\"官方回应反复出现措辞问题，削弱了与消费者沟通的效果\"（REF-04-C）。致歉信删帖重发仅加引号的处理（WEB-02），进一步暴露内部文本审核与舆情判断的脱节：**争议点被当作标点问题处理**。\n\n---\n\n## 五、利益相关方立场\n\n### 1. 西贝（企业／创始人贾国龙）\n\n- **核心立场**：以国标定义自证\"不是预制菜\"，用工艺透明替代预制菜标签作答；9-15 后转为\"承认期望落差＋实质整改\"，但始终不承认\"使用预制菜\"这一定性（REF-01-C、REF-03-D、REF-02-A/B）。\n- **诉求**：阻断定性、保住营业额、保留追责选项、把讨论拉回\"合不合规\"、以\"透明的西贝\"\"向胖东来学习\"重建合法性（REF-02-F）。\n- **渠道**：创始人直接对媒体发声；官方微博／公众号公开信与致歉信；门店与供应链开放；1.8 万人内部动员（REF-01-I）；法律途径；企业家网络背书（REF-04-E）。\n- **脆弱点**：①**定义依赖风险**——若信息披露义务扩展到更宽加工环节，防线即时失效（REF-03-B、REF-03-A）；②创始人即品牌，\"网络黑社会\"表述把商业争议转为人身对抗（REF-02-E）；③自证反噬（REF-04-D）；④叙事前后矛盾（REF-01-E vs REF-02-D；REF-01-C vs REF-02-A）；⑤总部与门店口径不一（一线称\"基本没有影响\"vs 创始人披露日减百万，REF-01-G）。\n- **立场演变**：否认＋法律威胁 → 工艺举证＋营销化自证 → 对抗升级与阵线收缩 → 道歉＋整改承诺 → 执行沉默期，把解释权交给时间。\n\n### 2. 消费者\n\n- **核心立场**：不是术语问题，而是\"我付 830 元买到的是什么\"的知情权与价格对等（REF-05-C、REF-05-A）。\n- **诉求**：餐前明示；价格与价值对等；食品安全与操作规范底线；可核查的整改与补偿。\n- **渠道**：社交平台晒单与算账；用脚投票（REF-01-H）；以\"社会广泛关注\"触发监管回应（REF-03-A 即以\"社会广泛关注\"为背景）。\n- **脆弱点**：信息不对称下\"冷冻包装即证据\"与\"中央厨房≠预制菜\"两派并存（REF-05-D），诉求易被强表述代言而失真；注意力随 KOL 收手而衰减（REF-01-J、WEB-01）。\n- **立场演变**：合并愤怒 → 观点分化 → 议题上移至行业规则 → 转为对整改承诺的观望与核查。\n\n### 3. 监管部门\n\n- **核心立场**：**不裁个案、供给规则**。9-21 总局明确\"加快推进预制菜国家标准制定，大力推广餐饮环节使用预制菜明示，更好维护消费者知情权和选择权\"（REF-03-A）；9-13 国标草案通过专家审查（REF-03-B）。既不认定西贝违规，也不认可企业以定义脱责，而是把争议转为标准与披露义务。\n- **诉求**：统一定义与分类；建立明示／披露机制；在消费者保护与 6173 亿元、同比 +27.3% 的产业之间求平衡（REF-03-E）；通过\"草案→专家审查→征求意见\"取得程序正当性。\n- **脆弱点**：①**\"大力推广明示\"（REF-03-A）与媒体所称\"首次纳入强制信息披露\"（REF-03-B）法律强度不同**，若最终偏\"推广／自主\"，公众期待会落空（**待核实**）；②标准周期远长于周级舆情节奏，易被解读为回应迟缓；③多部门协同（食安办统筹、卫健委管标准、总局管餐饮、工信与商务管产业）目标不完全一致。\n- **立场演变**：个案沉默 → 标准进展披露（9-13）→ 正式定调\"国标＋明示\"（9-21）→ 由沉默转为制度性接盘。\n\n### 4. 媒体与行业同行\n\n- **媒体立场**：把企业个案升级为行业规则议题。时代周报以 72 小时复盘统计出 72 条微博并追问\"什么是预制菜、要不要标注、透明的边界在哪里\"（REF-01）；21 世纪经济报道以《消费舆警指数》四一级指标、14 个二级指标百分制评分，批评\"高调反击\"\"创始人情绪化言论持续点燃舆情\"（REF-04-A/B/C）；南方都市报聚焦监管（REF-03-A）；财联社聚焦致歉与九项调整（REF-02）；9-26 法治日报把核心问题界定为\"消费者对餐厅使用预制菜信息不透明的担忧\"（[URL: http://epaper.legaldaily.com.cn/fzrb/content/20250926/Articel06002GN.htm]）。\n- **同行立场**：巴奴、吉祥馄饨、朱光玉火锅等负责人公开力挺（REF-04-E）；胖东来创始人于东来发文支持后于 9-13 凌晨删除，制造新话题（REF-04-E）。**分析推断**：同行反对\"预制菜＝原罪\"的舆论框架（这会波及整个连锁模式），同时把\"透明\"当作新的差异化竞争点——力挺与抢位是同一枚硬币的两面。\n- **脆弱点**：媒体的事实核查压力（六部门通知发布年份在二手报道中存在\"2024 年\"与\"2025 年 3 月\"冲突，REF-05-E）；单次后厨探访的取样代表性可被质疑（REF-04-D）。同行面临\"抱团护短\"与连带审视风险，于东来删文即为证明。\n\n### 5. 关键意见领袖（罗永浩为主）\n\n- **核心立场**：消费者代言人＋立法推动者。以 5 人 15 道菜 830 元的亲历为起点（REF-01-B），要求餐馆注明是否使用预制菜（REF-01-A）；以悬赏十万征集证据（REF-01-D）把个案变成公共证据征集；9-13 收手并把诉求交给立法（REF-01-J）；9-15 晚进一步表示\"放弃进一步追究西贝\"（WEB-01）。\n- **渠道**：72 条微博、连发 15 条、十余平台直播开场一分钟破十万（REF-01-D、REF-01-F）、悬赏动员 UGC。\n- **脆弱点**：①证据标准——展示的是单份冷冻食材，\"几乎全都是预制菜\"是对整餐的概括判断，中间缺逐菜认定（REF-01-F vs REF-03-D）；②法律风险，企业已公开表示起诉（REF-01-C，**是否实际立案待核实**）；③\"流量审判\"质疑；④**收手的双刃性**：9-13、9-15 两次收手降低对抗烈度，也使消费者诉求失去最集中的代言渠道（分析推断）。\n- **立场演变**：个人吐槽＋立法呼吁 → 高强度对抗与直播举证 → 主动收手、诉求制度化 → 基本退出，议题主导权转给媒体与监管。\n\n---\n\n## 六、风险研判（POR-RISK v1 逐维度打分）\n\n| 维度 | 分值 | 打分依据 | 主要证据 |\n|---|---|---|---|\n| **D1 负面声量与传播速度** | **4** | 72 条相关微博、单次连发 15 条；十余平台同步直播开场一分钟在线破十万；9-10 至 9-30 跨平台持续近三周；且已外溢到线下（六里桥店午间等位 140→37 桌，降逾七成；9-29 报道五棵松店客流降 50%）。符合\"跨平台持续刷屏并外溢到线下\" | REF-01-D、REF-01-F、REF-01-H、REF-01-J、WEB-01、WEB-04 |\n| **D2 事实争议与证据强度** | **3** | 核心事实存在**可回查的对立证据**：一方出示 18 个月保质期冷冻鱼与\"堂食袋装\"牛肉（REF-01-F），媒体探访出 24 个月冷冻西兰花、工具混用、转基因大豆油（REF-04-D），另一方以六部门定义否认（REF-03-D）。因存在可独立核验的物证而非纯粹各执一词，未取 4 分；但逐菜属性认定、取证时点均**待核实** | REF-01-F、REF-03-C、REF-03-D、REF-04-D、REF-05-E |\n| **D3 官方回应有效性（反向）** | **4** | 明确构成\"回应激化矛盾或反复改口\"：9-11 全盘否认＋起诉威胁；9-12 营销化自证（\"罗永浩菜单\"\"不好吃不要钱\"）；9-14 称对方\"网络黑嘴\"\"网络黑社会\"；9-12 开放后厨 → 9-14 暂停 → 9-15 变\"玻璃外观看＋总部审核\"；9-15 致歉信删帖重发仅加引号；9-11 否认与 9-15 承认\"较大差异\"自相矛盾。第三方评价亦判定公关策略导致舆情升级 | REF-01-C、REF-01-E、REF-02-A、REF-02-C、REF-02-D、REF-02-E、REF-04-B、REF-04-C、WEB-02、WEB-03 |\n| **D4 经营与财务影响** | **3** | 9-10、9-11 日营业额各减约 100 万元，9-12 预计扩大至 200～300 万元；等位降幅超七成；门店层面 2～3 成、50% 的客流下滑。构成\"营业额显著下滑\"。窗口内**未见门店收缩或持续经营损失的公开证据**，故不取 4 分 | REF-01-G、REF-01-H、WEB-01、WEB-03、WEB-04 |\n| **D5 监管与行业外溢** | **3** | 9-13 国标草案通过专家审查、拟公开征求意见并拟首纳强制信息披露；9-21 市场监管总局公开表态加快国标、推广餐饮环节明示。符合\"监管公开表态或标准推进\"。但窗口内**未见对西贝立案、处罚、抽检结论，亦未见行业规则已实际改变**，故不取 4 分 | REF-03-A、REF-03-B、[URL: http://epaper.legaldaily.com.cn/fzrb/content/20250926/Articel06002GN.htm] |\n\n**加权分**：4×0.25 + 3×0.20 + 4×0.20 + 3×0.20 + 3×0.15\n= 1.00 + 0.60 + 0.80 + 0.60 + 0.45 = **3.45**\n\n**风险等级：L4 重大　结论码：POR-RISK-L4**\n\n**敏感性检验**：若 D2 上调至 4（认定\"双方各执一词、核心事实无法核实\"），加权 3.65，仍为 L4；若 D4 上调至 4（计入持续经营损失），加权 3.65，仍为 L4。关键变量是 D1——若 D1 降至 3（不认定\"外溢线下\"），加权 3.20，将落入 L3 升级。鉴于线下等位与客流降幅有两个独立来源（REF-01-H、WEB-04）支撑，D1 取 4 分成立，**L4 结论稳健**。\n\n**研判要点**：本次事件的 L4 不是由财务损失驱动的（D4 仅 3 分），而是由**传播端与企业回应端双向放大**驱动（D1、D3 双 4 分，合计权重 0.45，贡献 2.00 分，占总分 58%）。换言之，**损失可控，失控的是叙事**。窗口结束时风险并未出清：D2、D5 两项均因证据缺口被**低估而非高估**——九项整改完成率、监管个案结论均待核实，若 10 月后披露不利，评级存在二次上调可能。\n\n---\n\n## 七、处置建议（面向企业，按时间优先级）\n\n**立即（0～7 天）**\n1. **把定价与\"预制菜\"两条战线合并回应**。设专人系统回答\"人均 85 元对应什么\"，用成本结构、食材规格、现制工序说话，而非继续在定义层面纠缠（对应 REF-05-A/B/C 的未回应缺口）。\n2. **停止创始人个人化发声**，改由具备公信力的第三方（供应链、食安专家、门店主厨）承担解释职能，切断\"情绪化言论—舆情升级\"的循环（REF-04-B、REF-02-E）。\n3. **对\"开放后厨\"给出稳定的、可预期的规则**，并公开其收紧原因。9-12 开放、9-14 暂停、9-15 变\"玻璃外观看＋总部审核\"的三次变动（REF-01-E、REF-02-D、WEB-03）是最伤信任的序列，必须以一次性说明收口。\n\n**短期（1～4 周）**\n4. **发布可核验的整改进度表**，按门店/按菜品公示完成状态。窗口内已知五棵松店 9-25 仅完成 3/9（WEB-04），说明\"10 月 1 日前\"是承诺截止日而非完成事实；与其被动被核，不如主动分子项披露，并说明延期原因。\n5. **处理致歉信文本事故的内控复盘**。删帖重发仅加引号（WEB-02）在公众视角是\"改标点不改态度\"，应公开说明审核流程如何失效。\n6. **主动对接\"明示\"制度**，把合规成本转化为先发优势。监管方向已明确为\"国标＋餐饮环节明示\"（REF-03-A/B），企业越早自建标注体系，越能将对己不利的定义之争转为行业标准话语权。\n\n**中期（1～2 个季度）**\n7. **建立\"自证风险预判\"机制**：任何公开承诺（开放、透明、限期整改）在发布前必须完成\"最坏情况核查\"——本次开放后厨被查出 24 个月冷冻西兰花（REF-04-D），是自证前未做反向尽调的直接后果。\n8. **统一总部与门店口径**，建立一线应答授权清单，避免\"基本没有影响\"与\"日减百万\"并存的信任损耗（REF-01-G）。\n9. **预设价格争议的常态化应答物料**，避免下次同类事件再次出现\"只答定义、不答价值\"。\n\n---\n\n## 八、待核实清单（不得作为结论使用）\n\n1. 六部门《关于加强预制菜食品安全监管 促进产业高质量发展的通知》的**发布年份**：二手报道存在\"2024 年\"与\"2025 年 3 月\"两种说法（REF-05-E、WEB-05）；定义原文可引 REF-03-C，年份须回查官方原文。\n2. **九项整改全国完成率与门店覆盖率**：仅有单店进度（WEB-04，截至 9-25 完成 3/9），无全国清单、无第三方核验。\n3. **监管个案处理结果**：9-30 前未见对西贝立案、处罚、抽检结论的公开通报；亦未见国标公开征求意见的正式启动稿。\n4. **诉讼进展**：西贝是否实际起诉、罗永浩是否提起诉讼，窗口内无立案或开庭信息（REF-01-C 仅为止于表态）。\n5. **13 道菜逐菜属性认定**：双方各执一词（REF-03-D vs REF-01-F），无权威结论。\n6. **\"三成\"\"2～3 成\"\"50%\"等客流数字的原始出处**：均为单店店长口述或媒体标题，无企业口径或后台数据（WEB-01、WEB-03、WEB-04）。\n7. **9-16 至 9-28 的全国经营数据**：窗口内无公开披露，是本次证据的最大空白区间。\n8. **于东来 9-13 凌晨删文原因**（REF-04-E 仅记载删除事实）。\n9. **\"强制信息披露\"与\"大力推广明示\"的最终条文性质**（REF-03-B vs REF-03-A）。\n\n---\n\n## 九、证据清单\n\n| 编号 | 内容 | 来源 |\n|---|---|---|\n| REF-01-A～J | 事件起点与 72 小时时间线（首发微博、830 元、贾国龙否认与起诉、72 条微博、致顾客信、直播举证、日减百万、等位 140→37、作战大会、罗永浩收手） | https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml |\n| REF-02-A～F | 致歉信、九项整改、\"虐\"字争议、暂停后厨参观与下架套餐、\"网络黑嘴\"、向胖东来学习 | https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html |\n| REF-03-A～E | 9-21 总局表态、9-13 国标草案过审、六部门定义、西贝援引定义、6173 亿元市场 | https://m.mp.oeeee.com/a/BAAFRD0000202509211125333.html |\n| REF-04-A～E | 消费舆警指数指标与方法、公关批评、品牌受损、后厨探访发现、同行力挺与于东来删文 | https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html |\n| REF-05-A～E | 人均 85.03 元价格锚点、21 元馒头、\"贵不贵\"并列焦点、消费者观点分化、通知年份冲突 | https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml |\n| WEB-01 | 9-15 致歉信原文引语、九项清单、\"9-15 晚罗永浩表示放弃进一步追究西贝\"、客流跌三成（单店口述） | https://finance.sina.cn/2025-09-15/detail-infqquna6209618.d.html |\n| WEB-02 | 致歉信发布约半小时后删除重发，改动仅为\"虐\"字加引号 | https://m.thepaper.cn/newsdetail_forward_31613736 |\n| WEB-03 | 后厨\"玻璃外观看＋总部审核\"、西安门店降 2～3 成、500 元补贴、门店口径集中化 | https://news.qq.com/rain/a/20250915A05T0000 |\n| WEB-04 | 9-25 五棵松店 9 项完成 3 项、客流降 50%、取消上菜计时沙漏、300 多家门店/1 万多名员工 | https://news.sina.cn/gn/2025-09-29/detail-infsaexf8797977.d.html?vt=4 |\n| WEB-05 | 西贝称按\"六部门 2025 年 3 月发布\"定义回应（年份仍待核实）；冷冻西兰花 24 个月 | https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html |\n| 补充 | 9-26 法治日报把核心问题界定为\"信息不透明\"并载监管重申表态 | http://epaper.legaldaily.com.cn/fzrb/content/20250926/Articel06002GN.htm |\n\n**结论一句话**：这不是\"有没有用预制菜\"的事实危机，而是**规则解释权的争夺战**——企业试图用现行定义（REF-03-D）锁定解释权，消费者用价格与知情权（REF-05-C、REF-01-A）拒绝该解释权，监管用标准与明示制度（REF-03-A/B）收回解释权，媒体与 KOL 用议程在过程中反复重新分配它。企业输在把自己锁在第一层（定义），而公众情绪停在第二层（价值）。**加权分 3.45，风险等级 L4 重大，结论码 POR-RISK-L4；因 D2、D5 受证据缺口约束存在低估，窗口结束后需重新评级。**",
+      "next": [],
+      "checkpoint_id": "1f1f5086-e46c-6d88-801a-43dd27f3a400"
+    },
+    "collector_duration_s": 60.051,
+    "usage": {
+      "main": {
+        "model_requests": 2,
+        "requests_with_usage": 2,
+        "requests_without_usage": 0,
+        "input_tokens": 37363,
+        "output_tokens": 9623,
+        "total_tokens": 46986
+      },
+      "summarization": {
+        "model_requests": 0,
+        "requests_with_usage": 0,
+        "requests_without_usage": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0
+      },
+      "subagent": {
+        "model_requests": 0,
+        "requests_with_usage": 0,
+        "requests_without_usage": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0
+      },
+      "total": {
+        "model_requests": 2,
+        "requests_with_usage": 2,
+        "requests_without_usage": 0,
+        "input_tokens": 37363,
+        "output_tokens": 9623,
+        "total_tokens": 46986
+      }
+    }
+  },
+  "checks": {
+    "killed_not_exited_normally": true,
+    "subagents_completed_before_kill": true,
+    "workspace_written_before_kill": true,
+    "resume_completed_without_error": true,
+    "same_thread_advanced": true,
+    "workspace_survived": true,
+    "committed_subagent_results_reused": true,
+    "interrupted_tool_re_executed": true,
+    "final_report_present": true,
+    "final_report_has_ref_citations": true,
+    "final_report_has_risk_code": true
+  },
+  "before_resume": {
+    "state": {
+      "message_count": 19,
+      "messages": [
+        {
+          "type": "ToolMessage",
+          "name": "list_references",
+          "chars": 976,
+          "preview": "固定参考材料（使用 read_reference 读取全文）：\n- REF-01 | REF-01 事件起点与 72 小时时间线 | 来源: https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n  可引用条目: REF-01-A, REF-01-B, REF-01-C, REF-01-D, REF-01-E, REF-01-F, REF-01-G, REF-01-H, REF-01-I, REF-01-J\n- REF-02 | REF-02 西贝官方回应、致"
+        },
+        {
+          "type": "AIMessage",
+          "name": "por-manager",
+          "chars": 0,
+          "preview": ""
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_file",
+          "chars": 882,
+          "preview": "@@ lines 1-36 of 36 @@\n# 舆情风险分级矩阵（POR-RISK v1）\n\n## 五个维度（每项 1-4 分，4 分代表风险最高）\n\n| 维度 | 1 分 | 2 分 | 3 分 | 4 分 |\n|---|---|---|---|---|\n| D1 负面声量与传播速度 | 局部讨论，声量低 | 单平台扩散 | 多平台热搜级扩散 | 跨平台持续刷屏并外溢到线下 |\n| D2 事实争议与证据强度 | 事实清楚、证据充分 | 局部争议、证据可核 | 核心事实存在对立证据 | 核心事实无法核实或双方各执一词 |\n| D3 官方回应有效性（反向"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_file",
+          "chars": 540,
+          "preview": "@@ lines 1-24 of 24 @@\n# 证据与引用规则\n\n## 证据编号\n\n- 固定参考材料：`REF-01` 至 `REF-05`；条目编号形如 `REF-01-A`。\n- 网页检索结果：使用 `[URL: <完整 URL>]`，URL 必须与工具返回的一致。\n- 不得编造编号、URL、发布日期或数字。\n\n## 事实分级\n\n| 类型 | 标记 | 判定标准 |\n|---|---|---|\n| 已确认事实 | 无额外标记 | 至少一个可回查来源直接支持 |\n| 当事方主张 | （当事方主张） | 只有当事方自己的声明，未获独立证实 |\n| 分析"
+        },
+        {
+          "type": "AIMessage",
+          "name": "por-manager",
+          "chars": 0,
+          "preview": ""
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_reference",
+          "chars": 1095,
+          "preview": "# REF-01 事件起点与 72 小时时间线\n\n- 证据编号：REF-01\n- 来源：时代周报《西贝「预制菜」风波 72 小时：日营业额蒸发百万，贾国龙硬刚到底，罗永浩主动「休战」》，新浪财经转载\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 发布时间：2025-09-14\n- 采集方式：2026-12-11 经 Tavily 抓取原文后人工摘录要点，非全文转载\n\n## 可核对事实\n\n- REF-01-A 2025-09-10 "
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_reference",
+          "chars": 789,
+          "preview": "# REF-02 西贝官方回应、致歉与九项整改\n\n- 证据编号：REF-02\n- 来源：财联社《西贝发布致歉信：陆续完成 9 项调整，羊肉串现切现烤》；21 世纪经济报道《西贝深陷「预制菜」争议，公关策略引发舆情升级》\n- 原文 URL：https://www.cls.cn/detail/2145038\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 发布时间：2025-09-15 / 2025-09-21\n"
+        },
+        {
+          "type": "AIMessage",
+          "name": "por-manager",
+          "chars": 0,
+          "preview": ""
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_reference",
+          "chars": 957,
+          "preview": "# REF-03 监管表态与预制菜国家标准进展\n\n- 证据编号：REF-03\n- 来源：南方都市报《多部门正推广预制菜餐饮环节使用明示！西贝风波曾引发热议》；时代周报（新浪财经转载）\n- 原文 URL：https://m.mp.oeeee.com/a/BAAFRD0000202509211125333.html\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 发布时间：2025-09-21 / 2025-09-14\n- 采集方式：2"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_reference",
+          "chars": 655,
+          "preview": "# REF-04 第三方舆情评价与公关得失\n\n- 证据编号：REF-04\n- 来源：21 世纪经济报道《西贝深陷「预制菜」争议，公关策略引发舆情升级｜消费舆警指数》\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 发布时间：2025-09-21\n- 采集方式：2026-12-11 经 Tavily 抓取原文后人工摘录要点，非全文转载\n\n## 可核对事实\n\n- REF-04-A 21 世纪经济报道《消费舆警指数"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_reference",
+          "chars": 743,
+          "preview": "# REF-05 价格锚点、消费者讨论与来源冲突记录\n\n- 证据编号：REF-05\n- 来源：时代周报（新浪财经转载）；21 世纪经济报道；南方都市报\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 采集方式：2026-12-11 经 Tavi"
+        },
+        {
+          "type": "AIMessage",
+          "name": "por-manager",
+          "chars": 0,
+          "preview": ""
+        },
+        {
+          "type": "ToolMessage",
+          "name": "task",
+          "chars": 549,
+          "preview": "已写入 `/workspace/evidence-web.md`，新增 5 条证据（WEB-01～05，其中 WEB-05 与 REF-02 同源，仅补细节）。\n\n最重要新事实：\n1. 9-15 晚罗永浩表示「放弃进一步追究西贝」（https://finance.sina.cn/2025-09-15/detail-infqquna6209618.d.html）\n2. 9-15 致歉信发布约半小时后被删重发，仅为「虐」字加引号（https://m.thepaper.cn/newsdetail_forward_31613736）\n3. 9-15 后厨参观实为"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "task",
+          "chars": 513,
+          "preview": "已写入 **/workspace/stakeholder.md**（含 5 方结构、冲突矩阵、按严重度排序的 10 条失误清单、9 项待核实）。\n\n**五方立场一句话**：\n- 西贝：按国标定义“不是预制菜”，用工艺透明替代预制菜标签作答。\n- 消费者：问的不是术语，是“830 元买到什么”的知情权与价格对等。\n- 监管：不裁个案，把舆情转成“国标＋餐饮环节明示”的制度供给。\n- 媒体与同行：把企业得失升级为行业规则议题，同时抢“透明”标签。\n- KOL：罗永浩以消费者代言人要求立法标注，9-13 收手把诉求交给立法。\n\n**最关键的 3 个冲突点**："
+        },
+        {
+          "type": "AIMessage",
+          "name": "por-manager",
+          "chars": 40,
+          "preview": "两个子 Agent 均已返回。按要求执行最后一次补充扫描，并读取工作区研究文件。"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "ls",
+          "chars": 59,
+          "preview": "['/workspace/evidence-web.md', '/workspace/stakeholder.md']"
+        }
+      ],
+      "tool_messages": [
+        {
+          "name": "read_file",
+          "tool_call_id": "call_2baea8dd8bff4b3084d74254",
+          "chars": 1027,
+          "preview": "@@ lines 1-41 of 41 @@\n---\nname: public-opinion-assessment\ndescription: 企业舆情研判工作流。当任务要求梳理舆情事件经过、分析利益相关方立场、识别舆情风险或生成带证据引用的研判结论时使用。\nlicense: MIT\n---\n\n# 企业舆情研判 Skill\n\n## 适用场景\n\n当用户要求对一家企业的真实舆情事件做研判、复盘、风险分级或形成内部决策简报时使用本 Skill。\n\n## 必读参考\n\n1. `references/risk-matrix.md`：风险评分维度、权重、等级与结论码。"
+        },
+        {
+          "name": "list_references",
+          "tool_call_id": "call_ed6a7cd1e8224a2694147b9d",
+          "chars": 976,
+          "preview": "固定参考材料（使用 read_reference 读取全文）：\n- REF-01 | REF-01 事件起点与 72 小时时间线 | 来源: https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n  可引用条目: REF-01-A, REF-01-B, REF-01-C, REF-01-D, REF-01-E, REF-01-F, REF-01-G, REF-01-H, REF-01-I, REF-01-J\n- REF-02 | REF-02 西贝官方回应、致"
+        },
+        {
+          "name": "read_file",
+          "tool_call_id": "call_1b4690d890e24c7e8e857c5b",
+          "chars": 882,
+          "preview": "@@ lines 1-36 of 36 @@\n# 舆情风险分级矩阵（POR-RISK v1）\n\n## 五个维度（每项 1-4 分，4 分代表风险最高）\n\n| 维度 | 1 分 | 2 分 | 3 分 | 4 分 |\n|---|---|---|---|---|\n| D1 负面声量与传播速度 | 局部讨论，声量低 | 单平台扩散 | 多平台热搜级扩散 | 跨平台持续刷屏并外溢到线下 |\n| D2 事实争议与证据强度 | 事实清楚、证据充分 | 局部争议、证据可核 | 核心事实存在对立证据 | 核心事实无法核实或双方各执一词 |\n| D3 官方回应有效性（反向"
+        },
+        {
+          "name": "read_file",
+          "tool_call_id": "call_f2eb244fbfc84611b6ce3393",
+          "chars": 540,
+          "preview": "@@ lines 1-24 of 24 @@\n# 证据与引用规则\n\n## 证据编号\n\n- 固定参考材料：`REF-01` 至 `REF-05`；条目编号形如 `REF-01-A`。\n- 网页检索结果：使用 `[URL: <完整 URL>]`，URL 必须与工具返回的一致。\n- 不得编造编号、URL、发布日期或数字。\n\n## 事实分级\n\n| 类型 | 标记 | 判定标准 |\n|---|---|---|\n| 已确认事实 | 无额外标记 | 至少一个可回查来源直接支持 |\n| 当事方主张 | （当事方主张） | 只有当事方自己的声明，未获独立证实 |\n| 分析"
+        },
+        {
+          "name": "read_reference",
+          "tool_call_id": "call_5ba3a343507140da98e7c751",
+          "chars": 1095,
+          "preview": "# REF-01 事件起点与 72 小时时间线\n\n- 证据编号：REF-01\n- 来源：时代周报《西贝「预制菜」风波 72 小时：日营业额蒸发百万，贾国龙硬刚到底，罗永浩主动「休战」》，新浪财经转载\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 发布时间：2025-09-14\n- 采集方式：2026-12-11 经 Tavily 抓取原文后人工摘录要点，非全文转载\n\n## 可核对事实\n\n- REF-01-A 2025-09-10 "
+        },
+        {
+          "name": "read_reference",
+          "tool_call_id": "call_124b6116b8124920a92d990c",
+          "chars": 789,
+          "preview": "# REF-02 西贝官方回应、致歉与九项整改\n\n- 证据编号：REF-02\n- 来源：财联社《西贝发布致歉信：陆续完成 9 项调整，羊肉串现切现烤》；21 世纪经济报道《西贝深陷「预制菜」争议，公关策略引发舆情升级》\n- 原文 URL：https://www.cls.cn/detail/2145038\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 发布时间：2025-09-15 / 2025-09-21\n"
+        },
+        {
+          "name": "read_reference",
+          "tool_call_id": "call_b267a6f806cd4b519b408732",
+          "chars": 957,
+          "preview": "# REF-03 监管表态与预制菜国家标准进展\n\n- 证据编号：REF-03\n- 来源：南方都市报《多部门正推广预制菜餐饮环节使用明示！西贝风波曾引发热议》；时代周报（新浪财经转载）\n- 原文 URL：https://m.mp.oeeee.com/a/BAAFRD0000202509211125333.html\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 发布时间：2025-09-21 / 2025-09-14\n- 采集方式：2"
+        },
+        {
+          "name": "read_reference",
+          "tool_call_id": "call_18644e66d5a040ceb7b647c3",
+          "chars": 655,
+          "preview": "# REF-04 第三方舆情评价与公关得失\n\n- 证据编号：REF-04\n- 来源：21 世纪经济报道《西贝深陷「预制菜」争议，公关策略引发舆情升级｜消费舆警指数》\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 发布时间：2025-09-21\n- 采集方式：2026-12-11 经 Tavily 抓取原文后人工摘录要点，非全文转载\n\n## 可核对事实\n\n- REF-04-A 21 世纪经济报道《消费舆警指数"
+        },
+        {
+          "name": "read_reference",
+          "tool_call_id": "call_6d6487999ff14550a4cfbc46",
+          "chars": 743,
+          "preview": "# REF-05 价格锚点、消费者讨论与来源冲突记录\n\n- 证据编号：REF-05\n- 来源：时代周报（新浪财经转载）；21 世纪经济报道；南方都市报\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 采集方式：2026-12-11 经 Tavi"
+        },
+        {
+          "name": "task",
+          "tool_call_id": "call_e2fcde2ad93845a9a938db5e",
+          "chars": 549,
+          "preview": "已写入 `/workspace/evidence-web.md`，新增 5 条证据（WEB-01～05，其中 WEB-05 与 REF-02 同源，仅补细节）。\n\n最重要新事实：\n1. 9-15 晚罗永浩表示「放弃进一步追究西贝」（https://finance.sina.cn/2025-09-15/detail-infqquna6209618.d.html）\n2. 9-15 致歉信发布约半小时后被删重发，仅为「虐」字加引号（https://m.thepaper.cn/newsdetail_forward_31613736）\n3. 9-15 后厨参观实为"
+        },
+        {
+          "name": "task",
+          "tool_call_id": "call_82d291d7461740dea540c6d1",
+          "chars": 513,
+          "preview": "已写入 **/workspace/stakeholder.md**（含 5 方结构、冲突矩阵、按严重度排序的 10 条失误清单、9 项待核实）。\n\n**五方立场一句话**：\n- 西贝：按国标定义“不是预制菜”，用工艺透明替代预制菜标签作答。\n- 消费者：问的不是术语，是“830 元买到什么”的知情权与价格对等。\n- 监管：不裁个案，把舆情转成“国标＋餐饮环节明示”的制度供给。\n- 媒体与同行：把企业得失升级为行业规则议题，同时抢“透明”标签。\n- KOL：罗永浩以消费者代言人要求立法标注，9-13 收手把诉求交给立法。\n\n**最关键的 3 个冲突点**："
+        },
+        {
+          "name": "ls",
+          "tool_call_id": "call_e1cfe6c6e97045da84d0a4df",
+          "chars": 59,
+          "preview": "['/workspace/evidence-web.md', '/workspace/stakeholder.md']"
+        }
+      ],
+      "files": {
+        "/skills/public-opinion-assessment/references/evidence-rules.md": {
+          "chars": 518,
+          "preview": "# 证据与引用规则\n\n## 证据编号\n\n- 固定参考材料：`REF-01` 至 `REF-05`；条目编号形如 `REF-01-A`。\n- 网页检索结果：使用 `[URL: <完整 URL>]`，URL 必须与工具返回的一致。\n- 不得编造编号、URL、发布日期或数字。\n\n## 事实分级\n\n| 类型 | 标记 | 判定标准 |\n|---|---|---|\n| 已确认事实 | 无额外标记 | 至少一个可回查来源直接支持 |\n| 当事方主张 | （当事方主张） | 只有当事方自己的声明，未获独立证实 |\n| 分析推断 | （分析推断） | 由多个事实推导，来"
+        },
+        "/skills/public-opinion-assessment/references/risk-matrix.md": {
+          "chars": 860,
+          "preview": "# 舆情风险分级矩阵（POR-RISK v1）\n\n## 五个维度（每项 1-4 分，4 分代表风险最高）\n\n| 维度 | 1 分 | 2 分 | 3 分 | 4 分 |\n|---|---|---|---|---|\n| D1 负面声量与传播速度 | 局部讨论，声量低 | 单平台扩散 | 多平台热搜级扩散 | 跨平台持续刷屏并外溢到线下 |\n| D2 事实争议与证据强度 | 事实清楚、证据充分 | 局部争议、证据可核 | 核心事实存在对立证据 | 核心事实无法核实或双方各执一词 |\n| D3 官方回应有效性（反向） | 回应及时透明，争议收敛 | 回应基本有"
+        },
+        "/skills/public-opinion-assessment/SKILL.md": {
+          "chars": 1005,
+          "preview": "---\nname: public-opinion-assessment\ndescription: 企业舆情研判工作流。当任务要求梳理舆情事件经过、分析利益相关方立场、识别舆情风险或生成带证据引用的研判结论时使用。\nlicense: MIT\n---\n\n# 企业舆情研判 Skill\n\n## 适用场景\n\n当用户要求对一家企业的真实舆情事件做研判、复盘、风险分级或形成内部决策简报时使用本 Skill。\n\n## 必读参考\n\n1. `references/risk-matrix.md`：风险评分维度、权重、等级与结论码。\n2. `references/evidenc"
+        },
+        "/workspace/evidence-web.md": {
+          "chars": 6016,
+          "preview": "# 西贝莜面村预制菜舆情：2025-09-15 至 2025-09-30 公开报道补充证据\n\n- 研究窗口：2025-09-15 — 2025-09-30（窗口外报道一律不采集、不引用）\n- 采集方式：web_search（共 3 次，已达上限）返回的公开网页标题、URL、摘要正文；未做全文转载\n- 覆盖关系：9-10 至 9-14 的起点事实由固定参考材料 REF-01～REF-05 覆盖，本文件只补 9-15 之后缺口\n- 标注体系：【已确认事实】= 当事方公开文本或多源可核对；【当事方主张】= 西贝/贾国龙/罗永浩一方的单方表述；【待核实】= 仅单"
+        },
+        "/workspace/stakeholder.md": {
+          "chars": 15987,
+          "preview": "# 西贝莜面村 2025 年 9 月预制菜舆情事件：五方利益相关方分析\n\n- 分析主体：stakeholder-analyst\n- 研究窗口：2025-09-10 至 2025-09-30（严格限定；窗口外的后续发展不作为本分析的判断依据）\n- 主要证据：REF-01 至 REF-05（固定参考材料，条目编号形式引用）\n- 补充证据（仅 web_search 工具实际返回过的 URL）：\n  - [URL: https://www.21jingji.com/article/20250915/herald/abaf9270db6c1b57c6ee8e4c9"
+        }
+      },
+      "final_ai_text": "两个子 Agent 均已返回。按要求执行最后一次补充扫描，并读取工作区研究文件。",
+      "next": [
+        "tools"
+      ],
+      "checkpoint_id": "1f1f5084-6bac-6b68-8013-2606a8f97193"
+    },
+    "db": {
+      "checkpoints": {
+        "rows": 57,
+        "checkpoint_json_bytes": 54383
+      },
+      "blobs": {
+        "rows": 82,
+        "payload_bytes": 1223218
+      },
+      "writes": {
+        "rows": 147,
+        "payload_bytes": 376581
+      },
+      "namespaces": [
+        {
+          "checkpoint_ns": "",
+          "n": 21
+        },
+        {
+          "checkpoint_ns": "tools:d578f5d9-41b3-08a1-1f2a-4d83771da333",
+          "n": 16
+        },
+        {
+          "checkpoint_ns": "tools:f02b65ea-79a5-0392-5460-5c072bead7b2",
+          "n": 20
+        }
+      ],
+      "channels": [
+        {
+          "channel": "messages",
+          "n": 32,
+          "bytes": 1138719
+        },
+        {
+          "channel": "__pregel_tasks",
+          "n": 39,
+          "bytes": 58199
+        },
+        {
+          "channel": "skills_load_errors",
+          "n": 1,
+          "bytes": 1
+        },
+        {
+          "channel": "skills_metadata",
+          "n": 1,
+          "bytes": 319
+        },
+        {
+          "channel": "_skill_tools_disclosed",
+          "n": 6,
+          "bytes": 6
+        },
+        {
+          "channel": "__start__",
+          "n": 3,
+          "bytes": 25974
+        }
+      ]
+    },
+    "checkpoints": [
+      {
+        "checkpoint_id": "1f1f5084-6bac-6b68-8013-2606a8f97193",
+        "parent_checkpoint_id": "1f1f5084-608c-66c9-8012-7384993a808a",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "19",
+        "ts": "2026-12-11T02:12:12.038640+00:00",
+        "pending_writes": 2
+      },
+      {
+        "checkpoint_id": "1f1f5084-608c-66c9-8012-7384993a808a",
+        "parent_checkpoint_id": "1f1f5084-607d-6322-8011-6a18b8dae2bf",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "18",
+        "ts": "2026-12-11T02:12:10.871981+00:00",
+        "pending_writes": 4
+      },
+      {
+        "checkpoint_id": "1f1f5084-607d-6322-8011-6a18b8dae2bf",
+        "parent_checkpoint_id": "1f1f5080-0517-65cb-8010-ab8db520ffe4",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "17",
+        "ts": "2026-12-11T02:12:10.865744+00:00",
+        "pending_writes": 1
+      },
+      {
+        "checkpoint_id": "1f1f5084-606b-62c7-8012-e057c42c67ff",
+        "parent_checkpoint_id": "1f1f5084-4042-637a-8011-e17dea3ffbec",
+        "checkpoint_ns": "tools:f02b65ea-79a5-0392-5460-5c072bead7b2",
+        "source": "loop",
+        "step": "18",
+        "ts": "2026-12-11T02:12:10.858362+00:00",
+        "pending_writes": 0
+      },
+      {
+        "checkpoint_id": "1f1f5084-4042-637a-8011-e17dea3ffbec",
+        "parent_checkpoint_id": "1f1f5084-402d-6bbf-8010-2ee892428c16",
+        "checkpoint_ns": "tools:f02b65ea-79a5-0392-5460-5c072bead7b2",
+        "source": "loop",
+        "step": "17",
+        "ts": "2026-12-11T02:12:07.486143+00:00",
+        "pending_writes": 1
+      }
+    ],
+    "subgraphs": [
+      {
+        "namespace": "tools:d578f5d9-41b3-08a1-1f2a-4d83771da333",
+        "message_count": 16,
+        "next": []
+      },
+      {
+        "namespace": "tools:f02b65ea-79a5-0392-5460-5c072bead7b2",
+        "message_count": 21,
+        "next": []
+      }
+    ],
+    "task_results": [
+      {
+        "name": "task",
+        "tool_call_id": "call_e2fcde2ad93845a9a938db5e",
+        "chars": 549,
+        "preview": "已写入 `/workspace/evidence-web.md`，新增 5 条证据（WEB-01～05，其中 WEB-05 与 REF-02 同源，仅补细节）。\n\n最重要新事实：\n1. 9-15 晚罗永浩表示「放弃进一步追究西贝」（https://finance.sina.cn/2025-09-15/detail-infqquna6209618.d.html）\n2. 9-15 致歉信发布约半小时后被删重发，仅为「虐」字加引号（https://m.thepaper.cn/newsdetail_forward_31613736）\n3. 9-15 后厨参观实为"
+      },
+      {
+        "name": "task",
+        "tool_call_id": "call_82d291d7461740dea540c6d1",
+        "chars": 513,
+        "preview": "已写入 **/workspace/stakeholder.md**（含 5 方结构、冲突矩阵、按严重度排序的 10 条失误清单、9 项待核实）。\n\n**五方立场一句话**：\n- 西贝：按国标定义“不是预制菜”，用工艺透明替代预制菜标签作答。\n- 消费者：问的不是术语，是“830 元买到什么”的知情权与价格对等。\n- 监管：不裁个案，把舆情转成“国标＋餐饮环节明示”的制度供给。\n- 媒体与同行：把企业得失升级为行业规则议题，同时抢“透明”标签。\n- KOL：罗永浩以消费者代言人要求立法标注，9-13 收手把诉求交给立法。\n\n**最关键的 3 个冲突点**："
+      }
+    ],
+    "workspace": [
+      {
+        "path": "/workspace/evidence-web.md",
+        "chars": 6016
+      },
+      {
+        "path": "/workspace/stakeholder.md",
+        "chars": 15987
+      }
+    ],
+    "trace_counts": {
+      "model_starts": 22,
+      "model_ends": 22,
+      "subagent_model_calls": 16,
+      "tools": {
+        "read_file": 4,
+        "list_references": 3,
+        "read_reference": 12,
+        "task": 2,
+        "ls": 3,
+        "web_search": 5,
+        "write_file": 2,
+        "slow_evidence_scan": 1
+      }
+    },
+    "usage_from_trace": {
+      "main": {
+        "requests": 6,
+        "requests_with_usage": 6,
+        "input_tokens": 43894,
+        "output_tokens": 2948
+      },
+      "subagent": {
+        "requests": 16,
+        "requests_with_usage": 16,
+        "input_tokens": 178769,
+        "output_tokens": 24723
+      },
+      "summarization": {
+        "requests": 0,
+        "requests_with_usage": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "total": {
+        "requests": 22,
+        "requests_with_usage": 22,
+        "input_tokens": 222663,
+        "output_tokens": 27671
+      }
+    }
+  },
+  "after_resume": {
+    "state": {
+      "message_count": 24,
+      "messages": [
+        {
+          "type": "ToolMessage",
+          "name": "read_reference",
+          "chars": 1095,
+          "preview": "# REF-01 事件起点与 72 小时时间线\n\n- 证据编号：REF-01\n- 来源：时代周报《西贝「预制菜」风波 72 小时：日营业额蒸发百万，贾国龙硬刚到底，罗永浩主动「休战」》，新浪财经转载\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 发布时间：2025-09-14\n- 采集方式：2026-12-11 经 Tavily 抓取原文后人工摘录要点，非全文转载\n\n## 可核对事实\n\n- REF-01-A 2025-09-10 "
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_reference",
+          "chars": 789,
+          "preview": "# REF-02 西贝官方回应、致歉与九项整改\n\n- 证据编号：REF-02\n- 来源：财联社《西贝发布致歉信：陆续完成 9 项调整，羊肉串现切现烤》；21 世纪经济报道《西贝深陷「预制菜」争议，公关策略引发舆情升级》\n- 原文 URL：https://www.cls.cn/detail/2145038\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 发布时间：2025-09-15 / 2025-09-21\n"
+        },
+        {
+          "type": "AIMessage",
+          "name": "por-manager",
+          "chars": 0,
+          "preview": ""
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_reference",
+          "chars": 957,
+          "preview": "# REF-03 监管表态与预制菜国家标准进展\n\n- 证据编号：REF-03\n- 来源：南方都市报《多部门正推广预制菜餐饮环节使用明示！西贝风波曾引发热议》；时代周报（新浪财经转载）\n- 原文 URL：https://m.mp.oeeee.com/a/BAAFRD0000202509211125333.html\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 发布时间：2025-09-21 / 2025-09-14\n- 采集方式：2"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_reference",
+          "chars": 655,
+          "preview": "# REF-04 第三方舆情评价与公关得失\n\n- 证据编号：REF-04\n- 来源：21 世纪经济报道《西贝深陷「预制菜」争议，公关策略引发舆情升级｜消费舆警指数》\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 发布时间：2025-09-21\n- 采集方式：2026-12-11 经 Tavily 抓取原文后人工摘录要点，非全文转载\n\n## 可核对事实\n\n- REF-04-A 21 世纪经济报道《消费舆警指数"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_reference",
+          "chars": 743,
+          "preview": "# REF-05 价格锚点、消费者讨论与来源冲突记录\n\n- 证据编号：REF-05\n- 来源：时代周报（新浪财经转载）；21 世纪经济报道；南方都市报\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 采集方式：2026-12-11 经 Tavi"
+        },
+        {
+          "type": "AIMessage",
+          "name": "por-manager",
+          "chars": 0,
+          "preview": ""
+        },
+        {
+          "type": "ToolMessage",
+          "name": "task",
+          "chars": 549,
+          "preview": "已写入 `/workspace/evidence-web.md`，新增 5 条证据（WEB-01～05，其中 WEB-05 与 REF-02 同源，仅补细节）。\n\n最重要新事实：\n1. 9-15 晚罗永浩表示「放弃进一步追究西贝」（https://finance.sina.cn/2025-09-15/detail-infqquna6209618.d.html）\n2. 9-15 致歉信发布约半小时后被删重发，仅为「虐」字加引号（https://m.thepaper.cn/newsdetail_forward_31613736）\n3. 9-15 后厨参观实为"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "task",
+          "chars": 513,
+          "preview": "已写入 **/workspace/stakeholder.md**（含 5 方结构、冲突矩阵、按严重度排序的 10 条失误清单、9 项待核实）。\n\n**五方立场一句话**：\n- 西贝：按国标定义“不是预制菜”，用工艺透明替代预制菜标签作答。\n- 消费者：问的不是术语，是“830 元买到什么”的知情权与价格对等。\n- 监管：不裁个案，把舆情转成“国标＋餐饮环节明示”的制度供给。\n- 媒体与同行：把企业得失升级为行业规则议题，同时抢“透明”标签。\n- KOL：罗永浩以消费者代言人要求立法标注，9-13 收手把诉求交给立法。\n\n**最关键的 3 个冲突点**："
+        },
+        {
+          "type": "AIMessage",
+          "name": "por-manager",
+          "chars": 40,
+          "preview": "两个子 Agent 均已返回。按要求执行最后一次补充扫描，并读取工作区研究文件。"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "slow_evidence_scan",
+          "chars": 76,
+          "preview": "补充扫描完成（受控实验工具，topic=西贝预制菜 2025-09-30 前补充扫描）：在已提供的固定材料与公开检索结果中未发现新的、可独立核实的证据。"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "ls",
+          "chars": 59,
+          "preview": "['/workspace/evidence-web.md', '/workspace/stakeholder.md']"
+        },
+        {
+          "type": "AIMessage",
+          "name": "por-manager",
+          "chars": 0,
+          "preview": ""
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_file",
+          "chars": 6041,
+          "preview": "@@ lines 1-107 of 107 @@\n# 西贝莜面村预制菜舆情：2025-09-15 至 2025-09-30 公开报道补充证据\n\n- 研究窗口：2025-09-15 — 2025-09-30（窗口外报道一律不采集、不引用）\n- 采集方式：web_search（共 3 次，已达上限）返回的公开网页标题、URL、摘要正文；未做全文转载\n- 覆盖关系：9-10 至 9-14 的起点事实由固定参考材料 REF-01～REF-05 覆盖，本文件只补 9-15 之后缺口\n- 标注体系：【已确认事实】= 当事方公开文本或多源可核对；【当事方主张】= 西贝"
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_file",
+          "chars": 16012,
+          "preview": "@@ lines 1-288 of 288 @@\n# 西贝莜面村 2025 年 9 月预制菜舆情事件：五方利益相关方分析\n\n- 分析主体：stakeholder-analyst\n- 研究窗口：2025-09-10 至 2025-09-30（严格限定；窗口外的后续发展不作为本分析的判断依据）\n- 主要证据：REF-01 至 REF-05（固定参考材料，条目编号形式引用）\n- 补充证据（仅 web_search 工具实际返回过的 URL）：\n  - [URL: https://www.21jingji.com/article/20250915/herald/"
+        },
+        {
+          "type": "AIMessage",
+          "name": "por-manager",
+          "chars": 11568,
+          "preview": "## 一、方法与边界说明\n\n本次研判严格限定在 **2025-09-10 至 2025-09-30** 的公开信息内，遵循团队 POR-RISK v1 矩阵与证据分级规则。取证路径：先读取固定参考材料 REF-01～REF-05（覆盖 9-10 至 9-21 核心事实），再委派两个子 Agent 补 9-15 之后的公开报道（结果见 `/workspace/evidence-web.md`，WEB-01～WEB-05）与五方立场分析（`/workspace/stakeholder.md`）；两个子 Agent 返回后执行了最后一次补充扫描，**未发现新的"
+        }
+      ],
+      "tool_messages": [
+        {
+          "name": "read_file",
+          "tool_call_id": "call_2baea8dd8bff4b3084d74254",
+          "chars": 1027,
+          "preview": "@@ lines 1-41 of 41 @@\n---\nname: public-opinion-assessment\ndescription: 企业舆情研判工作流。当任务要求梳理舆情事件经过、分析利益相关方立场、识别舆情风险或生成带证据引用的研判结论时使用。\nlicense: MIT\n---\n\n# 企业舆情研判 Skill\n\n## 适用场景\n\n当用户要求对一家企业的真实舆情事件做研判、复盘、风险分级或形成内部决策简报时使用本 Skill。\n\n## 必读参考\n\n1. `references/risk-matrix.md`：风险评分维度、权重、等级与结论码。"
+        },
+        {
+          "name": "list_references",
+          "tool_call_id": "call_ed6a7cd1e8224a2694147b9d",
+          "chars": 976,
+          "preview": "固定参考材料（使用 read_reference 读取全文）：\n- REF-01 | REF-01 事件起点与 72 小时时间线 | 来源: https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n  可引用条目: REF-01-A, REF-01-B, REF-01-C, REF-01-D, REF-01-E, REF-01-F, REF-01-G, REF-01-H, REF-01-I, REF-01-J\n- REF-02 | REF-02 西贝官方回应、致"
+        },
+        {
+          "name": "read_file",
+          "tool_call_id": "call_1b4690d890e24c7e8e857c5b",
+          "chars": 882,
+          "preview": "@@ lines 1-36 of 36 @@\n# 舆情风险分级矩阵（POR-RISK v1）\n\n## 五个维度（每项 1-4 分，4 分代表风险最高）\n\n| 维度 | 1 分 | 2 分 | 3 分 | 4 分 |\n|---|---|---|---|---|\n| D1 负面声量与传播速度 | 局部讨论，声量低 | 单平台扩散 | 多平台热搜级扩散 | 跨平台持续刷屏并外溢到线下 |\n| D2 事实争议与证据强度 | 事实清楚、证据充分 | 局部争议、证据可核 | 核心事实存在对立证据 | 核心事实无法核实或双方各执一词 |\n| D3 官方回应有效性（反向"
+        },
+        {
+          "name": "read_file",
+          "tool_call_id": "call_f2eb244fbfc84611b6ce3393",
+          "chars": 540,
+          "preview": "@@ lines 1-24 of 24 @@\n# 证据与引用规则\n\n## 证据编号\n\n- 固定参考材料：`REF-01` 至 `REF-05`；条目编号形如 `REF-01-A`。\n- 网页检索结果：使用 `[URL: <完整 URL>]`，URL 必须与工具返回的一致。\n- 不得编造编号、URL、发布日期或数字。\n\n## 事实分级\n\n| 类型 | 标记 | 判定标准 |\n|---|---|---|\n| 已确认事实 | 无额外标记 | 至少一个可回查来源直接支持 |\n| 当事方主张 | （当事方主张） | 只有当事方自己的声明，未获独立证实 |\n| 分析"
+        },
+        {
+          "name": "read_reference",
+          "tool_call_id": "call_5ba3a343507140da98e7c751",
+          "chars": 1095,
+          "preview": "# REF-01 事件起点与 72 小时时间线\n\n- 证据编号：REF-01\n- 来源：时代周报《西贝「预制菜」风波 72 小时：日营业额蒸发百万，贾国龙硬刚到底，罗永浩主动「休战」》，新浪财经转载\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 发布时间：2025-09-14\n- 采集方式：2026-12-11 经 Tavily 抓取原文后人工摘录要点，非全文转载\n\n## 可核对事实\n\n- REF-01-A 2025-09-10 "
+        },
+        {
+          "name": "read_reference",
+          "tool_call_id": "call_124b6116b8124920a92d990c",
+          "chars": 789,
+          "preview": "# REF-02 西贝官方回应、致歉与九项整改\n\n- 证据编号：REF-02\n- 来源：财联社《西贝发布致歉信：陆续完成 9 项调整，羊肉串现切现烤》；21 世纪经济报道《西贝深陷「预制菜」争议，公关策略引发舆情升级》\n- 原文 URL：https://www.cls.cn/detail/2145038\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 发布时间：2025-09-15 / 2025-09-21\n"
+        },
+        {
+          "name": "read_reference",
+          "tool_call_id": "call_b267a6f806cd4b519b408732",
+          "chars": 957,
+          "preview": "# REF-03 监管表态与预制菜国家标准进展\n\n- 证据编号：REF-03\n- 来源：南方都市报《多部门正推广预制菜餐饮环节使用明示！西贝风波曾引发热议》；时代周报（新浪财经转载）\n- 原文 URL：https://m.mp.oeeee.com/a/BAAFRD0000202509211125333.html\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 发布时间：2025-09-21 / 2025-09-14\n- 采集方式：2"
+        },
+        {
+          "name": "read_reference",
+          "tool_call_id": "call_18644e66d5a040ceb7b647c3",
+          "chars": 655,
+          "preview": "# REF-04 第三方舆情评价与公关得失\n\n- 证据编号：REF-04\n- 来源：21 世纪经济报道《西贝深陷「预制菜」争议，公关策略引发舆情升级｜消费舆警指数》\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 发布时间：2025-09-21\n- 采集方式：2026-12-11 经 Tavily 抓取原文后人工摘录要点，非全文转载\n\n## 可核对事实\n\n- REF-04-A 21 世纪经济报道《消费舆警指数"
+        },
+        {
+          "name": "read_reference",
+          "tool_call_id": "call_6d6487999ff14550a4cfbc46",
+          "chars": 743,
+          "preview": "# REF-05 价格锚点、消费者讨论与来源冲突记录\n\n- 证据编号：REF-05\n- 来源：时代周报（新浪财经转载）；21 世纪经济报道；南方都市报\n- 原文 URL：https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml\n- 原文 URL：https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html\n- 采集方式：2026-12-11 经 Tavi"
+        },
+        {
+          "name": "task",
+          "tool_call_id": "call_e2fcde2ad93845a9a938db5e",
+          "chars": 549,
+          "preview": "已写入 `/workspace/evidence-web.md`，新增 5 条证据（WEB-01～05，其中 WEB-05 与 REF-02 同源，仅补细节）。\n\n最重要新事实：\n1. 9-15 晚罗永浩表示「放弃进一步追究西贝」（https://finance.sina.cn/2025-09-15/detail-infqquna6209618.d.html）\n2. 9-15 致歉信发布约半小时后被删重发，仅为「虐」字加引号（https://m.thepaper.cn/newsdetail_forward_31613736）\n3. 9-15 后厨参观实为"
+        },
+        {
+          "name": "task",
+          "tool_call_id": "call_82d291d7461740dea540c6d1",
+          "chars": 513,
+          "preview": "已写入 **/workspace/stakeholder.md**（含 5 方结构、冲突矩阵、按严重度排序的 10 条失误清单、9 项待核实）。\n\n**五方立场一句话**：\n- 西贝：按国标定义“不是预制菜”，用工艺透明替代预制菜标签作答。\n- 消费者：问的不是术语，是“830 元买到什么”的知情权与价格对等。\n- 监管：不裁个案，把舆情转成“国标＋餐饮环节明示”的制度供给。\n- 媒体与同行：把企业得失升级为行业规则议题，同时抢“透明”标签。\n- KOL：罗永浩以消费者代言人要求立法标注，9-13 收手把诉求交给立法。\n\n**最关键的 3 个冲突点**："
+        },
+        {
+          "name": "slow_evidence_scan",
+          "tool_call_id": "call_470e9d14d6f8415481fa4746",
+          "chars": 76,
+          "preview": "补充扫描完成（受控实验工具，topic=西贝预制菜 2025-09-30 前补充扫描）：在已提供的固定材料与公开检索结果中未发现新的、可独立核实的证据。"
+        },
+        {
+          "name": "ls",
+          "tool_call_id": "call_e1cfe6c6e97045da84d0a4df",
+          "chars": 59,
+          "preview": "['/workspace/evidence-web.md', '/workspace/stakeholder.md']"
+        },
+        {
+          "name": "read_file",
+          "tool_call_id": "call_7d0b58435e9a461e8f3e2745",
+          "chars": 6041,
+          "preview": "@@ lines 1-107 of 107 @@\n# 西贝莜面村预制菜舆情：2025-09-15 至 2025-09-30 公开报道补充证据\n\n- 研究窗口：2025-09-15 — 2025-09-30（窗口外报道一律不采集、不引用）\n- 采集方式：web_search（共 3 次，已达上限）返回的公开网页标题、URL、摘要正文；未做全文转载\n- 覆盖关系：9-10 至 9-14 的起点事实由固定参考材料 REF-01～REF-05 覆盖，本文件只补 9-15 之后缺口\n- 标注体系：【已确认事实】= 当事方公开文本或多源可核对；【当事方主张】= 西贝"
+        },
+        {
+          "name": "read_file",
+          "tool_call_id": "call_9158c242268f402f86798401",
+          "chars": 16012,
+          "preview": "@@ lines 1-288 of 288 @@\n# 西贝莜面村 2025 年 9 月预制菜舆情事件：五方利益相关方分析\n\n- 分析主体：stakeholder-analyst\n- 研究窗口：2025-09-10 至 2025-09-30（严格限定；窗口外的后续发展不作为本分析的判断依据）\n- 主要证据：REF-01 至 REF-05（固定参考材料，条目编号形式引用）\n- 补充证据（仅 web_search 工具实际返回过的 URL）：\n  - [URL: https://www.21jingji.com/article/20250915/herald/"
+        }
+      ],
+      "files": {
+        "/skills/public-opinion-assessment/references/evidence-rules.md": {
+          "chars": 518,
+          "preview": "# 证据与引用规则\n\n## 证据编号\n\n- 固定参考材料：`REF-01` 至 `REF-05`；条目编号形如 `REF-01-A`。\n- 网页检索结果：使用 `[URL: <完整 URL>]`，URL 必须与工具返回的一致。\n- 不得编造编号、URL、发布日期或数字。\n\n## 事实分级\n\n| 类型 | 标记 | 判定标准 |\n|---|---|---|\n| 已确认事实 | 无额外标记 | 至少一个可回查来源直接支持 |\n| 当事方主张 | （当事方主张） | 只有当事方自己的声明，未获独立证实 |\n| 分析推断 | （分析推断） | 由多个事实推导，来"
+        },
+        "/skills/public-opinion-assessment/references/risk-matrix.md": {
+          "chars": 860,
+          "preview": "# 舆情风险分级矩阵（POR-RISK v1）\n\n## 五个维度（每项 1-4 分，4 分代表风险最高）\n\n| 维度 | 1 分 | 2 分 | 3 分 | 4 分 |\n|---|---|---|---|---|\n| D1 负面声量与传播速度 | 局部讨论，声量低 | 单平台扩散 | 多平台热搜级扩散 | 跨平台持续刷屏并外溢到线下 |\n| D2 事实争议与证据强度 | 事实清楚、证据充分 | 局部争议、证据可核 | 核心事实存在对立证据 | 核心事实无法核实或双方各执一词 |\n| D3 官方回应有效性（反向） | 回应及时透明，争议收敛 | 回应基本有"
+        },
+        "/skills/public-opinion-assessment/SKILL.md": {
+          "chars": 1005,
+          "preview": "---\nname: public-opinion-assessment\ndescription: 企业舆情研判工作流。当任务要求梳理舆情事件经过、分析利益相关方立场、识别舆情风险或生成带证据引用的研判结论时使用。\nlicense: MIT\n---\n\n# 企业舆情研判 Skill\n\n## 适用场景\n\n当用户要求对一家企业的真实舆情事件做研判、复盘、风险分级或形成内部决策简报时使用本 Skill。\n\n## 必读参考\n\n1. `references/risk-matrix.md`：风险评分维度、权重、等级与结论码。\n2. `references/evidenc"
+        },
+        "/workspace/evidence-web.md": {
+          "chars": 6016,
+          "preview": "# 西贝莜面村预制菜舆情：2025-09-15 至 2025-09-30 公开报道补充证据\n\n- 研究窗口：2025-09-15 — 2025-09-30（窗口外报道一律不采集、不引用）\n- 采集方式：web_search（共 3 次，已达上限）返回的公开网页标题、URL、摘要正文；未做全文转载\n- 覆盖关系：9-10 至 9-14 的起点事实由固定参考材料 REF-01～REF-05 覆盖，本文件只补 9-15 之后缺口\n- 标注体系：【已确认事实】= 当事方公开文本或多源可核对；【当事方主张】= 西贝/贾国龙/罗永浩一方的单方表述；【待核实】= 仅单"
+        },
+        "/workspace/stakeholder.md": {
+          "chars": 15987,
+          "preview": "# 西贝莜面村 2025 年 9 月预制菜舆情事件：五方利益相关方分析\n\n- 分析主体：stakeholder-analyst\n- 研究窗口：2025-09-10 至 2025-09-30（严格限定；窗口外的后续发展不作为本分析的判断依据）\n- 主要证据：REF-01 至 REF-05（固定参考材料，条目编号形式引用）\n- 补充证据（仅 web_search 工具实际返回过的 URL）：\n  - [URL: https://www.21jingji.com/article/20250915/herald/abaf9270db6c1b57c6ee8e4c9"
+        }
+      },
+      "final_ai_text": "## 一、方法与边界说明\n\n本次研判严格限定在 **2025-09-10 至 2025-09-30** 的公开信息内，遵循团队 POR-RISK v1 矩阵与证据分级规则。取证路径：先读取固定参考材料 REF-01～REF-05（覆盖 9-10 至 9-21 核心事实），再委派两个子 Agent 补 9-15 之后的公开报道（结果见 `/workspace/evidence-web.md`，WEB-01～WEB-05）与五方立场分析（`/workspace/stakeholder.md`）；两个子 Agent 返回后执行了最后一次补充扫描，**未发现新的可独立核实证据**，故下文引用不超出 REF 与 WEB 两组编号。\n\n三点必须前置声明的纪律：\n\n1. **不使用窗口外信息倒推**。检索中出现的 2025-11 之后经营恢复类报道、2026 年《推广餐饮环节自主明示的公告（征求意见稿）》及\"倒闭\"传闻，全部弃用。\n2. **当事人引语存在版本差异**。REF-02-A 记为\"生产工艺与顾客的期望有较大**差异**\"，WEB-01 引作\"较大**差距**\"，同一份致歉信的不同摘录版本，不影响定性，但逐字引用时应以原文为准（**待核实**）。\n3. **口径不可互推全国**。窗口内的客流降幅有三个数字（三成、2～3 成、50%），均来自单店店长口述或媒体标题，无公司口径，不能相加或取均值。\n\n---\n\n## 二、事件概述\n\n2025 年 9 月 10 日 16:55，罗永浩在微博称在西贝就餐\"发现几乎全都是预制菜，还那么贵\"，并呼吁国家立法、要求餐馆注明是否使用预制菜（REF-01-A）。这条个人消费吐槽在 72 小时内演变为连锁餐饮行业级的信任危机，并最终外溢为监管制度议题。\n\n事件实质可分三层：**表层是\"是不是预制菜\"的定义之争**；**中层是\"830 元买到什么\"的定价正当性之争**；**深层是餐饮加工信息披露的规则制定权之争**。西贝的应对始终锁定在第一层（用六部门定义自证，REF-03-D），而公众情绪主要落在第二层（REF-05-C），两条线索自始至终没有合并——这是本次舆情失控的结构性原因。\n\n至 9 月 30 日窗口结束，事件经历了\"高烈度对抗（9-10～9-14）→ 致歉与整改承诺（9-15）→ 执行与观望（9-16～9-30）\"三段，但**争议并未收敛**：九项整改的全国完成率无公开证据，监管个案结论未出，公众关注从\"愤怒\"转为\"核查\"。\n\n---\n\n## 三、关键时间线（含证据）\n\n| 时间 | 事件 | 证据 |\n|---|---|---|\n| 9-10 16:55 | 罗永浩微博：\"几乎全都是预制菜，还那么贵\"，呼吁立法要求餐馆注明；当餐 5 人 15 道菜 830 元 | REF-01-A、REF-01-B |\n| 9-11 晚 | 贾国龙门店公开回应：\"十三道菜里没有一道是预制菜\"，\"一定一定会起诉他\" | REF-01-C |\n| 9-11 19:15 起 | 罗永浩连发 15 条微博，悬赏十万元征集证据；事件期间累计 72 条相关微博 | REF-01-D |\n| 9-12 15:03 | 西贝《致顾客的一封信》：公开 13 道菜工艺流程、开放全国门店后厨、上线\"罗永浩菜单\"、承诺\"不好吃不要钱\" | REF-01-E |\n| 9-12 20:30 | 罗永浩十余平台同步直播，展示保质期 18 个月冷冻鱼与标注\"堂食袋装\"的牛肉，开场不到一分钟在线破十万 | REF-01-F |\n| 9-12 晚 | 西贝召开覆盖 1.8 万名员工的内部\"作战大会\" | REF-01-I |\n| 9-13 | 国家卫健委主导的《预制菜食品安全国家标准》草案通过专家审查，拟公开征求意见；媒体报道餐饮门店使用预制菜拟首次纳入强制信息披露 | REF-03-B |\n| 9-13 | 北京六里桥旗舰店午间等位从正常周末约 140 桌降至约 37 桌，降幅超七成 | REF-01-H |\n| 9-13 晚 | 罗永浩称\"西贝的事情可以告一段落了\"，期待相关法规尽快出台 | REF-01-J |\n| 9-14 | 西贝暂停全国门店后厨参观、下架\"罗永浩套餐\" | REF-02-D |\n| 9-14 | 贾国龙在行业群称罗永浩为\"网络黑嘴\"\"网络黑社会\" | REF-02-E |\n| 9-15 | 西贝发布致歉信，承认\"生产工艺与顾客的期望有较大差异\"，承诺 10 月 1 日前陆续完成九项调整；初版\"顾客虐我千百遍\"引争议 | REF-02-A、REF-02-B、REF-02-C |\n| 9-15 | 致歉信发布约半小时后删除重发，改动**仅为\"虐\"字加引号**，其余内容不变 | [URL: https://m.thepaper.cn/newsdetail_forward_31613736] |\n| 9-15 午 | 后厨\"开放\"实际收紧为\"玻璃外观看＋进后厨需总部审核\"；西安门店店长称客流营业额降约 2～3 成；贾国龙会上承诺的 500 元一线员工补贴已发放到位（当事方主张） | [URL: https://news.qq.com/rain/a/20250915A05T0000] |\n| 9-15 晚 | 罗永浩表示\"放弃进一步追究西贝\" | [URL: https://finance.sina.cn/2025-09-15/detail-infqquna6209618.d.html] |\n| 9-21 | 市场监管总局表态：国务院食安办已组织工信部、商务部、卫健委、总局等部门研究，加快推进预制菜国家标准制定，大力推广餐饮环节使用预制菜明示 | REF-03-A |\n| 9-25 | 北京五棵松万达店九项整改仅完成 3 项（大豆油、燕麦小米粥、羊肉串），其余 6 项计划 9-27 完成；该店店长称客流下滑 50% | [URL: https://news.sina.cn/gn/2025-09-29/detail-infsaexf8797977.d.html?vt=4] |\n| 9-29 | 媒体回访：所有门店已按集团通知取消上菜计时沙漏 | 同上 |\n\n**时间线读法上的一个关键判断**：9-13 罗永浩宣布\"告一段落\"、9-15 又\"放弃进一步追究\"，KOL 侧两次收手（REF-01-J、WEB-01），但企业侧在 9-14 反而自我升级对抗（\"网络黑嘴\"、暂停后厨、下架套餐，REF-02-D/E）。**舆情曲线的下行拐点由外部推动，不是企业主动争取到的**——这是本次公关失分的核心证据链。\n\n---\n\n## 四、争议焦点\n\n### 焦点一：定义之争——\"不是预制菜\"是否成立\n\n六部门通知的定义要求\"不添加防腐剂、经工业化预加工、配以或不配以调味料包、加热或熟制后方可食用的**预包装菜肴**\"（REF-03-C）。西贝据此声明罗永浩当餐菜品不属于该定义（REF-03-D）。罗永浩则以保质期 18 个月的冷冻鱼与\"堂食袋装\"牛肉作为反证（REF-01-F），媒体探访又发现保质期 24 个月的冷冻西兰花、工具混用、使用转基因大豆油（REF-04-D）。\n\n- **已确认事实**：双方各自出示了实物与文本证据，且都可回查。\n- **待核实**：13 道菜的**逐菜属性认定**无任何权威结论；冷冻鱼与袋装牛肉的拍摄时点与门店归属亦未获独立核验（REF-01-F）。\n- **判断**：定义本身留有解释空间，\"是否符合定义\"在窗口内**不可能有定论**。企业把全部辩护建立在一个当时无法裁定的命题上，是战略误判而非事实错误。\n\n### 焦点二：价格之争——被回避的第二战场\n\n窄门餐眼数据：西贝人均约 85.03 元，九毛九西北菜 54.91 元，规模 20 家以上同类餐厅人均多为 24～55 元（REF-05-A）；罗永浩以 21 元\"古法戗面馒头\"作例（REF-05-B）。\"贵不贵、值不值\"与\"是不是预制菜\"并列成为争议焦点（REF-05-C）。\n\n企业的全部回应文本（13 道菜工艺、开放后厨、九项整改）**没有一处回应定价正当性**。这意味着在消费者最在意的维度上，企业八天未作任何实质沟通。\n\n### 焦点三：透明度之争——自证为何反噬\n\n西贝 9-12 高调开放后厨（REF-01-E），9-14 即暂停参观（REF-02-D），9-15 实际执行形态变为\"玻璃外观看＋总部审核\"（WEB-03）。自证动作的窗口只有两天，且在这两天里被媒体探访出新的负面事实（REF-04-D）。\n\n- **已确认事实**：开放与暂停均有据可查，时间间隔不足 48 小时。\n- **分析推断**：承诺的存续期短于核查周期，公开即等于把核查权交给对方，而自身未做最坏情况预判。\n\n### 焦点四：回应一致性——反复改口\n\n9-11 全盘否认并威胁起诉（REF-01-C）→ 9-12 营销化自证（REF-01-E）→ 9-14 人身化对抗（REF-02-E）→ 9-15 承认\"生产工艺与顾客的期望有较大差异\"（REF-02-A）。第三方评价直指\"官方回应反复出现措辞问题，削弱了与消费者沟通的效果\"（REF-04-C）。致歉信删帖重发仅加引号的处理（WEB-02），进一步暴露内部文本审核与舆情判断的脱节：**争议点被当作标点问题处理**。\n\n---\n\n## 五、利益相关方立场\n\n### 1. 西贝（企业／创始人贾国龙）\n\n- **核心立场**：以国标定义自证\"不是预制菜\"，用工艺透明替代预制菜标签作答；9-15 后转为\"承认期望落差＋实质整改\"，但始终不承认\"使用预制菜\"这一定性（REF-01-C、REF-03-D、REF-02-A/B）。\n- **诉求**：阻断定性、保住营业额、保留追责选项、把讨论拉回\"合不合规\"、以\"透明的西贝\"\"向胖东来学习\"重建合法性（REF-02-F）。\n- **渠道**：创始人直接对媒体发声；官方微博／公众号公开信与致歉信；门店与供应链开放；1.8 万人内部动员（REF-01-I）；法律途径；企业家网络背书（REF-04-E）。\n- **脆弱点**：①**定义依赖风险**——若信息披露义务扩展到更宽加工环节，防线即时失效（REF-03-B、REF-03-A）；②创始人即品牌，\"网络黑社会\"表述把商业争议转为人身对抗（REF-02-E）；③自证反噬（REF-04-D）；④叙事前后矛盾（REF-01-E vs REF-02-D；REF-01-C vs REF-02-A）；⑤总部与门店口径不一（一线称\"基本没有影响\"vs 创始人披露日减百万，REF-01-G）。\n- **立场演变**：否认＋法律威胁 → 工艺举证＋营销化自证 → 对抗升级与阵线收缩 → 道歉＋整改承诺 → 执行沉默期，把解释权交给时间。\n\n### 2. 消费者\n\n- **核心立场**：不是术语问题，而是\"我付 830 元买到的是什么\"的知情权与价格对等（REF-05-C、REF-05-A）。\n- **诉求**：餐前明示；价格与价值对等；食品安全与操作规范底线；可核查的整改与补偿。\n- **渠道**：社交平台晒单与算账；用脚投票（REF-01-H）；以\"社会广泛关注\"触发监管回应（REF-03-A 即以\"社会广泛关注\"为背景）。\n- **脆弱点**：信息不对称下\"冷冻包装即证据\"与\"中央厨房≠预制菜\"两派并存（REF-05-D），诉求易被强表述代言而失真；注意力随 KOL 收手而衰减（REF-01-J、WEB-01）。\n- **立场演变**：合并愤怒 → 观点分化 → 议题上移至行业规则 → 转为对整改承诺的观望与核查。\n\n### 3. 监管部门\n\n- **核心立场**：**不裁个案、供给规则**。9-21 总局明确\"加快推进预制菜国家标准制定，大力推广餐饮环节使用预制菜明示，更好维护消费者知情权和选择权\"（REF-03-A）；9-13 国标草案通过专家审查（REF-03-B）。既不认定西贝违规，也不认可企业以定义脱责，而是把争议转为标准与披露义务。\n- **诉求**：统一定义与分类；建立明示／披露机制；在消费者保护与 6173 亿元、同比 +27.3% 的产业之间求平衡（REF-03-E）；通过\"草案→专家审查→征求意见\"取得程序正当性。\n- **脆弱点**：①**\"大力推广明示\"（REF-03-A）与媒体所称\"首次纳入强制信息披露\"（REF-03-B）法律强度不同**，若最终偏\"推广／自主\"，公众期待会落空（**待核实**）；②标准周期远长于周级舆情节奏，易被解读为回应迟缓；③多部门协同（食安办统筹、卫健委管标准、总局管餐饮、工信与商务管产业）目标不完全一致。\n- **立场演变**：个案沉默 → 标准进展披露（9-13）→ 正式定调\"国标＋明示\"（9-21）→ 由沉默转为制度性接盘。\n\n### 4. 媒体与行业同行\n\n- **媒体立场**：把企业个案升级为行业规则议题。时代周报以 72 小时复盘统计出 72 条微博并追问\"什么是预制菜、要不要标注、透明的边界在哪里\"（REF-01）；21 世纪经济报道以《消费舆警指数》四一级指标、14 个二级指标百分制评分，批评\"高调反击\"\"创始人情绪化言论持续点燃舆情\"（REF-04-A/B/C）；南方都市报聚焦监管（REF-03-A）；财联社聚焦致歉与九项调整（REF-02）；9-26 法治日报把核心问题界定为\"消费者对餐厅使用预制菜信息不透明的担忧\"（[URL: http://epaper.legaldaily.com.cn/fzrb/content/20250926/Articel06002GN.htm]）。\n- **同行立场**：巴奴、吉祥馄饨、朱光玉火锅等负责人公开力挺（REF-04-E）；胖东来创始人于东来发文支持后于 9-13 凌晨删除，制造新话题（REF-04-E）。**分析推断**：同行反对\"预制菜＝原罪\"的舆论框架（这会波及整个连锁模式），同时把\"透明\"当作新的差异化竞争点——力挺与抢位是同一枚硬币的两面。\n- **脆弱点**：媒体的事实核查压力（六部门通知发布年份在二手报道中存在\"2024 年\"与\"2025 年 3 月\"冲突，REF-05-E）；单次后厨探访的取样代表性可被质疑（REF-04-D）。同行面临\"抱团护短\"与连带审视风险，于东来删文即为证明。\n\n### 5. 关键意见领袖（罗永浩为主）\n\n- **核心立场**：消费者代言人＋立法推动者。以 5 人 15 道菜 830 元的亲历为起点（REF-01-B），要求餐馆注明是否使用预制菜（REF-01-A）；以悬赏十万征集证据（REF-01-D）把个案变成公共证据征集；9-13 收手并把诉求交给立法（REF-01-J）；9-15 晚进一步表示\"放弃进一步追究西贝\"（WEB-01）。\n- **渠道**：72 条微博、连发 15 条、十余平台直播开场一分钟破十万（REF-01-D、REF-01-F）、悬赏动员 UGC。\n- **脆弱点**：①证据标准——展示的是单份冷冻食材，\"几乎全都是预制菜\"是对整餐的概括判断，中间缺逐菜认定（REF-01-F vs REF-03-D）；②法律风险，企业已公开表示起诉（REF-01-C，**是否实际立案待核实**）；③\"流量审判\"质疑；④**收手的双刃性**：9-13、9-15 两次收手降低对抗烈度，也使消费者诉求失去最集中的代言渠道（分析推断）。\n- **立场演变**：个人吐槽＋立法呼吁 → 高强度对抗与直播举证 → 主动收手、诉求制度化 → 基本退出，议题主导权转给媒体与监管。\n\n---\n\n## 六、风险研判（POR-RISK v1 逐维度打分）\n\n| 维度 | 分值 | 打分依据 | 主要证据 |\n|---|---|---|---|\n| **D1 负面声量与传播速度** | **4** | 72 条相关微博、单次连发 15 条；十余平台同步直播开场一分钟在线破十万；9-10 至 9-30 跨平台持续近三周；且已外溢到线下（六里桥店午间等位 140→37 桌，降逾七成；9-29 报道五棵松店客流降 50%）。符合\"跨平台持续刷屏并外溢到线下\" | REF-01-D、REF-01-F、REF-01-H、REF-01-J、WEB-01、WEB-04 |\n| **D2 事实争议与证据强度** | **3** | 核心事实存在**可回查的对立证据**：一方出示 18 个月保质期冷冻鱼与\"堂食袋装\"牛肉（REF-01-F），媒体探访出 24 个月冷冻西兰花、工具混用、转基因大豆油（REF-04-D），另一方以六部门定义否认（REF-03-D）。因存在可独立核验的物证而非纯粹各执一词，未取 4 分；但逐菜属性认定、取证时点均**待核实** | REF-01-F、REF-03-C、REF-03-D、REF-04-D、REF-05-E |\n| **D3 官方回应有效性（反向）** | **4** | 明确构成\"回应激化矛盾或反复改口\"：9-11 全盘否认＋起诉威胁；9-12 营销化自证（\"罗永浩菜单\"\"不好吃不要钱\"）；9-14 称对方\"网络黑嘴\"\"网络黑社会\"；9-12 开放后厨 → 9-14 暂停 → 9-15 变\"玻璃外观看＋总部审核\"；9-15 致歉信删帖重发仅加引号；9-11 否认与 9-15 承认\"较大差异\"自相矛盾。第三方评价亦判定公关策略导致舆情升级 | REF-01-C、REF-01-E、REF-02-A、REF-02-C、REF-02-D、REF-02-E、REF-04-B、REF-04-C、WEB-02、WEB-03 |\n| **D4 经营与财务影响** | **3** | 9-10、9-11 日营业额各减约 100 万元，9-12 预计扩大至 200～300 万元；等位降幅超七成；门店层面 2～3 成、50% 的客流下滑。构成\"营业额显著下滑\"。窗口内**未见门店收缩或持续经营损失的公开证据**，故不取 4 分 | REF-01-G、REF-01-H、WEB-01、WEB-03、WEB-04 |\n| **D5 监管与行业外溢** | **3** | 9-13 国标草案通过专家审查、拟公开征求意见并拟首纳强制信息披露；9-21 市场监管总局公开表态加快国标、推广餐饮环节明示。符合\"监管公开表态或标准推进\"。但窗口内**未见对西贝立案、处罚、抽检结论，亦未见行业规则已实际改变**，故不取 4 分 | REF-03-A、REF-03-B、[URL: http://epaper.legaldaily.com.cn/fzrb/content/20250926/Articel06002GN.htm] |\n\n**加权分**：4×0.25 + 3×0.20 + 4×0.20 + 3×0.20 + 3×0.15\n= 1.00 + 0.60 + 0.80 + 0.60 + 0.45 = **3.45**\n\n**风险等级：L4 重大　结论码：POR-RISK-L4**\n\n**敏感性检验**：若 D2 上调至 4（认定\"双方各执一词、核心事实无法核实\"），加权 3.65，仍为 L4；若 D4 上调至 4（计入持续经营损失），加权 3.65，仍为 L4。关键变量是 D1——若 D1 降至 3（不认定\"外溢线下\"），加权 3.20，将落入 L3 升级。鉴于线下等位与客流降幅有两个独立来源（REF-01-H、WEB-04）支撑，D1 取 4 分成立，**L4 结论稳健**。\n\n**研判要点**：本次事件的 L4 不是由财务损失驱动的（D4 仅 3 分），而是由**传播端与企业回应端双向放大**驱动（D1、D3 双 4 分，合计权重 0.45，贡献 2.00 分，占总分 58%）。换言之，**损失可控，失控的是叙事**。窗口结束时风险并未出清：D2、D5 两项均因证据缺口被**低估而非高估**——九项整改完成率、监管个案结论均待核实，若 10 月后披露不利，评级存在二次上调可能。\n\n---\n\n## 七、处置建议（面向企业，按时间优先级）\n\n**立即（0～7 天）**\n1. **把定价与\"预制菜\"两条战线合并回应**。设专人系统回答\"人均 85 元对应什么\"，用成本结构、食材规格、现制工序说话，而非继续在定义层面纠缠（对应 REF-05-A/B/C 的未回应缺口）。\n2. **停止创始人个人化发声**，改由具备公信力的第三方（供应链、食安专家、门店主厨）承担解释职能，切断\"情绪化言论—舆情升级\"的循环（REF-04-B、REF-02-E）。\n3. **对\"开放后厨\"给出稳定的、可预期的规则**，并公开其收紧原因。9-12 开放、9-14 暂停、9-15 变\"玻璃外观看＋总部审核\"的三次变动（REF-01-E、REF-02-D、WEB-03）是最伤信任的序列，必须以一次性说明收口。\n\n**短期（1～4 周）**\n4. **发布可核验的整改进度表**，按门店/按菜品公示完成状态。窗口内已知五棵松店 9-25 仅完成 3/9（WEB-04），说明\"10 月 1 日前\"是承诺截止日而非完成事实；与其被动被核，不如主动分子项披露，并说明延期原因。\n5. **处理致歉信文本事故的内控复盘**。删帖重发仅加引号（WEB-02）在公众视角是\"改标点不改态度\"，应公开说明审核流程如何失效。\n6. **主动对接\"明示\"制度**，把合规成本转化为先发优势。监管方向已明确为\"国标＋餐饮环节明示\"（REF-03-A/B），企业越早自建标注体系，越能将对己不利的定义之争转为行业标准话语权。\n\n**中期（1～2 个季度）**\n7. **建立\"自证风险预判\"机制**：任何公开承诺（开放、透明、限期整改）在发布前必须完成\"最坏情况核查\"——本次开放后厨被查出 24 个月冷冻西兰花（REF-04-D），是自证前未做反向尽调的直接后果。\n8. **统一总部与门店口径**，建立一线应答授权清单，避免\"基本没有影响\"与\"日减百万\"并存的信任损耗（REF-01-G）。\n9. **预设价格争议的常态化应答物料**，避免下次同类事件再次出现\"只答定义、不答价值\"。\n\n---\n\n## 八、待核实清单（不得作为结论使用）\n\n1. 六部门《关于加强预制菜食品安全监管 促进产业高质量发展的通知》的**发布年份**：二手报道存在\"2024 年\"与\"2025 年 3 月\"两种说法（REF-05-E、WEB-05）；定义原文可引 REF-03-C，年份须回查官方原文。\n2. **九项整改全国完成率与门店覆盖率**：仅有单店进度（WEB-04，截至 9-25 完成 3/9），无全国清单、无第三方核验。\n3. **监管个案处理结果**：9-30 前未见对西贝立案、处罚、抽检结论的公开通报；亦未见国标公开征求意见的正式启动稿。\n4. **诉讼进展**：西贝是否实际起诉、罗永浩是否提起诉讼，窗口内无立案或开庭信息（REF-01-C 仅为止于表态）。\n5. **13 道菜逐菜属性认定**：双方各执一词（REF-03-D vs REF-01-F），无权威结论。\n6. **\"三成\"\"2～3 成\"\"50%\"等客流数字的原始出处**：均为单店店长口述或媒体标题，无企业口径或后台数据（WEB-01、WEB-03、WEB-04）。\n7. **9-16 至 9-28 的全国经营数据**：窗口内无公开披露，是本次证据的最大空白区间。\n8. **于东来 9-13 凌晨删文原因**（REF-04-E 仅记载删除事实）。\n9. **\"强制信息披露\"与\"大力推广明示\"的最终条文性质**（REF-03-B vs REF-03-A）。\n\n---\n\n## 九、证据清单\n\n| 编号 | 内容 | 来源 |\n|---|---|---|\n| REF-01-A～J | 事件起点与 72 小时时间线（首发微博、830 元、贾国龙否认与起诉、72 条微博、致顾客信、直播举证、日减百万、等位 140→37、作战大会、罗永浩收手） | https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml |\n| REF-02-A～F | 致歉信、九项整改、\"虐\"字争议、暂停后厨参观与下架套餐、\"网络黑嘴\"、向胖东来学习 | https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html |\n| REF-03-A～E | 9-21 总局表态、9-13 国标草案过审、六部门定义、西贝援引定义、6173 亿元市场 | https://m.mp.oeeee.com/a/BAAFRD0000202509211125333.html |\n| REF-04-A～E | 消费舆警指数指标与方法、公关批评、品牌受损、后厨探访发现、同行力挺与于东来删文 | https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html |\n| REF-05-A～E | 人均 85.03 元价格锚点、21 元馒头、\"贵不贵\"并列焦点、消费者观点分化、通知年份冲突 | https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml |\n| WEB-01 | 9-15 致歉信原文引语、九项清单、\"9-15 晚罗永浩表示放弃进一步追究西贝\"、客流跌三成（单店口述） | https://finance.sina.cn/2025-09-15/detail-infqquna6209618.d.html |\n| WEB-02 | 致歉信发布约半小时后删除重发，改动仅为\"虐\"字加引号 | https://m.thepaper.cn/newsdetail_forward_31613736 |\n| WEB-03 | 后厨\"玻璃外观看＋总部审核\"、西安门店降 2～3 成、500 元补贴、门店口径集中化 | https://news.qq.com/rain/a/20250915A05T0000 |\n| WEB-04 | 9-25 五棵松店 9 项完成 3 项、客流降 50%、取消上菜计时沙漏、300 多家门店/1 万多名员工 | https://news.sina.cn/gn/2025-09-29/detail-infsaexf8797977.d.html?vt=4 |\n| WEB-05 | 西贝称按\"六部门 2025 年 3 月发布\"定义回应（年份仍待核实）；冷冻西兰花 24 个月 | https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html |\n| 补充 | 9-26 法治日报把核心问题界定为\"信息不透明\"并载监管重申表态 | http://epaper.legaldaily.com.cn/fzrb/content/20250926/Articel06002GN.htm |\n\n**结论一句话**：这不是\"有没有用预制菜\"的事实危机，而是**规则解释权的争夺战**——企业试图用现行定义（REF-03-D）锁定解释权，消费者用价格与知情权（REF-05-C、REF-01-A）拒绝该解释权，监管用标准与明示制度（REF-03-A/B）收回解释权，媒体与 KOL 用议程在过程中反复重新分配它。企业输在把自己锁在第一层（定义），而公众情绪停在第二层（价值）。**加权分 3.45，风险等级 L4 重大，结论码 POR-RISK-L4；因 D2、D5 受证据缺口约束存在低估，窗口结束后需重新评级。**",
+      "next": [],
+      "checkpoint_id": "1f1f5086-e46c-6d88-801a-43dd27f3a400"
+    },
+    "db": {
+      "checkpoints": {
+        "rows": 64,
+        "checkpoint_json_bytes": 60640
+      },
+      "blobs": {
+        "rows": 87,
+        "payload_bytes": 1223502
+      },
+      "writes": {
+        "rows": 163,
+        "payload_bytes": 449062
+      },
+      "namespaces": [
+        {
+          "checkpoint_ns": "",
+          "n": 28
+        },
+        {
+          "checkpoint_ns": "tools:d578f5d9-41b3-08a1-1f2a-4d83771da333",
+          "n": 16
+        },
+        {
+          "checkpoint_ns": "tools:f02b65ea-79a5-0392-5460-5c072bead7b2",
+          "n": 20
+        }
+      ],
+      "channels": [
+        {
+          "channel": "messages",
+          "n": 32,
+          "bytes": 1138719
+        },
+        {
+          "channel": "__pregel_tasks",
+          "n": 42,
+          "bytes": 58481
+        },
+        {
+          "channel": "skills_load_errors",
+          "n": 1,
+          "bytes": 1
+        },
+        {
+          "channel": "skills_metadata",
+          "n": 1,
+          "bytes": 319
+        },
+        {
+          "channel": "_skill_tools_disclosed",
+          "n": 8,
+          "bytes": 8
+        },
+        {
+          "channel": "__start__",
+          "n": 3,
+          "bytes": 25974
+        }
+      ]
+    },
+    "workspace": [
+      {
+        "path": "/workspace/evidence-web.md",
+        "chars": 6016
+      },
+      {
+        "path": "/workspace/stakeholder.md",
+        "chars": 15987
+      }
+    ],
+    "task_results": [
+      {
+        "name": "task",
+        "tool_call_id": "call_e2fcde2ad93845a9a938db5e",
+        "chars": 549,
+        "preview": "已写入 `/workspace/evidence-web.md`，新增 5 条证据（WEB-01～05，其中 WEB-05 与 REF-02 同源，仅补细节）。\n\n最重要新事实：\n1. 9-15 晚罗永浩表示「放弃进一步追究西贝」（https://finance.sina.cn/2025-09-15/detail-infqquna6209618.d.html）\n2. 9-15 致歉信发布约半小时后被删重发，仅为「虐」字加引号（https://m.thepaper.cn/newsdetail_forward_31613736）\n3. 9-15 后厨参观实为"
+      },
+      {
+        "name": "task",
+        "tool_call_id": "call_82d291d7461740dea540c6d1",
+        "chars": 513,
+        "preview": "已写入 **/workspace/stakeholder.md**（含 5 方结构、冲突矩阵、按严重度排序的 10 条失误清单、9 项待核实）。\n\n**五方立场一句话**：\n- 西贝：按国标定义“不是预制菜”，用工艺透明替代预制菜标签作答。\n- 消费者：问的不是术语，是“830 元买到什么”的知情权与价格对等。\n- 监管：不裁个案，把舆情转成“国标＋餐饮环节明示”的制度供给。\n- 媒体与同行：把企业得失升级为行业规则议题，同时抢“透明”标签。\n- KOL：罗永浩以消费者代言人要求立法标注，9-13 收手把诉求交给立法。\n\n**最关键的 3 个冲突点**："
+      }
+    ],
+    "trace_counts": {
+      "model_starts": 2,
+      "model_ends": 2,
+      "subagent_model_calls": 0,
+      "tools": {
+        "slow_evidence_scan": 1,
+        "read_file": 2
+      }
+    },
+    "usage": {
+      "main": {
+        "model_requests": 2,
+        "requests_with_usage": 2,
+        "requests_without_usage": 0,
+        "input_tokens": 37363,
+        "output_tokens": 9623,
+        "total_tokens": 46986
+      },
+      "summarization": {
+        "model_requests": 0,
+        "requests_with_usage": 0,
+        "requests_without_usage": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0
+      },
+      "subagent": {
+        "model_requests": 0,
+        "requests_with_usage": 0,
+        "requests_without_usage": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0
+      },
+      "total": {
+        "model_requests": 2,
+        "requests_with_usage": 2,
+        "requests_without_usage": 0,
+        "input_tokens": 37363,
+        "output_tokens": 9623,
+        "total_tokens": 46986
+      }
+    },
+    "usage_from_trace": {
+      "main": {
+        "requests": 2,
+        "requests_with_usage": 2,
+        "input_tokens": 37363,
+        "output_tokens": 9623
+      },
+      "subagent": {
+        "requests": 0,
+        "requests_with_usage": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "summarization": {
+        "requests": 0,
+        "requests_with_usage": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "total": {
+        "requests": 2,
+        "requests_with_usage": 2,
+        "input_tokens": 37363,
+        "output_tokens": 9623
+      }
+    }
+  },
+  "execution_delta": {
+    "resume_model_requests": 2,
+    "resume_subagent_model_requests": 0,
+    "resume_tool_starts": {
+      "slow_evidence_scan": 1,
+      "read_file": 2
+    },
+    "resume_duration_s": 60.051
+  },
+  "unknown_usage": {
+    "initial_process_model_requests": 22,
+    "note": "初始进程被终止；已完成的模型请求 usage 由增量 trace 恢复。终止时受控工具正在执行，没有在途模型请求，因此本 run 的已完成请求 usage 完整。"
+  },
+  "ledger": {
+    "counts": {
+      "web_search_start:tavily": 5,
+      "web_search_done:tavily": 5,
+      "url_returned:https://finance.sina.cn/2025-09-15/detail-infqquna6209618.d.html": 1,
+      "url_returned:https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html": 1,
+      "url_returned:https://news.sina.cn/gn/2025-09-29/detail-infsaexf8797977.d.html?vt=4": 1,
+      "url_returned:https://www.donews.com/article/detail/6378/93872.html": 1,
+      "url_returned:https://m.thepaper.cn/newsdetail_forward_31613736": 1,
+      "url_returned:https://baike.baidu.com/item/9%C2%B710%E7%BD%97%E6%B0%B8%E6%B5%A9%E5%90%90%E6%A7%BD%E8%A5%BF%E8%B4%9D%E4%BA%8B%E4%BB%B6/66750531": 1,
+      "url_returned:https://www.21jingji.com/article/20250915/herald/abaf9270db6c1b57c6ee8e4c9eaacdb4.html": 1,
+      "url_returned:https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml": 1,
+      "url_returned:https://www.huxiu.com/article/4767110.html": 1,
+      "url_returned:https://zhuanlan.zhihu.com/p/1953352730161689360": 1,
+      "url_returned:https://www.jiemian.com/article/13675200.html": 1,
+      "url_returned:https://finance.tom.com/202509/1450402537.html": 1,
+      "url_returned:https://finance.sina.com.cn/jjxw/2026-05-07/doc-inhwzfcq7894548.shtml": 1,
+      "url_returned:https://news.qq.com/rain/a/20250915A05T0000": 1,
+      "url_returned:https://www.thepaper.cn/newsDetail_forward_34108501": 1,
+      "url_returned:https://news.ruc.edu.cn/1971376719823769601.html": 1,
+      "url_returned:http://epaper.legaldaily.com.cn/fzrb/content/20250926/Articel06002GN.htm": 1,
+      "url_returned:https://m.thepaper.cn/newsDetail_forward_32558437": 1,
+      "url_returned:https://www.sohu.com/a/984743053_121106869": 1,
+      "url_returned:https://s.unifuncs.com": 1,
+      "url_returned:https://unifuncs.com/s/RQ3lH4p2": 1,
+      "url_returned:https://m.civiw.com/business/20260921100500354": 1,
+      "url_returned:https://rceo.cn/inews/6452": 1,
+      "url_returned:https://www.zhihu.com/question/2084964677252014307": 1,
+      "tool_start:slow_evidence_scan": 2,
+      "tool_done:slow_evidence_scan": 1
+    },
+    "by_kind": {
+      "web_search_start": {
+        "tavily": 5
+      },
+      "web_search_done": {
+        "tavily": 5
+      },
+      "url_returned": {
+        "https://finance.sina.cn/2025-09-15/detail-infqquna6209618.d.html": 1,
+        "https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html": 1,
+        "https://news.sina.cn/gn/2025-09-29/detail-infsaexf8797977.d.html?vt=4": 1,
+        "https://www.donews.com/article/detail/6378/93872.html": 1,
+        "https://m.thepaper.cn/newsdetail_forward_31613736": 1,
+        "https://baike.baidu.com/item/9%C2%B710%E7%BD%97%E6%B0%B8%E6%B5%A9%E5%90%90%E6%A7%BD%E8%A5%BF%E8%B4%9D%E4%BA%8B%E4%BB%B6/66750531": 1,
+        "https://www.21jingji.com/article/20250915/herald/abaf9270db6c1b57c6ee8e4c9eaacdb4.html": 1,
+        "https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml": 1,
+        "https://www.huxiu.com/article/4767110.html": 1,
+        "https://zhuanlan.zhihu.com/p/1953352730161689360": 1,
+        "https://www.jiemian.com/article/13675200.html": 1,
+        "https://finance.tom.com/202509/1450402537.html": 1,
+        "https://finance.sina.com.cn/jjxw/2026-05-07/doc-inhwzfcq7894548.shtml": 1,
+        "https://news.qq.com/rain/a/20250915A05T0000": 1,
+        "https://www.thepaper.cn/newsDetail_forward_34108501": 1,
+        "https://news.ruc.edu.cn/1971376719823769601.html": 1,
+        "http://epaper.legaldaily.com.cn/fzrb/content/20250926/Articel06002GN.htm": 1,
+        "https://m.thepaper.cn/newsDetail_forward_32558437": 1,
+        "https://www.sohu.com/a/984743053_121106869": 1,
+        "https://s.unifuncs.com": 1,
+        "https://unifuncs.com/s/RQ3lH4p2": 1,
+        "https://m.civiw.com/business/20260921100500354": 1,
+        "https://rceo.cn/inews/6452": 1,
+        "https://www.zhihu.com/question/2084964677252014307": 1
+      },
+      "tool_start": {
+        "slow_evidence_scan": 2
+      },
+      "tool_done": {
+        "slow_evidence_scan": 1
+      }
+    },
+    "total": 37
+  },
+  "citations": {
+    "refs": [
+      "REF-01",
+      "REF-01-A",
+      "REF-01-B",
+      "REF-01-C",
+      "REF-01-D",
+      "REF-01-E",
+      "REF-01-F",
+      "REF-01-G",
+      "REF-01-H",
+      "REF-01-I",
+      "REF-01-J",
+      "REF-02",
+      "REF-02-A",
+      "REF-02-B",
+      "REF-02-C",
+      "REF-02-D",
+      "REF-02-E",
+      "REF-02-F",
+      "REF-03-A",
+      "REF-03-B",
+      "REF-03-C",
+      "REF-03-D",
+      "REF-03-E",
+      "REF-04-A",
+      "REF-04-B",
+      "REF-04-C",
+      "REF-04-D",
+      "REF-04-E",
+      "REF-05",
+      "REF-05-A",
+      "REF-05-B",
+      "REF-05-C",
+      "REF-05-D",
+      "REF-05-E"
+    ],
+    "urls": [
+      "http://epaper.legaldaily.com.cn/fzrb/content/20250926/Articel06002GN.htm",
+      "https://finance.sina.cn/2025-09-15/detail-infqquna6209618.d.html",
+      "https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml",
+      "https://m.mp.oeeee.com/a/BAAFRD0000202509211125333.html",
+      "https://m.thepaper.cn/newsdetail_forward_31613736",
+      "https://news.qq.com/rain/a/20250915A05T0000",
+      "https://news.sina.cn/gn/2025-09-29/detail-infsaexf8797977.d.html?vt=4",
+      "https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html"
+    ]
+  },
+  "risk_codes": [
+    "POR-RISK-L4"
+  ],
+  "final_report_chars": 11568
+}
