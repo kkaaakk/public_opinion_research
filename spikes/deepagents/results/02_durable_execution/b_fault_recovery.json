@@ -1,0 +1,4130 @@
+{
+  "experiment": "B: fault recovery under real process termination",
+  "generated_at": "2026-12-10T15:20:09+00:00",
+  "run_stamp": "20261210-231840-8604",
+  "method": "Parent waits for a marker file written at the fault point, kills the child process tree with taskkill /T /F, inspects PostgreSQL, then starts a new child on the same thread with no fault point.",
+  "scenarios": {
+    "s1": {
+      "scenario": "s1",
+      "boundary": "模型结果已持久化后终止",
+      "label": "model_result_persisted_then_kill",
+      "fault_point": "s1_tool_entry",
+      "thread_id": "spike02-b-20261210-231840-8604-s1",
+      "initial_child": {
+        "exit_code": 1,
+        "marker_seen": true,
+        "killed": true,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\b_s1_initial.log"
+      },
+      "initial_child_result": {
+        "error": "child result missing"
+      },
+      "resume_child": {
+        "exit_code": 0,
+        "marker_seen": false,
+        "killed": false,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\b_s1_resume.log"
+      },
+      "resume_child_result": {
+        "scenario": "s1",
+        "phase": "resume",
+        "thread_id": "spike02-b-20261210-231840-8604-s1",
+        "pid": 28644,
+        "error": null,
+        "ledger": {
+          "counts": {
+            "model_call:manager-model": 2,
+            "tool_start:collect_signal": 1,
+            "tool_done:collect_signal": 1
+          },
+          "by_kind": {
+            "model_call": {
+              "manager-model": 2
+            },
+            "tool_start": {
+              "collect_signal": 1
+            },
+            "tool_done": {
+              "collect_signal": 1
+            }
+          },
+          "total": 4
+        },
+        "state": {
+          "message_count": 4,
+          "messages": [
+            {
+              "type": "HumanMessage",
+              "name": null,
+              "chars": 48,
+              "preview": "Execute the scripted fault-recovery scenario s1."
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-manager",
+              "chars": 0,
+              "preview": ""
+            },
+            {
+              "type": "ToolMessage",
+              "name": "collect_signal",
+              "chars": 83,
+              "preview": "SLOW SIGNAL for s1: Evidence id: SLOW-EVIDENCE-8C4; source: fixture://slow/2026-12.",
+              "tool_call_id": "call_fixed_0",
+              "status": "success"
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-manager",
+              "chars": 32,
+              "preview": "manager final: SLOW-EVIDENCE-8C4"
+            }
+          ],
+          "tool_message_artifacts": [],
+          "files": {},
+          "final_ai_text": "manager final: SLOW-EVIDENCE-8C4",
+          "usage_metadata": [
+            {
+              "input_tokens": 29,
+              "output_tokens": 12,
+              "total_tokens": 41
+            },
+            {
+              "input_tokens": 50,
+              "output_tokens": 8,
+              "total_tokens": 58
+            }
+          ],
+          "next": [],
+          "checkpoint_id": "1f1f4ad0-44a9-6aee-8005-c6c63126b21f"
+        }
+      },
+      "last_successful_checkpoint_before_resume": {
+        "checkpoint_id": "1f1f4acf-f794-6be9-8002-c73d9608a3e4",
+        "parent_checkpoint_id": "1f1f4acf-f75c-61ef-8001-a59d42a4e2e0",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "2",
+        "ts": "2026-12-10T15:18:48.288765+00:00",
+        "pending_writes": 0
+      },
+      "recovery_start_checkpoint": "1f1f4acf-f794-6be9-8002-c73d9608a3e4",
+      "checkpoint_namespaces_before_resume": [],
+      "subgraph_states_before_resume": [],
+      "pending_writes_before_resume": [
+        {
+          "checkpoint_id": "1f1f4acf-f75c-61ef-8001-a59d42a4e2e0",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "bcc80d3d-7dbb-84c4-f362-c86591849051",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 349
+        },
+        {
+          "checkpoint_id": "1f1f4acf-f75c-61ef-8001-a59d42a4e2e0",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "bcc80d3d-7dbb-84c4-f362-c86591849051",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 100
+        },
+        {
+          "checkpoint_id": "1f1f4acf-f749-6092-8000-53dd2ccf8b33",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "",
+          "task_id": "26b4534f-dc26-c888-56b2-98180132c100",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4acf-f747-6c8a-bfff-953bc5b2d6c5",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "29a6d518-1691-370e-dbe4-94321cea92f2",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 223
+        },
+        {
+          "checkpoint_id": "1f1f4acf-f747-6c8a-bfff-953bc5b2d6c5",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "29a6d518-1691-370e-dbe4-94321cea92f2",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        }
+      ],
+      "state_before_resume": {
+        "message_count": 2,
+        "messages": [
+          {
+            "type": "HumanMessage",
+            "name": null,
+            "chars": 48,
+            "preview": "Execute the scripted fault-recovery scenario s1."
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 0,
+            "preview": ""
+          }
+        ],
+        "tool_message_artifacts": [],
+        "files": {},
+        "final_ai_text": "",
+        "usage_metadata": [
+          {
+            "input_tokens": 29,
+            "output_tokens": 12,
+            "total_tokens": 41
+          }
+        ],
+        "next": [
+          "tools"
+        ],
+        "checkpoint_id": "1f1f4acf-f794-6be9-8002-c73d9608a3e4"
+      },
+      "ledger_after_kill": {
+        "counts": {
+          "model_call": {
+            "manager-model": 1
+          }
+        }
+      },
+      "resume_execution_delta": {
+        "model_call": {
+          "manager-model": 1
+        },
+        "tool_start": {
+          "collect_signal": 1
+        },
+        "tool_done": {
+          "collect_signal": 1
+        }
+      },
+      "ledger_after_resume": {
+        "counts": {
+          "model_call": {
+            "manager-model": 2
+          },
+          "tool_start": {
+            "collect_signal": 1
+          },
+          "tool_done": {
+            "collect_signal": 1
+          }
+        }
+      },
+      "state_after_resume": {
+        "message_count": 4,
+        "messages": [
+          {
+            "type": "HumanMessage",
+            "name": null,
+            "chars": 48,
+            "preview": "Execute the scripted fault-recovery scenario s1."
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 0,
+            "preview": ""
+          },
+          {
+            "type": "ToolMessage",
+            "name": "collect_signal",
+            "chars": 83,
+            "preview": "SLOW SIGNAL for s1: Evidence id: SLOW-EVIDENCE-8C4; source: fixture://slow/2026-12.",
+            "tool_call_id": "call_fixed_0",
+            "status": "success"
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 32,
+            "preview": "manager final: SLOW-EVIDENCE-8C4"
+          }
+        ],
+        "tool_message_artifacts": [],
+        "files": {},
+        "final_ai_text": "manager final: SLOW-EVIDENCE-8C4",
+        "usage_metadata": [
+          {
+            "input_tokens": 29,
+            "output_tokens": 12,
+            "total_tokens": 41
+          },
+          {
+            "input_tokens": 50,
+            "output_tokens": 8,
+            "total_tokens": 58
+          }
+        ],
+        "next": [],
+        "checkpoint_id": "1f1f4ad0-44a9-6aee-8005-c6c63126b21f"
+      },
+      "checkpoints_after_resume": [
+        {
+          "checkpoint_id": "1f1f4ad0-44a9-6aee-8005-c6c63126b21f",
+          "parent_checkpoint_id": "1f1f4ad0-449c-67b8-8004-3b84e03b92db",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "5",
+          "ts": "2026-12-10T15:18:56.371377+00:00",
+          "pending_writes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-449c-67b8-8004-3b84e03b92db",
+          "parent_checkpoint_id": "1f1f4ad0-4457-6427-8003-dbb1bfb7fb12",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "4",
+          "ts": "2026-12-10T15:18:56.365970+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-4457-6427-8003-dbb1bfb7fb12",
+          "parent_checkpoint_id": "1f1f4acf-f794-6be9-8002-c73d9608a3e4",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "3",
+          "ts": "2026-12-10T15:18:56.337616+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4acf-f794-6be9-8002-c73d9608a3e4",
+          "parent_checkpoint_id": "1f1f4acf-f75c-61ef-8001-a59d42a4e2e0",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "2",
+          "ts": "2026-12-10T15:18:48.288765+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4acf-f75c-61ef-8001-a59d42a4e2e0",
+          "parent_checkpoint_id": "1f1f4acf-f749-6092-8000-53dd2ccf8b33",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "1",
+          "ts": "2026-12-10T15:18:48.265572+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4acf-f749-6092-8000-53dd2ccf8b33",
+          "parent_checkpoint_id": "1f1f4acf-f747-6c8a-bfff-953bc5b2d6c5",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "0",
+          "ts": "2026-12-10T15:18:48.257755+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4acf-f747-6c8a-bfff-953bc5b2d6c5",
+          "parent_checkpoint_id": null,
+          "checkpoint_ns": "",
+          "source": "input",
+          "step": "-1",
+          "ts": "2026-12-10T15:18:48.257242+00:00",
+          "pending_writes": 2
+        }
+      ],
+      "pending_writes_after_resume": [
+        {
+          "checkpoint_id": "1f1f4ad0-449c-67b8-8004-3b84e03b92db",
+          "checkpoint_step": "4",
+          "checkpoint_ns": "",
+          "task_id": "e33fede3-b133-0ee3-0136-cc975b92f775",
+          "channel": "__no_writes__",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-4457-6427-8003-dbb1bfb7fb12",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "",
+          "task_id": "6995a0e7-464b-7263-abbf-afb35cdf6063",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 315
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-4457-6427-8003-dbb1bfb7fb12",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "",
+          "task_id": "6995a0e7-464b-7263-abbf-afb35cdf6063",
+          "channel": "branch:to:_ParentNotifierMiddleware.after_agent",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4acf-f794-6be9-8002-c73d9608a3e4",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "e1c834ca-666e-b1c9-a29d-eebe996bef9a",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 324
+        },
+        {
+          "checkpoint_id": "1f1f4acf-f794-6be9-8002-c73d9608a3e4",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "e1c834ca-666e-b1c9-a29d-eebe996bef9a",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4acf-f75c-61ef-8001-a59d42a4e2e0",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "bcc80d3d-7dbb-84c4-f362-c86591849051",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 349
+        },
+        {
+          "checkpoint_id": "1f1f4acf-f75c-61ef-8001-a59d42a4e2e0",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "bcc80d3d-7dbb-84c4-f362-c86591849051",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 100
+        },
+        {
+          "checkpoint_id": "1f1f4acf-f749-6092-8000-53dd2ccf8b33",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "",
+          "task_id": "26b4534f-dc26-c888-56b2-98180132c100",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4acf-f747-6c8a-bfff-953bc5b2d6c5",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "29a6d518-1691-370e-dbe4-94321cea92f2",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 223
+        },
+        {
+          "checkpoint_id": "1f1f4acf-f747-6c8a-bfff-953bc5b2d6c5",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "29a6d518-1691-370e-dbe4-94321cea92f2",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        }
+      ],
+      "subgraph_states_after_resume": [],
+      "checks": {
+        "killed_not_exited_normally": true,
+        "resume_completed_without_error": true,
+        "same_thread_advanced": true,
+        "final_answer_present": true,
+        "tool_reexecuted_once": true,
+        "no_extra_model_decision": true,
+        "slow_evidence_in_final": true
+      }
+    },
+    "s2": {
+      "scenario": "s2",
+      "boundary": "工具执行中终止",
+      "label": "tool_executing_then_kill",
+      "fault_point": "s2_tool_mid",
+      "thread_id": "spike02-b-20261210-231840-8604-s2",
+      "initial_child": {
+        "exit_code": 1,
+        "marker_seen": true,
+        "killed": true,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\b_s2_initial.log"
+      },
+      "initial_child_result": {
+        "error": "child result missing"
+      },
+      "resume_child": {
+        "exit_code": 0,
+        "marker_seen": false,
+        "killed": false,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\b_s2_resume.log"
+      },
+      "resume_child_result": {
+        "scenario": "s2",
+        "phase": "resume",
+        "thread_id": "spike02-b-20261210-231840-8604-s2",
+        "pid": 39480,
+        "error": null,
+        "ledger": {
+          "counts": {
+            "model_call:manager-model": 2,
+            "tool_start:collect_signal": 2,
+            "tool_done:collect_signal": 1
+          },
+          "by_kind": {
+            "model_call": {
+              "manager-model": 2
+            },
+            "tool_start": {
+              "collect_signal": 2
+            },
+            "tool_done": {
+              "collect_signal": 1
+            }
+          },
+          "total": 5
+        },
+        "state": {
+          "message_count": 4,
+          "messages": [
+            {
+              "type": "HumanMessage",
+              "name": null,
+              "chars": 48,
+              "preview": "Execute the scripted fault-recovery scenario s2."
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-manager",
+              "chars": 0,
+              "preview": ""
+            },
+            {
+              "type": "ToolMessage",
+              "name": "collect_signal",
+              "chars": 83,
+              "preview": "SLOW SIGNAL for s2: Evidence id: SLOW-EVIDENCE-8C4; source: fixture://slow/2026-12.",
+              "tool_call_id": "call_fixed_0",
+              "status": "success"
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-manager",
+              "chars": 32,
+              "preview": "manager final: SLOW-EVIDENCE-8C4"
+            }
+          ],
+          "tool_message_artifacts": [],
+          "files": {},
+          "final_ai_text": "manager final: SLOW-EVIDENCE-8C4",
+          "usage_metadata": [
+            {
+              "input_tokens": 29,
+              "output_tokens": 12,
+              "total_tokens": 41
+            },
+            {
+              "input_tokens": 50,
+              "output_tokens": 8,
+              "total_tokens": 58
+            }
+          ],
+          "next": [],
+          "checkpoint_id": "1f1f4ad0-cdea-6998-8005-c7c9bc2aa846"
+        }
+      },
+      "last_successful_checkpoint_before_resume": {
+        "checkpoint_id": "1f1f4ad0-8691-6f5a-8002-4b8f048c4410",
+        "parent_checkpoint_id": "1f1f4ad0-865c-60ab-8001-d6065e1d60b0",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "2",
+        "ts": "2026-12-10T15:19:03.282261+00:00",
+        "pending_writes": 0
+      },
+      "recovery_start_checkpoint": "1f1f4ad0-8691-6f5a-8002-4b8f048c4410",
+      "checkpoint_namespaces_before_resume": [],
+      "subgraph_states_before_resume": [],
+      "pending_writes_before_resume": [
+        {
+          "checkpoint_id": "1f1f4ad0-865c-60ab-8001-d6065e1d60b0",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "ff59b2fa-2dae-dc3f-a53a-bc1c0c879878",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 349
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-865c-60ab-8001-d6065e1d60b0",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "ff59b2fa-2dae-dc3f-a53a-bc1c0c879878",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 100
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-864b-6f08-8000-b40376b81933",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "",
+          "task_id": "16ad4128-efe9-0648-89e2-89e82252f1de",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-864a-6a61-bfff-6490bef800e4",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "5f7dc018-385f-23bd-f21c-2aec5b66eaa1",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 223
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-864a-6a61-bfff-6490bef800e4",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "5f7dc018-385f-23bd-f21c-2aec5b66eaa1",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        }
+      ],
+      "state_before_resume": {
+        "message_count": 2,
+        "messages": [
+          {
+            "type": "HumanMessage",
+            "name": null,
+            "chars": 48,
+            "preview": "Execute the scripted fault-recovery scenario s2."
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 0,
+            "preview": ""
+          }
+        ],
+        "tool_message_artifacts": [],
+        "files": {},
+        "final_ai_text": "",
+        "usage_metadata": [
+          {
+            "input_tokens": 29,
+            "output_tokens": 12,
+            "total_tokens": 41
+          }
+        ],
+        "next": [
+          "tools"
+        ],
+        "checkpoint_id": "1f1f4ad0-8691-6f5a-8002-4b8f048c4410"
+      },
+      "ledger_after_kill": {
+        "counts": {
+          "model_call": {
+            "manager-model": 1
+          },
+          "tool_start": {
+            "collect_signal": 1
+          }
+        }
+      },
+      "resume_execution_delta": {
+        "model_call": {
+          "manager-model": 1
+        },
+        "tool_start": {
+          "collect_signal": 1
+        },
+        "tool_done": {
+          "collect_signal": 1
+        }
+      },
+      "ledger_after_resume": {
+        "counts": {
+          "model_call": {
+            "manager-model": 2
+          },
+          "tool_start": {
+            "collect_signal": 2
+          },
+          "tool_done": {
+            "collect_signal": 1
+          }
+        }
+      },
+      "state_after_resume": {
+        "message_count": 4,
+        "messages": [
+          {
+            "type": "HumanMessage",
+            "name": null,
+            "chars": 48,
+            "preview": "Execute the scripted fault-recovery scenario s2."
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 0,
+            "preview": ""
+          },
+          {
+            "type": "ToolMessage",
+            "name": "collect_signal",
+            "chars": 83,
+            "preview": "SLOW SIGNAL for s2: Evidence id: SLOW-EVIDENCE-8C4; source: fixture://slow/2026-12.",
+            "tool_call_id": "call_fixed_0",
+            "status": "success"
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 32,
+            "preview": "manager final: SLOW-EVIDENCE-8C4"
+          }
+        ],
+        "tool_message_artifacts": [],
+        "files": {},
+        "final_ai_text": "manager final: SLOW-EVIDENCE-8C4",
+        "usage_metadata": [
+          {
+            "input_tokens": 29,
+            "output_tokens": 12,
+            "total_tokens": 41
+          },
+          {
+            "input_tokens": 50,
+            "output_tokens": 8,
+            "total_tokens": 58
+          }
+        ],
+        "next": [],
+        "checkpoint_id": "1f1f4ad0-cdea-6998-8005-c7c9bc2aa846"
+      },
+      "checkpoints_after_resume": [
+        {
+          "checkpoint_id": "1f1f4ad0-cdea-6998-8005-c7c9bc2aa846",
+          "parent_checkpoint_id": "1f1f4ad0-cddc-606e-8004-535fe33622e6",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "5",
+          "ts": "2026-12-10T15:19:10.763458+00:00",
+          "pending_writes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-cddc-606e-8004-535fe33622e6",
+          "parent_checkpoint_id": "1f1f4ad0-cd96-6821-8003-fa4cfdfb203b",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "4",
+          "ts": "2026-12-10T15:19:10.757489+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-cd96-6821-8003-fa4cfdfb203b",
+          "parent_checkpoint_id": "1f1f4ad0-8691-6f5a-8002-4b8f048c4410",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "3",
+          "ts": "2026-12-10T15:19:10.729014+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-8691-6f5a-8002-4b8f048c4410",
+          "parent_checkpoint_id": "1f1f4ad0-865c-60ab-8001-d6065e1d60b0",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "2",
+          "ts": "2026-12-10T15:19:03.282261+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-865c-60ab-8001-d6065e1d60b0",
+          "parent_checkpoint_id": "1f1f4ad0-864b-6f08-8000-b40376b81933",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "1",
+          "ts": "2026-12-10T15:19:03.260177+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-864b-6f08-8000-b40376b81933",
+          "parent_checkpoint_id": "1f1f4ad0-864a-6a61-bfff-6490bef800e4",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "0",
+          "ts": "2026-12-10T15:19:03.253581+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-864a-6a61-bfff-6490bef800e4",
+          "parent_checkpoint_id": null,
+          "checkpoint_ns": "",
+          "source": "input",
+          "step": "-1",
+          "ts": "2026-12-10T15:19:03.253052+00:00",
+          "pending_writes": 2
+        }
+      ],
+      "pending_writes_after_resume": [
+        {
+          "checkpoint_id": "1f1f4ad0-cddc-606e-8004-535fe33622e6",
+          "checkpoint_step": "4",
+          "checkpoint_ns": "",
+          "task_id": "c1e00101-d1ff-34e0-775d-0dc57ae0aa96",
+          "channel": "__no_writes__",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-cd96-6821-8003-fa4cfdfb203b",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "",
+          "task_id": "fa158f68-7b21-581e-b890-04763c292548",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 315
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-cd96-6821-8003-fa4cfdfb203b",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "",
+          "task_id": "fa158f68-7b21-581e-b890-04763c292548",
+          "channel": "branch:to:_ParentNotifierMiddleware.after_agent",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-8691-6f5a-8002-4b8f048c4410",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "5c462317-8c16-6d49-03c9-a4335f211b94",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 324
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-8691-6f5a-8002-4b8f048c4410",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "5c462317-8c16-6d49-03c9-a4335f211b94",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-865c-60ab-8001-d6065e1d60b0",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "ff59b2fa-2dae-dc3f-a53a-bc1c0c879878",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 349
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-865c-60ab-8001-d6065e1d60b0",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "ff59b2fa-2dae-dc3f-a53a-bc1c0c879878",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 100
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-864b-6f08-8000-b40376b81933",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "",
+          "task_id": "16ad4128-efe9-0648-89e2-89e82252f1de",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-864a-6a61-bfff-6490bef800e4",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "5f7dc018-385f-23bd-f21c-2aec5b66eaa1",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 223
+        },
+        {
+          "checkpoint_id": "1f1f4ad0-864a-6a61-bfff-6490bef800e4",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "5f7dc018-385f-23bd-f21c-2aec5b66eaa1",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        }
+      ],
+      "subgraph_states_after_resume": [],
+      "checks": {
+        "killed_not_exited_normally": true,
+        "resume_completed_without_error": true,
+        "same_thread_advanced": true,
+        "final_answer_present": true,
+        "tool_reexecuted_once": true,
+        "no_extra_model_decision": true,
+        "slow_evidence_in_final": true
+      }
+    },
+    "s3": {
+      "scenario": "s3",
+      "boundary": "并行工具部分完成时终止",
+      "label": "parallel_tools_partial_then_kill",
+      "fault_point": "s3_tool_mid",
+      "thread_id": "spike02-b-20261210-231840-8604-s3",
+      "initial_child": {
+        "exit_code": 1,
+        "marker_seen": true,
+        "killed": true,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\b_s3_initial.log"
+      },
+      "initial_child_result": {
+        "error": "child result missing"
+      },
+      "resume_child": {
+        "exit_code": 0,
+        "marker_seen": false,
+        "killed": false,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\b_s3_resume.log"
+      },
+      "resume_child_result": {
+        "scenario": "s3",
+        "phase": "resume",
+        "thread_id": "spike02-b-20261210-231840-8604-s3",
+        "pid": 26324,
+        "error": null,
+        "ledger": {
+          "counts": {
+            "model_call:manager-model": 2,
+            "tool_start:inspect_signal": 1,
+            "tool_start:collect_signal": 2,
+            "tool_done:inspect_signal": 1,
+            "tool_done:collect_signal": 1
+          },
+          "by_kind": {
+            "model_call": {
+              "manager-model": 2
+            },
+            "tool_start": {
+              "inspect_signal": 1,
+              "collect_signal": 2
+            },
+            "tool_done": {
+              "inspect_signal": 1,
+              "collect_signal": 1
+            }
+          },
+          "total": 7
+        },
+        "state": {
+          "message_count": 5,
+          "messages": [
+            {
+              "type": "HumanMessage",
+              "name": null,
+              "chars": 48,
+              "preview": "Execute the scripted fault-recovery scenario s3."
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-manager",
+              "chars": 0,
+              "preview": ""
+            },
+            {
+              "type": "ToolMessage",
+              "name": "inspect_signal",
+              "chars": 83,
+              "preview": "FAST SIGNAL for s3: Evidence id: FAST-EVIDENCE-31D; source: fixture://fast/2026-12.",
+              "tool_call_id": "call_fixed_0",
+              "status": "success"
+            },
+            {
+              "type": "ToolMessage",
+              "name": "collect_signal",
+              "chars": 83,
+              "preview": "SLOW SIGNAL for s3: Evidence id: SLOW-EVIDENCE-8C4; source: fixture://slow/2026-12.",
+              "tool_call_id": "call_fixed_1",
+              "status": "success"
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-manager",
+              "chars": 50,
+              "preview": "manager final: FAST-EVIDENCE-31D SLOW-EVIDENCE-8C4"
+            }
+          ],
+          "tool_message_artifacts": [],
+          "files": {},
+          "final_ai_text": "manager final: FAST-EVIDENCE-31D SLOW-EVIDENCE-8C4",
+          "usage_metadata": [
+            {
+              "input_tokens": 29,
+              "output_tokens": 24,
+              "total_tokens": 53
+            },
+            {
+              "input_tokens": 70,
+              "output_tokens": 12,
+              "total_tokens": 82
+            }
+          ],
+          "next": [],
+          "checkpoint_id": "1f1f4ad1-5f3d-625a-8005-74b073e6731c"
+        }
+      },
+      "last_successful_checkpoint_before_resume": {
+        "checkpoint_id": "1f1f4ad1-1208-6ed7-8002-b9e1219b215f",
+        "parent_checkpoint_id": "1f1f4ad1-11c9-6dcd-8001-c56412f1f085",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "2",
+        "ts": "2026-12-10T15:19:17.906197+00:00",
+        "pending_writes": 2
+      },
+      "recovery_start_checkpoint": "1f1f4ad1-1208-6ed7-8002-b9e1219b215f",
+      "checkpoint_namespaces_before_resume": [],
+      "subgraph_states_before_resume": [],
+      "pending_writes_before_resume": [
+        {
+          "checkpoint_id": "1f1f4ad1-1208-6ed7-8002-b9e1219b215f",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "8029ac16-314a-7501-4bb5-524fe5ba703b",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 324
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-1208-6ed7-8002-b9e1219b215f",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "8029ac16-314a-7501-4bb5-524fe5ba703b",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-11c9-6dcd-8001-c56412f1f085",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "8728b0ef-f4c7-8c4f-9a58-f59d52134252",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 416
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-11c9-6dcd-8001-c56412f1f085",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "8728b0ef-f4c7-8c4f-9a58-f59d52134252",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 100
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-11c9-6dcd-8001-c56412f1f085",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "8728b0ef-f4c7-8c4f-9a58-f59d52134252",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 100
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-11b6-67bd-8000-a66d47edd7b6",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "",
+          "task_id": "9d1c4910-3b3f-1bcd-8aa8-0d28f3513b2e",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-11b5-63b2-bfff-45201e4b510a",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "8c996109-7ffe-52e1-d1d2-030fc65a0f02",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 223
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-11b5-63b2-bfff-45201e4b510a",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "8c996109-7ffe-52e1-d1d2-030fc65a0f02",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        }
+      ],
+      "state_before_resume": {
+        "message_count": 3,
+        "messages": [
+          {
+            "type": "HumanMessage",
+            "name": null,
+            "chars": 48,
+            "preview": "Execute the scripted fault-recovery scenario s3."
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 0,
+            "preview": ""
+          },
+          {
+            "type": "ToolMessage",
+            "name": "inspect_signal",
+            "chars": 83,
+            "preview": "FAST SIGNAL for s3: Evidence id: FAST-EVIDENCE-31D; source: fixture://fast/2026-12.",
+            "tool_call_id": "call_fixed_0",
+            "status": "success"
+          }
+        ],
+        "tool_message_artifacts": [],
+        "files": {},
+        "final_ai_text": "",
+        "usage_metadata": [
+          {
+            "input_tokens": 29,
+            "output_tokens": 24,
+            "total_tokens": 53
+          }
+        ],
+        "next": [
+          "tools"
+        ],
+        "checkpoint_id": "1f1f4ad1-1208-6ed7-8002-b9e1219b215f"
+      },
+      "ledger_after_kill": {
+        "counts": {
+          "model_call": {
+            "manager-model": 1
+          },
+          "tool_start": {
+            "inspect_signal": 1,
+            "collect_signal": 1
+          },
+          "tool_done": {
+            "inspect_signal": 1
+          }
+        }
+      },
+      "resume_execution_delta": {
+        "model_call": {
+          "manager-model": 1
+        },
+        "tool_start": {
+          "collect_signal": 1
+        },
+        "tool_done": {
+          "collect_signal": 1
+        }
+      },
+      "ledger_after_resume": {
+        "counts": {
+          "model_call": {
+            "manager-model": 2
+          },
+          "tool_start": {
+            "inspect_signal": 1,
+            "collect_signal": 2
+          },
+          "tool_done": {
+            "inspect_signal": 1,
+            "collect_signal": 1
+          }
+        }
+      },
+      "state_after_resume": {
+        "message_count": 5,
+        "messages": [
+          {
+            "type": "HumanMessage",
+            "name": null,
+            "chars": 48,
+            "preview": "Execute the scripted fault-recovery scenario s3."
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 0,
+            "preview": ""
+          },
+          {
+            "type": "ToolMessage",
+            "name": "inspect_signal",
+            "chars": 83,
+            "preview": "FAST SIGNAL for s3: Evidence id: FAST-EVIDENCE-31D; source: fixture://fast/2026-12.",
+            "tool_call_id": "call_fixed_0",
+            "status": "success"
+          },
+          {
+            "type": "ToolMessage",
+            "name": "collect_signal",
+            "chars": 83,
+            "preview": "SLOW SIGNAL for s3: Evidence id: SLOW-EVIDENCE-8C4; source: fixture://slow/2026-12.",
+            "tool_call_id": "call_fixed_1",
+            "status": "success"
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 50,
+            "preview": "manager final: FAST-EVIDENCE-31D SLOW-EVIDENCE-8C4"
+          }
+        ],
+        "tool_message_artifacts": [],
+        "files": {},
+        "final_ai_text": "manager final: FAST-EVIDENCE-31D SLOW-EVIDENCE-8C4",
+        "usage_metadata": [
+          {
+            "input_tokens": 29,
+            "output_tokens": 24,
+            "total_tokens": 53
+          },
+          {
+            "input_tokens": 70,
+            "output_tokens": 12,
+            "total_tokens": 82
+          }
+        ],
+        "next": [],
+        "checkpoint_id": "1f1f4ad1-5f3d-625a-8005-74b073e6731c"
+      },
+      "checkpoints_after_resume": [
+        {
+          "checkpoint_id": "1f1f4ad1-5f3d-625a-8005-74b073e6731c",
+          "parent_checkpoint_id": "1f1f4ad1-5f2b-65ea-8004-3e3f109f3450",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "5",
+          "ts": "2026-12-10T15:19:26.001621+00:00",
+          "pending_writes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-5f2b-65ea-8004-3e3f109f3450",
+          "parent_checkpoint_id": "1f1f4ad1-5ee6-6aae-8003-94b55f46c075",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "4",
+          "ts": "2026-12-10T15:19:25.994340+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-5ee6-6aae-8003-94b55f46c075",
+          "parent_checkpoint_id": "1f1f4ad1-1208-6ed7-8002-b9e1219b215f",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "3",
+          "ts": "2026-12-10T15:19:25.966199+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-1208-6ed7-8002-b9e1219b215f",
+          "parent_checkpoint_id": "1f1f4ad1-11c9-6dcd-8001-c56412f1f085",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "2",
+          "ts": "2026-12-10T15:19:17.906197+00:00",
+          "pending_writes": 4
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-11c9-6dcd-8001-c56412f1f085",
+          "parent_checkpoint_id": "1f1f4ad1-11b6-67bd-8000-a66d47edd7b6",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "1",
+          "ts": "2026-12-10T15:19:17.880366+00:00",
+          "pending_writes": 3
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-11b6-67bd-8000-a66d47edd7b6",
+          "parent_checkpoint_id": "1f1f4ad1-11b5-63b2-bfff-45201e4b510a",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "0",
+          "ts": "2026-12-10T15:19:17.872428+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-11b5-63b2-bfff-45201e4b510a",
+          "parent_checkpoint_id": null,
+          "checkpoint_ns": "",
+          "source": "input",
+          "step": "-1",
+          "ts": "2026-12-10T15:19:17.871915+00:00",
+          "pending_writes": 2
+        }
+      ],
+      "pending_writes_after_resume": [
+        {
+          "checkpoint_id": "1f1f4ad1-5f2b-65ea-8004-3e3f109f3450",
+          "checkpoint_step": "4",
+          "checkpoint_ns": "",
+          "task_id": "b344f764-d3c4-bd2a-391a-c829514522a0",
+          "channel": "__no_writes__",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-5ee6-6aae-8003-94b55f46c075",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "",
+          "task_id": "a60ec863-6016-fa17-c3f2-588949b93b88",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 333
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-5ee6-6aae-8003-94b55f46c075",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "",
+          "task_id": "a60ec863-6016-fa17-c3f2-588949b93b88",
+          "channel": "branch:to:_ParentNotifierMiddleware.after_agent",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-1208-6ed7-8002-b9e1219b215f",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "8029ac16-314a-7501-4bb5-524fe5ba703b",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 324
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-1208-6ed7-8002-b9e1219b215f",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "8029ac16-314a-7501-4bb5-524fe5ba703b",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-1208-6ed7-8002-b9e1219b215f",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "ce490f48-474b-dd7e-85c4-a3138a65f11e",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 324
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-1208-6ed7-8002-b9e1219b215f",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "ce490f48-474b-dd7e-85c4-a3138a65f11e",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-11c9-6dcd-8001-c56412f1f085",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "8728b0ef-f4c7-8c4f-9a58-f59d52134252",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 416
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-11c9-6dcd-8001-c56412f1f085",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "8728b0ef-f4c7-8c4f-9a58-f59d52134252",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 100
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-11c9-6dcd-8001-c56412f1f085",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "8728b0ef-f4c7-8c4f-9a58-f59d52134252",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 100
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-11b6-67bd-8000-a66d47edd7b6",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "",
+          "task_id": "9d1c4910-3b3f-1bcd-8aa8-0d28f3513b2e",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-11b5-63b2-bfff-45201e4b510a",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "8c996109-7ffe-52e1-d1d2-030fc65a0f02",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 223
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-11b5-63b2-bfff-45201e4b510a",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "8c996109-7ffe-52e1-d1d2-030fc65a0f02",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        }
+      ],
+      "subgraph_states_after_resume": [],
+      "checks": {
+        "killed_not_exited_normally": true,
+        "resume_completed_without_error": true,
+        "same_thread_advanced": true,
+        "final_answer_present": true,
+        "completed_tool_reused": true,
+        "slow_tool_reexecuted": true,
+        "fast_evidence_in_final": true,
+        "slow_evidence_in_final": true
+      }
+    },
+    "s4": {
+      "scenario": "s4",
+      "boundary": "Subagent 执行中终止",
+      "label": "subagent_executing_then_kill",
+      "fault_point": "s4_sub_tool_mid",
+      "thread_id": "spike02-b-20261210-231840-8604-s4",
+      "initial_child": {
+        "exit_code": 1,
+        "marker_seen": true,
+        "killed": true,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\b_s4_initial.log"
+      },
+      "initial_child_result": {
+        "error": "child result missing"
+      },
+      "resume_child": {
+        "exit_code": 0,
+        "marker_seen": false,
+        "killed": false,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\b_s4_resume.log"
+      },
+      "resume_child_result": {
+        "scenario": "s4",
+        "phase": "resume",
+        "thread_id": "spike02-b-20261210-231840-8604-s4",
+        "pid": 3916,
+        "error": null,
+        "ledger": {
+          "counts": {
+            "model_call:manager-model": 2,
+            "model_call:worker-slow-model": 2,
+            "tool_start:collect_signal": 2,
+            "tool_done:collect_signal": 1
+          },
+          "by_kind": {
+            "model_call": {
+              "manager-model": 2,
+              "worker-slow-model": 2
+            },
+            "tool_start": {
+              "collect_signal": 2
+            },
+            "tool_done": {
+              "collect_signal": 1
+            }
+          },
+          "total": 7
+        },
+        "state": {
+          "message_count": 4,
+          "messages": [
+            {
+              "type": "HumanMessage",
+              "name": null,
+              "chars": 48,
+              "preview": "Execute the scripted fault-recovery scenario s4."
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-manager",
+              "chars": 0,
+              "preview": ""
+            },
+            {
+              "type": "ToolMessage",
+              "name": "task",
+              "chars": 35,
+              "preview": "worker-slow done: SLOW-EVIDENCE-8C4",
+              "tool_call_id": "call_fixed_0",
+              "status": "success"
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-manager",
+              "chars": 32,
+              "preview": "manager final: SLOW-EVIDENCE-8C4"
+            }
+          ],
+          "tool_message_artifacts": [
+            {
+              "name": "task",
+              "artifact": {
+                "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11"
+              }
+            }
+          ],
+          "files": {},
+          "final_ai_text": "manager final: SLOW-EVIDENCE-8C4",
+          "usage_metadata": [
+            {
+              "input_tokens": 29,
+              "output_tokens": 12,
+              "total_tokens": 41
+            },
+            {
+              "input_tokens": 38,
+              "output_tokens": 8,
+              "total_tokens": 46
+            }
+          ],
+          "next": [],
+          "checkpoint_id": "1f1f4ad1-e7eb-6c6b-8005-ed6b19ed6c69"
+        }
+      },
+      "last_successful_checkpoint_before_resume": {
+        "checkpoint_id": "1f1f4ad1-a12f-6da7-8002-c1dd8c3f0787",
+        "parent_checkpoint_id": "1f1f4ad1-a101-6f0d-8001-3c8d4dcf897d",
+        "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+        "source": "loop",
+        "step": "2",
+        "ts": "2026-12-10T15:19:32.916778+00:00",
+        "pending_writes": 0
+      },
+      "recovery_start_checkpoint": "1f1f4ad1-a12f-6da7-8002-c1dd8c3f0787",
+      "checkpoint_namespaces_before_resume": [
+        "tools:8e352151-615d-3436-3dba-f5db2d103b11"
+      ],
+      "subgraph_states_before_resume": [
+        {
+          "namespace": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "message_count": 2,
+          "messages": [
+            {
+              "type": "HumanMessage",
+              "name": null,
+              "chars": 31,
+              "preview": "Collect the slow signal for s4."
+            },
+            {
+              "type": "AIMessage",
+              "name": "worker-slow",
+              "chars": 0,
+              "preview": ""
+            }
+          ],
+          "next": [
+            "tools"
+          ],
+          "checkpoint_id": "1f1f4ad1-a12f-6da7-8002-c1dd8c3f0787"
+        }
+      ],
+      "pending_writes_before_resume": [
+        {
+          "checkpoint_id": "1f1f4ad1-a101-6f0d-8001-3c8d4dcf897d",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "task_id": "0622ce9f-276b-4d97-e03b-c716f2e442d7",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 354
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a101-6f0d-8001-3c8d4dcf897d",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "task_id": "0622ce9f-276b-4d97-e03b-c716f2e442d7",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 109
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a0d4-693e-8000-7f0f1d65d9ab",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "task_id": "c8fc2a57-2eb5-91c9-bf2c-613b48a9029b",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a0d3-64db-bfff-edab5264ba32",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "task_id": "886d576c-ad1d-7fe3-83ec-c15de6460d3e",
+          "channel": "files",
+          "type": "msgpack",
+          "bytes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a0d3-64db-bfff-edab5264ba32",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "task_id": "886d576c-ad1d-7fe3-83ec-c15de6460d3e",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 208
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a0d3-64db-bfff-edab5264ba32",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "task_id": "886d576c-ad1d-7fe3-83ec-c15de6460d3e",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a084-6994-8001-90a1a6139794",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "65b5f58b-1e0c-d104-a73b-bd2cbe3ad75b",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 400
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a084-6994-8001-90a1a6139794",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "65b5f58b-1e0c-d104-a73b-bd2cbe3ad75b",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 151
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a073-6e04-8000-0d1aa4f13dcd",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "",
+          "task_id": "18c1b00b-3a29-e39c-e23b-bed59e04e4c0",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a072-69e2-bfff-a9fa5edfeba1",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "a7c72cf5-c8ae-603d-f2b3-569c154dd286",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 223
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a072-69e2-bfff-a9fa5edfeba1",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "a7c72cf5-c8ae-603d-f2b3-569c154dd286",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        }
+      ],
+      "state_before_resume": {
+        "message_count": 2,
+        "messages": [
+          {
+            "type": "HumanMessage",
+            "name": null,
+            "chars": 48,
+            "preview": "Execute the scripted fault-recovery scenario s4."
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 0,
+            "preview": ""
+          }
+        ],
+        "tool_message_artifacts": [],
+        "files": {},
+        "final_ai_text": "",
+        "usage_metadata": [
+          {
+            "input_tokens": 29,
+            "output_tokens": 12,
+            "total_tokens": 41
+          }
+        ],
+        "next": [
+          "tools"
+        ],
+        "checkpoint_id": "1f1f4ad1-a0ba-6178-8002-7014bd2b8747"
+      },
+      "ledger_after_kill": {
+        "counts": {
+          "model_call": {
+            "manager-model": 1,
+            "worker-slow-model": 1
+          },
+          "tool_start": {
+            "collect_signal": 1
+          }
+        }
+      },
+      "resume_execution_delta": {
+        "model_call": {
+          "manager-model": 1,
+          "worker-slow-model": 1
+        },
+        "tool_start": {
+          "collect_signal": 1
+        },
+        "tool_done": {
+          "collect_signal": 1
+        }
+      },
+      "ledger_after_resume": {
+        "counts": {
+          "model_call": {
+            "manager-model": 2,
+            "worker-slow-model": 2
+          },
+          "tool_start": {
+            "collect_signal": 2
+          },
+          "tool_done": {
+            "collect_signal": 1
+          }
+        }
+      },
+      "state_after_resume": {
+        "message_count": 4,
+        "messages": [
+          {
+            "type": "HumanMessage",
+            "name": null,
+            "chars": 48,
+            "preview": "Execute the scripted fault-recovery scenario s4."
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 0,
+            "preview": ""
+          },
+          {
+            "type": "ToolMessage",
+            "name": "task",
+            "chars": 35,
+            "preview": "worker-slow done: SLOW-EVIDENCE-8C4",
+            "tool_call_id": "call_fixed_0",
+            "status": "success"
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 32,
+            "preview": "manager final: SLOW-EVIDENCE-8C4"
+          }
+        ],
+        "tool_message_artifacts": [
+          {
+            "name": "task",
+            "artifact": {
+              "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11"
+            }
+          }
+        ],
+        "files": {},
+        "final_ai_text": "manager final: SLOW-EVIDENCE-8C4",
+        "usage_metadata": [
+          {
+            "input_tokens": 29,
+            "output_tokens": 12,
+            "total_tokens": 41
+          },
+          {
+            "input_tokens": 38,
+            "output_tokens": 8,
+            "total_tokens": 46
+          }
+        ],
+        "next": [],
+        "checkpoint_id": "1f1f4ad1-e7eb-6c6b-8005-ed6b19ed6c69"
+      },
+      "checkpoints_after_resume": [
+        {
+          "checkpoint_id": "1f1f4ad1-e7eb-6c6b-8005-ed6b19ed6c69",
+          "parent_checkpoint_id": "1f1f4ad1-e7d8-65eb-8004-cf321f36fa97",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "5",
+          "ts": "2026-12-10T15:19:40.333783+00:00",
+          "pending_writes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-e7d8-65eb-8004-cf321f36fa97",
+          "parent_checkpoint_id": "1f1f4ad1-e7a1-659c-8003-b16d058d2949",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "4",
+          "ts": "2026-12-10T15:19:40.325834+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-e7a1-659c-8003-b16d058d2949",
+          "parent_checkpoint_id": "1f1f4ad1-a0ba-6178-8002-7014bd2b8747",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "3",
+          "ts": "2026-12-10T15:19:40.303298+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-e793-6646-8004-31d3b6913a81",
+          "parent_checkpoint_id": "1f1f4ad1-e75f-65e9-8003-5ac92b59ce31",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "source": "loop",
+          "step": "4",
+          "ts": "2026-12-10T15:19:40.297581+00:00",
+          "pending_writes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-e75f-65e9-8003-5ac92b59ce31",
+          "parent_checkpoint_id": "1f1f4ad1-a12f-6da7-8002-c1dd8c3f0787",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "source": "loop",
+          "step": "3",
+          "ts": "2026-12-10T15:19:40.276272+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a12f-6da7-8002-c1dd8c3f0787",
+          "parent_checkpoint_id": "1f1f4ad1-a101-6f0d-8001-3c8d4dcf897d",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "source": "loop",
+          "step": "2",
+          "ts": "2026-12-10T15:19:32.916778+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a101-6f0d-8001-3c8d4dcf897d",
+          "parent_checkpoint_id": "1f1f4ad1-a0d4-693e-8000-7f0f1d65d9ab",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "source": "loop",
+          "step": "1",
+          "ts": "2026-12-10T15:19:32.897972+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a0d4-693e-8000-7f0f1d65d9ab",
+          "parent_checkpoint_id": "1f1f4ad1-a0d3-64db-bfff-edab5264ba32",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "source": "loop",
+          "step": "0",
+          "ts": "2026-12-10T15:19:32.879391+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a0d3-64db-bfff-edab5264ba32",
+          "parent_checkpoint_id": null,
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "source": "input",
+          "step": "-1",
+          "ts": "2026-12-10T15:19:32.878869+00:00",
+          "pending_writes": 3
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a0ba-6178-8002-7014bd2b8747",
+          "parent_checkpoint_id": "1f1f4ad1-a084-6994-8001-90a1a6139794",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "2",
+          "ts": "2026-12-10T15:19:32.868543+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a084-6994-8001-90a1a6139794",
+          "parent_checkpoint_id": "1f1f4ad1-a073-6e04-8000-0d1aa4f13dcd",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "1",
+          "ts": "2026-12-10T15:19:32.846632+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a073-6e04-8000-0d1aa4f13dcd",
+          "parent_checkpoint_id": "1f1f4ad1-a072-69e2-bfff-a9fa5edfeba1",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "0",
+          "ts": "2026-12-10T15:19:32.839782+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a072-69e2-bfff-a9fa5edfeba1",
+          "parent_checkpoint_id": null,
+          "checkpoint_ns": "",
+          "source": "input",
+          "step": "-1",
+          "ts": "2026-12-10T15:19:32.839267+00:00",
+          "pending_writes": 2
+        }
+      ],
+      "pending_writes_after_resume": [
+        {
+          "checkpoint_id": "1f1f4ad1-e7d8-65eb-8004-cf321f36fa97",
+          "checkpoint_step": "4",
+          "checkpoint_ns": "",
+          "task_id": "259e30d2-9276-74fd-0b82-41446c75f018",
+          "channel": "__no_writes__",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-e7a1-659c-8003-b16d058d2949",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "",
+          "task_id": "d01f28b8-2d65-e3c3-69ff-db480d112340",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 315
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-e7a1-659c-8003-b16d058d2949",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "",
+          "task_id": "d01f28b8-2d65-e3c3-69ff-db480d112340",
+          "channel": "branch:to:_ParentNotifierMiddleware.after_agent",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-e75f-65e9-8003-5ac92b59ce31",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "task_id": "be0b39d7-8731-4faa-0a0b-861e9569b755",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 314
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a12f-6da7-8002-c1dd8c3f0787",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "task_id": "8b9e239d-66b6-619e-f3eb-9771288d32f7",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 333
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a12f-6da7-8002-c1dd8c3f0787",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "task_id": "8b9e239d-66b6-619e-f3eb-9771288d32f7",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a101-6f0d-8001-3c8d4dcf897d",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "task_id": "0622ce9f-276b-4d97-e03b-c716f2e442d7",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 354
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a101-6f0d-8001-3c8d4dcf897d",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "task_id": "0622ce9f-276b-4d97-e03b-c716f2e442d7",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 109
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a0d4-693e-8000-7f0f1d65d9ab",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "task_id": "c8fc2a57-2eb5-91c9-bf2c-613b48a9029b",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a0d3-64db-bfff-edab5264ba32",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "task_id": "886d576c-ad1d-7fe3-83ec-c15de6460d3e",
+          "channel": "files",
+          "type": "msgpack",
+          "bytes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a0d3-64db-bfff-edab5264ba32",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "task_id": "886d576c-ad1d-7fe3-83ec-c15de6460d3e",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 208
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a0d3-64db-bfff-edab5264ba32",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "task_id": "886d576c-ad1d-7fe3-83ec-c15de6460d3e",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a0ba-6178-8002-7014bd2b8747",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "8e352151-615d-3436-3dba-f5db2d103b11",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 324
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a0ba-6178-8002-7014bd2b8747",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "8e352151-615d-3436-3dba-f5db2d103b11",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a084-6994-8001-90a1a6139794",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "65b5f58b-1e0c-d104-a73b-bd2cbe3ad75b",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 400
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a084-6994-8001-90a1a6139794",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "65b5f58b-1e0c-d104-a73b-bd2cbe3ad75b",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 151
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a073-6e04-8000-0d1aa4f13dcd",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "",
+          "task_id": "18c1b00b-3a29-e39c-e23b-bed59e04e4c0",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a072-69e2-bfff-a9fa5edfeba1",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "a7c72cf5-c8ae-603d-f2b3-569c154dd286",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 223
+        },
+        {
+          "checkpoint_id": "1f1f4ad1-a072-69e2-bfff-a9fa5edfeba1",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "a7c72cf5-c8ae-603d-f2b3-569c154dd286",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        }
+      ],
+      "subgraph_states_after_resume": [
+        {
+          "namespace": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+          "message_count": 4,
+          "messages": [
+            {
+              "type": "HumanMessage",
+              "name": null,
+              "chars": 31,
+              "preview": "Collect the slow signal for s4."
+            },
+            {
+              "type": "AIMessage",
+              "name": "worker-slow",
+              "chars": 0,
+              "preview": ""
+            },
+            {
+              "type": "ToolMessage",
+              "name": "collect_signal",
+              "chars": 92,
+              "preview": "SLOW SIGNAL for worker-slow: Evidence id: SLOW-EVIDENCE-8C4; source: fixture://slow/2026-12.",
+              "tool_call_id": "call_fixed_0",
+              "status": "success"
+            },
+            {
+              "type": "AIMessage",
+              "name": "worker-slow",
+              "chars": 35,
+              "preview": "worker-slow done: SLOW-EVIDENCE-8C4"
+            }
+          ],
+          "next": [],
+          "checkpoint_id": "1f1f4ad1-e793-6646-8004-31d3b6913a81"
+        }
+      ],
+      "checks": {
+        "killed_not_exited_normally": true,
+        "resume_completed_without_error": true,
+        "same_thread_advanced": true,
+        "final_answer_present": true,
+        "subagent_checkpoint_namespace_present": true,
+        "subagent_redelegated": true,
+        "subagent_tool_reexecuted": true,
+        "slow_evidence_in_final": true
+      }
+    },
+    "s5": {
+      "scenario": "s5",
+      "boundary": "并行 Subagent 部分完成时终止",
+      "label": "parallel_subagents_partial_then_kill",
+      "fault_point": "s5_sub_tool_mid",
+      "thread_id": "spike02-b-20261210-231840-8604-s5",
+      "initial_child": {
+        "exit_code": 1,
+        "marker_seen": true,
+        "killed": true,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\b_s5_initial.log"
+      },
+      "initial_child_result": {
+        "error": "child result missing"
+      },
+      "resume_child": {
+        "exit_code": 0,
+        "marker_seen": false,
+        "killed": false,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\b_s5_resume.log"
+      },
+      "resume_child_result": {
+        "scenario": "s5",
+        "phase": "resume",
+        "thread_id": "spike02-b-20261210-231840-8604-s5",
+        "pid": 29508,
+        "error": null,
+        "ledger": {
+          "counts": {
+            "model_call:manager-model": 2,
+            "model_call:worker-slow-model": 2,
+            "model_call:worker-fast-model": 2,
+            "tool_start:collect_signal": 2,
+            "tool_start:inspect_signal": 1,
+            "tool_done:inspect_signal": 1,
+            "tool_done:collect_signal": 1
+          },
+          "by_kind": {
+            "model_call": {
+              "manager-model": 2,
+              "worker-slow-model": 2,
+              "worker-fast-model": 2
+            },
+            "tool_start": {
+              "collect_signal": 2,
+              "inspect_signal": 1
+            },
+            "tool_done": {
+              "inspect_signal": 1,
+              "collect_signal": 1
+            }
+          },
+          "total": 11
+        },
+        "state": {
+          "message_count": 5,
+          "messages": [
+            {
+              "type": "HumanMessage",
+              "name": null,
+              "chars": 48,
+              "preview": "Execute the scripted fault-recovery scenario s5."
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-manager",
+              "chars": 0,
+              "preview": ""
+            },
+            {
+              "type": "ToolMessage",
+              "name": "task",
+              "chars": 35,
+              "preview": "worker-fast done: FAST-EVIDENCE-31D",
+              "tool_call_id": "call_fixed_0",
+              "status": "success"
+            },
+            {
+              "type": "ToolMessage",
+              "name": "task",
+              "chars": 35,
+              "preview": "worker-slow done: SLOW-EVIDENCE-8C4",
+              "tool_call_id": "call_fixed_1",
+              "status": "success"
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-manager",
+              "chars": 50,
+              "preview": "manager final: FAST-EVIDENCE-31D SLOW-EVIDENCE-8C4"
+            }
+          ],
+          "tool_message_artifacts": [
+            {
+              "name": "task",
+              "artifact": {
+                "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f"
+              }
+            },
+            {
+              "name": "task",
+              "artifact": {
+                "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae"
+              }
+            }
+          ],
+          "files": {},
+          "final_ai_text": "manager final: FAST-EVIDENCE-31D SLOW-EVIDENCE-8C4",
+          "usage_metadata": [
+            {
+              "input_tokens": 29,
+              "output_tokens": 24,
+              "total_tokens": 53
+            },
+            {
+              "input_tokens": 46,
+              "output_tokens": 12,
+              "total_tokens": 58
+            }
+          ],
+          "next": [],
+          "checkpoint_id": "1f1f4ad2-719b-6c7f-8005-1a682d597727"
+        }
+      },
+      "last_successful_checkpoint_before_resume": {
+        "checkpoint_id": "1f1f4ad2-2c09-68e0-8004-463ff05ea896",
+        "parent_checkpoint_id": "1f1f4ad2-2bba-62ec-8003-0d2238100062",
+        "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+        "source": "loop",
+        "step": "4",
+        "ts": "2026-12-10T15:19:47.476297+00:00",
+        "pending_writes": 0
+      },
+      "recovery_start_checkpoint": "1f1f4ad2-2c09-68e0-8004-463ff05ea896",
+      "checkpoint_namespaces_before_resume": [
+        "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+        "tools:f241aff3-6506-bb88-f779-46e569cc395f"
+      ],
+      "subgraph_states_before_resume": [
+        {
+          "namespace": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "message_count": 2,
+          "messages": [
+            {
+              "type": "HumanMessage",
+              "name": null,
+              "chars": 31,
+              "preview": "Collect the slow signal for s5."
+            },
+            {
+              "type": "AIMessage",
+              "name": "worker-slow",
+              "chars": 0,
+              "preview": ""
+            }
+          ],
+          "next": [
+            "tools"
+          ],
+          "checkpoint_id": "1f1f4ad2-297f-660d-8002-e831e2f8050d"
+        },
+        {
+          "namespace": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "message_count": 4,
+          "messages": [
+            {
+              "type": "HumanMessage",
+              "name": null,
+              "chars": 31,
+              "preview": "Collect the fast signal for s5."
+            },
+            {
+              "type": "AIMessage",
+              "name": "worker-fast",
+              "chars": 0,
+              "preview": ""
+            },
+            {
+              "type": "ToolMessage",
+              "name": "inspect_signal",
+              "chars": 92,
+              "preview": "FAST SIGNAL for worker-fast: Evidence id: FAST-EVIDENCE-31D; source: fixture://fast/2026-12.",
+              "tool_call_id": "call_fixed_0",
+              "status": "success"
+            },
+            {
+              "type": "AIMessage",
+              "name": "worker-fast",
+              "chars": 35,
+              "preview": "worker-fast done: FAST-EVIDENCE-31D"
+            }
+          ],
+          "next": [],
+          "checkpoint_id": "1f1f4ad2-2c09-68e0-8004-463ff05ea896"
+        }
+      ],
+      "pending_writes_before_resume": [
+        {
+          "checkpoint_id": "1f1f4ad2-2bba-62ec-8003-0d2238100062",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "0e164537-ac1a-8943-2829-c199092dc393",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 314
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-297f-660e-8002-9ed1e31e1186",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "f4ba63fe-3ae5-379f-e4fb-2bb5daef417c",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 333
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-297f-660e-8002-9ed1e31e1186",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "f4ba63fe-3ae5-379f-e4fb-2bb5daef417c",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-291a-687a-8001-febf8250ac68",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "0ef4516f-df63-31dd-6476-008a46e9dde7",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 354
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-291a-687a-8001-febf8250ac68",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "0ef4516f-df63-31dd-6476-008a46e9dde7",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 109
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-291a-6879-8001-8997b212f359",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "task_id": "1c3e886e-2273-59e1-14ce-c210369ffca3",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 354
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-291a-6879-8001-8997b212f359",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "task_id": "1c3e886e-2273-59e1-14ce-c210369ffca3",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 109
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28ff-6b63-8000-2a6d076ab688",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "5b8b6d76-10b7-4eba-11c4-2a9df1d5e4c1",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28fe-6742-bfff-103e2635d171",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "cffb1c36-3b07-cf0b-0630-c0c6ed62c6ff",
+          "channel": "files",
+          "type": "msgpack",
+          "bytes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28fe-6742-bfff-103e2635d171",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "cffb1c36-3b07-cf0b-0630-c0c6ed62c6ff",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 208
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28fe-6742-bfff-103e2635d171",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "cffb1c36-3b07-cf0b-0630-c0c6ed62c6ff",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28fb-6d7d-8000-391305e18892",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "task_id": "c63eb47e-c5cd-372c-e633-2511876c85a7",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28f9-640b-bfff-a2a9f0d11527",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "task_id": "2f4c355d-aa67-3570-5963-dc377233a398",
+          "channel": "files",
+          "type": "msgpack",
+          "bytes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28f9-640b-bfff-a2a9f0d11527",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "task_id": "2f4c355d-aa67-3570-5963-dc377233a398",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 208
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28f9-640b-bfff-a2a9f0d11527",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "task_id": "2f4c355d-aa67-3570-5963-dc377233a398",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28e0-666d-8002-e1201594c267",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "f241aff3-6506-bb88-f779-46e569cc395f",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 324
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28e0-666d-8002-e1201594c267",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "f241aff3-6506-bb88-f779-46e569cc395f",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-289f-6343-8001-08c2b905be62",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "017734f5-b683-fa21-417f-f0dff2180b0a",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 518
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-289f-6343-8001-08c2b905be62",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "017734f5-b683-fa21-417f-f0dff2180b0a",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 151
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-289f-6343-8001-08c2b905be62",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "017734f5-b683-fa21-417f-f0dff2180b0a",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 151
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-288e-6394-8000-731932531c7e",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "",
+          "task_id": "d088c621-ebf3-b78a-6f42-e04d1def722c",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-288c-6e85-bfff-bf4f629d4c02",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "f913ef5a-b4ab-29aa-fc7f-bc94d9370811",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 223
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-288c-6e85-bfff-bf4f629d4c02",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "f913ef5a-b4ab-29aa-fc7f-bc94d9370811",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        }
+      ],
+      "state_before_resume": {
+        "message_count": 3,
+        "messages": [
+          {
+            "type": "HumanMessage",
+            "name": null,
+            "chars": 48,
+            "preview": "Execute the scripted fault-recovery scenario s5."
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 0,
+            "preview": ""
+          },
+          {
+            "type": "ToolMessage",
+            "name": "task",
+            "chars": 35,
+            "preview": "worker-fast done: FAST-EVIDENCE-31D",
+            "tool_call_id": "call_fixed_0",
+            "status": "success"
+          }
+        ],
+        "tool_message_artifacts": [
+          {
+            "name": "task",
+            "artifact": {
+              "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f"
+            }
+          }
+        ],
+        "files": {},
+        "final_ai_text": "",
+        "usage_metadata": [
+          {
+            "input_tokens": 29,
+            "output_tokens": 24,
+            "total_tokens": 53
+          }
+        ],
+        "next": [
+          "tools"
+        ],
+        "checkpoint_id": "1f1f4ad2-28e0-666d-8002-e1201594c267"
+      },
+      "ledger_after_kill": {
+        "counts": {
+          "model_call": {
+            "manager-model": 1,
+            "worker-slow-model": 1,
+            "worker-fast-model": 2
+          },
+          "tool_start": {
+            "collect_signal": 1,
+            "inspect_signal": 1
+          },
+          "tool_done": {
+            "inspect_signal": 1
+          }
+        }
+      },
+      "resume_execution_delta": {
+        "model_call": {
+          "manager-model": 1,
+          "worker-slow-model": 1
+        },
+        "tool_start": {
+          "collect_signal": 1
+        },
+        "tool_done": {
+          "collect_signal": 1
+        }
+      },
+      "ledger_after_resume": {
+        "counts": {
+          "model_call": {
+            "manager-model": 2,
+            "worker-slow-model": 2,
+            "worker-fast-model": 2
+          },
+          "tool_start": {
+            "collect_signal": 2,
+            "inspect_signal": 1
+          },
+          "tool_done": {
+            "inspect_signal": 1,
+            "collect_signal": 1
+          }
+        }
+      },
+      "state_after_resume": {
+        "message_count": 5,
+        "messages": [
+          {
+            "type": "HumanMessage",
+            "name": null,
+            "chars": 48,
+            "preview": "Execute the scripted fault-recovery scenario s5."
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 0,
+            "preview": ""
+          },
+          {
+            "type": "ToolMessage",
+            "name": "task",
+            "chars": 35,
+            "preview": "worker-fast done: FAST-EVIDENCE-31D",
+            "tool_call_id": "call_fixed_0",
+            "status": "success"
+          },
+          {
+            "type": "ToolMessage",
+            "name": "task",
+            "chars": 35,
+            "preview": "worker-slow done: SLOW-EVIDENCE-8C4",
+            "tool_call_id": "call_fixed_1",
+            "status": "success"
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 50,
+            "preview": "manager final: FAST-EVIDENCE-31D SLOW-EVIDENCE-8C4"
+          }
+        ],
+        "tool_message_artifacts": [
+          {
+            "name": "task",
+            "artifact": {
+              "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f"
+            }
+          },
+          {
+            "name": "task",
+            "artifact": {
+              "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae"
+            }
+          }
+        ],
+        "files": {},
+        "final_ai_text": "manager final: FAST-EVIDENCE-31D SLOW-EVIDENCE-8C4",
+        "usage_metadata": [
+          {
+            "input_tokens": 29,
+            "output_tokens": 24,
+            "total_tokens": 53
+          },
+          {
+            "input_tokens": 46,
+            "output_tokens": 12,
+            "total_tokens": 58
+          }
+        ],
+        "next": [],
+        "checkpoint_id": "1f1f4ad2-719b-6c7f-8005-1a682d597727"
+      },
+      "checkpoints_after_resume": [
+        {
+          "checkpoint_id": "1f1f4ad2-719b-6c7f-8005-1a682d597727",
+          "parent_checkpoint_id": "1f1f4ad2-718d-6770-8004-fd58d4eaa864",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "5",
+          "ts": "2026-12-10T15:19:54.771366+00:00",
+          "pending_writes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-718d-6770-8004-fd58d4eaa864",
+          "parent_checkpoint_id": "1f1f4ad2-7155-6bba-8003-df460f547263",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "4",
+          "ts": "2026-12-10T15:19:54.765502+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-7155-6bba-8003-df460f547263",
+          "parent_checkpoint_id": "1f1f4ad2-28e0-666d-8002-e1201594c267",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "3",
+          "ts": "2026-12-10T15:19:54.742674+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-714a-6333-8004-d905b2b1742f",
+          "parent_checkpoint_id": "1f1f4ad2-710f-6859-8003-41d20c29d995",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "source": "loop",
+          "step": "4",
+          "ts": "2026-12-10T15:19:54.737950+00:00",
+          "pending_writes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-710f-6859-8003-41d20c29d995",
+          "parent_checkpoint_id": "1f1f4ad2-297f-660d-8002-e831e2f8050d",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "source": "loop",
+          "step": "3",
+          "ts": "2026-12-10T15:19:54.713916+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-2c09-68e0-8004-463ff05ea896",
+          "parent_checkpoint_id": "1f1f4ad2-2bba-62ec-8003-0d2238100062",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "source": "loop",
+          "step": "4",
+          "ts": "2026-12-10T15:19:47.476297+00:00",
+          "pending_writes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-2bba-62ec-8003-0d2238100062",
+          "parent_checkpoint_id": "1f1f4ad2-297f-660e-8002-9ed1e31e1186",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "source": "loop",
+          "step": "3",
+          "ts": "2026-12-10T15:19:47.443786+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-297f-660e-8002-9ed1e31e1186",
+          "parent_checkpoint_id": "1f1f4ad2-291a-687a-8001-febf8250ac68",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "source": "loop",
+          "step": "2",
+          "ts": "2026-12-10T15:19:47.209985+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-297f-660d-8002-e831e2f8050d",
+          "parent_checkpoint_id": "1f1f4ad2-291a-6879-8001-8997b212f359",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "source": "loop",
+          "step": "2",
+          "ts": "2026-12-10T15:19:47.209985+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-291a-687a-8001-febf8250ac68",
+          "parent_checkpoint_id": "1f1f4ad2-28ff-6b63-8000-2a6d076ab688",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "source": "loop",
+          "step": "1",
+          "ts": "2026-12-10T15:19:47.168677+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-291a-6879-8001-8997b212f359",
+          "parent_checkpoint_id": "1f1f4ad2-28fb-6d7d-8000-391305e18892",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "source": "loop",
+          "step": "1",
+          "ts": "2026-12-10T15:19:47.168677+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28ff-6b63-8000-2a6d076ab688",
+          "parent_checkpoint_id": "1f1f4ad2-28fe-6742-bfff-103e2635d171",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "source": "loop",
+          "step": "0",
+          "ts": "2026-12-10T15:19:47.157693+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28fe-6742-bfff-103e2635d171",
+          "parent_checkpoint_id": null,
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "source": "input",
+          "step": "-1",
+          "ts": "2026-12-10T15:19:47.157177+00:00",
+          "pending_writes": 3
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28fb-6d7d-8000-391305e18892",
+          "parent_checkpoint_id": "1f1f4ad2-28f9-640b-bfff-a2a9f0d11527",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "source": "loop",
+          "step": "0",
+          "ts": "2026-12-10T15:19:47.156108+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28f9-640b-bfff-a2a9f0d11527",
+          "parent_checkpoint_id": null,
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "source": "input",
+          "step": "-1",
+          "ts": "2026-12-10T15:19:47.155047+00:00",
+          "pending_writes": 3
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28e0-666d-8002-e1201594c267",
+          "parent_checkpoint_id": "1f1f4ad2-289f-6343-8001-08c2b905be62",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "2",
+          "ts": "2026-12-10T15:19:47.144868+00:00",
+          "pending_writes": 4
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-289f-6343-8001-08c2b905be62",
+          "parent_checkpoint_id": "1f1f4ad2-288e-6394-8000-731932531c7e",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "1",
+          "ts": "2026-12-10T15:19:47.118163+00:00",
+          "pending_writes": 3
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-288e-6394-8000-731932531c7e",
+          "parent_checkpoint_id": "1f1f4ad2-288c-6e85-bfff-bf4f629d4c02",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "0",
+          "ts": "2026-12-10T15:19:47.111208+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-288c-6e85-bfff-bf4f629d4c02",
+          "parent_checkpoint_id": null,
+          "checkpoint_ns": "",
+          "source": "input",
+          "step": "-1",
+          "ts": "2026-12-10T15:19:47.110669+00:00",
+          "pending_writes": 2
+        }
+      ],
+      "pending_writes_after_resume": [
+        {
+          "checkpoint_id": "1f1f4ad2-718d-6770-8004-fd58d4eaa864",
+          "checkpoint_step": "4",
+          "checkpoint_ns": "",
+          "task_id": "95c06020-0f14-92d1-62e1-986c6e9e12fb",
+          "channel": "__no_writes__",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-7155-6bba-8003-df460f547263",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "",
+          "task_id": "9226f039-4091-b408-5f61-f92b78c27fa2",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 333
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-7155-6bba-8003-df460f547263",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "",
+          "task_id": "9226f039-4091-b408-5f61-f92b78c27fa2",
+          "channel": "branch:to:_ParentNotifierMiddleware.after_agent",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-710f-6859-8003-41d20c29d995",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "task_id": "16d0f36c-1d67-ffe8-412d-00cd6ba0bbc9",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 314
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-2bba-62ec-8003-0d2238100062",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "0e164537-ac1a-8943-2829-c199092dc393",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 314
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-297f-660e-8002-9ed1e31e1186",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "f4ba63fe-3ae5-379f-e4fb-2bb5daef417c",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 333
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-297f-660e-8002-9ed1e31e1186",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "f4ba63fe-3ae5-379f-e4fb-2bb5daef417c",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-297f-660d-8002-e831e2f8050d",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "task_id": "38d252b4-fa9d-01c5-2bae-2760e1f365c7",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 333
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-297f-660d-8002-e831e2f8050d",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "task_id": "38d252b4-fa9d-01c5-2bae-2760e1f365c7",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-291a-687a-8001-febf8250ac68",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "0ef4516f-df63-31dd-6476-008a46e9dde7",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 354
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-291a-687a-8001-febf8250ac68",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "0ef4516f-df63-31dd-6476-008a46e9dde7",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 109
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-291a-6879-8001-8997b212f359",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "task_id": "1c3e886e-2273-59e1-14ce-c210369ffca3",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 354
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-291a-6879-8001-8997b212f359",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "task_id": "1c3e886e-2273-59e1-14ce-c210369ffca3",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 109
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28ff-6b63-8000-2a6d076ab688",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "5b8b6d76-10b7-4eba-11c4-2a9df1d5e4c1",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28fe-6742-bfff-103e2635d171",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "cffb1c36-3b07-cf0b-0630-c0c6ed62c6ff",
+          "channel": "files",
+          "type": "msgpack",
+          "bytes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28fe-6742-bfff-103e2635d171",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "cffb1c36-3b07-cf0b-0630-c0c6ed62c6ff",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 208
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28fe-6742-bfff-103e2635d171",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "task_id": "cffb1c36-3b07-cf0b-0630-c0c6ed62c6ff",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28fb-6d7d-8000-391305e18892",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "task_id": "c63eb47e-c5cd-372c-e633-2511876c85a7",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28f9-640b-bfff-a2a9f0d11527",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "task_id": "2f4c355d-aa67-3570-5963-dc377233a398",
+          "channel": "files",
+          "type": "msgpack",
+          "bytes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28f9-640b-bfff-a2a9f0d11527",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "task_id": "2f4c355d-aa67-3570-5963-dc377233a398",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 208
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28f9-640b-bfff-a2a9f0d11527",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "task_id": "2f4c355d-aa67-3570-5963-dc377233a398",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28e0-666d-8002-e1201594c267",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 324
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28e0-666d-8002-e1201594c267",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28e0-666d-8002-e1201594c267",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "f241aff3-6506-bb88-f779-46e569cc395f",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 324
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-28e0-666d-8002-e1201594c267",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "f241aff3-6506-bb88-f779-46e569cc395f",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-289f-6343-8001-08c2b905be62",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "017734f5-b683-fa21-417f-f0dff2180b0a",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 518
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-289f-6343-8001-08c2b905be62",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "017734f5-b683-fa21-417f-f0dff2180b0a",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 151
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-289f-6343-8001-08c2b905be62",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "017734f5-b683-fa21-417f-f0dff2180b0a",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 151
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-288e-6394-8000-731932531c7e",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "",
+          "task_id": "d088c621-ebf3-b78a-6f42-e04d1def722c",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-288c-6e85-bfff-bf4f629d4c02",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "f913ef5a-b4ab-29aa-fc7f-bc94d9370811",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 223
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-288c-6e85-bfff-bf4f629d4c02",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "f913ef5a-b4ab-29aa-fc7f-bc94d9370811",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        }
+      ],
+      "subgraph_states_after_resume": [
+        {
+          "namespace": "tools:51cf2677-1205-fbe1-3e2b-84130b4698ae",
+          "message_count": 4,
+          "messages": [
+            {
+              "type": "HumanMessage",
+              "name": null,
+              "chars": 31,
+              "preview": "Collect the slow signal for s5."
+            },
+            {
+              "type": "AIMessage",
+              "name": "worker-slow",
+              "chars": 0,
+              "preview": ""
+            },
+            {
+              "type": "ToolMessage",
+              "name": "collect_signal",
+              "chars": 92,
+              "preview": "SLOW SIGNAL for worker-slow: Evidence id: SLOW-EVIDENCE-8C4; source: fixture://slow/2026-12.",
+              "tool_call_id": "call_fixed_0",
+              "status": "success"
+            },
+            {
+              "type": "AIMessage",
+              "name": "worker-slow",
+              "chars": 35,
+              "preview": "worker-slow done: SLOW-EVIDENCE-8C4"
+            }
+          ],
+          "next": [],
+          "checkpoint_id": "1f1f4ad2-714a-6333-8004-d905b2b1742f"
+        },
+        {
+          "namespace": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+          "message_count": 4,
+          "messages": [
+            {
+              "type": "HumanMessage",
+              "name": null,
+              "chars": 31,
+              "preview": "Collect the fast signal for s5."
+            },
+            {
+              "type": "AIMessage",
+              "name": "worker-fast",
+              "chars": 0,
+              "preview": ""
+            },
+            {
+              "type": "ToolMessage",
+              "name": "inspect_signal",
+              "chars": 92,
+              "preview": "FAST SIGNAL for worker-fast: Evidence id: FAST-EVIDENCE-31D; source: fixture://fast/2026-12.",
+              "tool_call_id": "call_fixed_0",
+              "status": "success"
+            },
+            {
+              "type": "AIMessage",
+              "name": "worker-fast",
+              "chars": 35,
+              "preview": "worker-fast done: FAST-EVIDENCE-31D"
+            }
+          ],
+          "next": [],
+          "checkpoint_id": "1f1f4ad2-2c09-68e0-8004-463ff05ea896"
+        }
+      ],
+      "checks": {
+        "killed_not_exited_normally": true,
+        "resume_completed_without_error": true,
+        "same_thread_advanced": true,
+        "final_answer_present": true,
+        "completed_subagent_reused": true,
+        "slow_subagent_retried": true,
+        "fast_evidence_in_final": true,
+        "slow_evidence_in_final": true
+      }
+    },
+    "s6": {
+      "scenario": "s6",
+      "boundary": "Workspace 写入后终止",
+      "label": "workspace_written_then_kill",
+      "fault_point": "s6_tool_mid",
+      "thread_id": "spike02-b-20261210-231840-8604-s6",
+      "initial_child": {
+        "exit_code": 1,
+        "marker_seen": true,
+        "killed": true,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\b_s6_initial.log"
+      },
+      "initial_child_result": {
+        "error": "child result missing"
+      },
+      "resume_child": {
+        "exit_code": 0,
+        "marker_seen": false,
+        "killed": false,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\b_s6_resume.log"
+      },
+      "resume_child_result": {
+        "scenario": "s6",
+        "phase": "resume",
+        "thread_id": "spike02-b-20261210-231840-8604-s6",
+        "pid": 17856,
+        "error": null,
+        "ledger": {
+          "counts": {
+            "model_call:manager-model": 4,
+            "tool_start:collect_signal": 2,
+            "tool_done:collect_signal": 1
+          },
+          "by_kind": {
+            "model_call": {
+              "manager-model": 4
+            },
+            "tool_start": {
+              "collect_signal": 2
+            },
+            "tool_done": {
+              "collect_signal": 1
+            }
+          },
+          "total": 7
+        },
+        "state": {
+          "message_count": 8,
+          "messages": [
+            {
+              "type": "HumanMessage",
+              "name": null,
+              "chars": 48,
+              "preview": "Execute the scripted fault-recovery scenario s6."
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-manager",
+              "chars": 0,
+              "preview": ""
+            },
+            {
+              "type": "ToolMessage",
+              "name": "write_file",
+              "chars": 32,
+              "preview": "Updated file /workspace/brief.md",
+              "tool_call_id": "call_fixed_0",
+              "status": "success"
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-manager",
+              "chars": 0,
+              "preview": ""
+            },
+            {
+              "type": "ToolMessage",
+              "name": "collect_signal",
+              "chars": 83,
+              "preview": "SLOW SIGNAL for s6: Evidence id: SLOW-EVIDENCE-8C4; source: fixture://slow/2026-12.",
+              "tool_call_id": "call_fixed_0",
+              "status": "success"
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-manager",
+              "chars": 0,
+              "preview": ""
+            },
+            {
+              "type": "ToolMessage",
+              "name": "read_file",
+              "chars": 132,
+              "preview": "@@ lines 1-4 of 4 @@\n# Recovery brief\n\nCoordination token: WORKSPACE-BRIEF-6B2\nQuestion: EV battery recycling sentiment in Shanghai.",
+              "tool_call_id": "call_fixed_0",
+              "status": "success"
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-manager",
+              "chars": 60,
+              "preview": "manager final: workspace brief readable, WORKSPACE-BRIEF-6B2"
+            }
+          ],
+          "tool_message_artifacts": [],
+          "files": {
+            "/workspace/brief.md": {
+              "chars": 112,
+              "content_preview": "# Recovery brief\n\nCoordination token: WORKSPACE-BRIEF-6B2\nQuestion: EV battery recycling sentiment in Shanghai.\n",
+              "contains_brief_token": true
+            }
+          },
+          "final_ai_text": "manager final: workspace brief readable, WORKSPACE-BRIEF-6B2",
+          "usage_metadata": [
+            {
+              "input_tokens": 29,
+              "output_tokens": 12,
+              "total_tokens": 41
+            },
+            {
+              "input_tokens": 37,
+              "output_tokens": 12,
+              "total_tokens": 49
+            },
+            {
+              "input_tokens": 58,
+              "output_tokens": 12,
+              "total_tokens": 70
+            },
+            {
+              "input_tokens": 91,
+              "output_tokens": 15,
+              "total_tokens": 106
+            }
+          ],
+          "next": [],
+          "checkpoint_id": "1f1f4ad2-f5e8-6067-8009-5289302ede1a"
+        }
+      },
+      "last_successful_checkpoint_before_resume": {
+        "checkpoint_id": "1f1f4ad2-b178-6420-8004-fa855d286beb",
+        "parent_checkpoint_id": "1f1f4ad2-b14e-6d82-8003-ce1997a7eed0",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "4",
+        "ts": "2026-12-10T15:20:01.467702+00:00",
+        "pending_writes": 0
+      },
+      "recovery_start_checkpoint": "1f1f4ad2-b178-6420-8004-fa855d286beb",
+      "checkpoint_namespaces_before_resume": [],
+      "subgraph_states_before_resume": [],
+      "pending_writes_before_resume": [
+        {
+          "checkpoint_id": "1f1f4ad2-b14e-6d82-8003-ce1997a7eed0",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "",
+          "task_id": "dc8b6644-5adf-c668-84da-c3210ec64e48",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 349
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b14e-6d82-8003-ce1997a7eed0",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "",
+          "task_id": "dc8b6644-5adf-c668-84da-c3210ec64e48",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 100
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b13a-6202-8002-f0ca9aad6978",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "aba4deaa-6fb4-a92c-47e9-95a323b8af50",
+          "channel": "files",
+          "type": "msgpack",
+          "bytes": 250
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b13a-6202-8002-f0ca9aad6978",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "aba4deaa-6fb4-a92c-47e9-95a323b8af50",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 269
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b13a-6202-8002-f0ca9aad6978",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "aba4deaa-6fb4-a92c-47e9-95a323b8af50",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b10b-653e-8001-c9ae7aae0497",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "37eefa5c-0f42-66c7-aef8-2ba78b13681b",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 488
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b10b-653e-8001-c9ae7aae0497",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "37eefa5c-0f42-66c7-aef8-2ba78b13681b",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 239
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b0f8-6176-8000-08440b9e2a39",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "",
+          "task_id": "aa6053a4-8170-3853-25a0-dcef1aada798",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b0f6-6c39-bfff-4389b1177f58",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "c952f5aa-d4b2-b8c0-ba08-5e923d61c56a",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 223
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b0f6-6c39-bfff-4389b1177f58",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "c952f5aa-d4b2-b8c0-ba08-5e923d61c56a",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        }
+      ],
+      "state_before_resume": {
+        "message_count": 4,
+        "messages": [
+          {
+            "type": "HumanMessage",
+            "name": null,
+            "chars": 48,
+            "preview": "Execute the scripted fault-recovery scenario s6."
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 0,
+            "preview": ""
+          },
+          {
+            "type": "ToolMessage",
+            "name": "write_file",
+            "chars": 32,
+            "preview": "Updated file /workspace/brief.md",
+            "tool_call_id": "call_fixed_0",
+            "status": "success"
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 0,
+            "preview": ""
+          }
+        ],
+        "tool_message_artifacts": [],
+        "files": {
+          "/workspace/brief.md": {
+            "chars": 112,
+            "content_preview": "# Recovery brief\n\nCoordination token: WORKSPACE-BRIEF-6B2\nQuestion: EV battery recycling sentiment in Shanghai.\n",
+            "contains_brief_token": true
+          }
+        },
+        "final_ai_text": "",
+        "usage_metadata": [
+          {
+            "input_tokens": 29,
+            "output_tokens": 12,
+            "total_tokens": 41
+          },
+          {
+            "input_tokens": 37,
+            "output_tokens": 12,
+            "total_tokens": 49
+          }
+        ],
+        "next": [
+          "tools"
+        ],
+        "checkpoint_id": "1f1f4ad2-b178-6420-8004-fa855d286beb"
+      },
+      "ledger_after_kill": {
+        "counts": {
+          "model_call": {
+            "manager-model": 2
+          },
+          "tool_start": {
+            "collect_signal": 1
+          }
+        }
+      },
+      "resume_execution_delta": {
+        "model_call": {
+          "manager-model": 2
+        },
+        "tool_start": {
+          "collect_signal": 1
+        },
+        "tool_done": {
+          "collect_signal": 1
+        }
+      },
+      "ledger_after_resume": {
+        "counts": {
+          "model_call": {
+            "manager-model": 4
+          },
+          "tool_start": {
+            "collect_signal": 2
+          },
+          "tool_done": {
+            "collect_signal": 1
+          }
+        }
+      },
+      "state_after_resume": {
+        "message_count": 8,
+        "messages": [
+          {
+            "type": "HumanMessage",
+            "name": null,
+            "chars": 48,
+            "preview": "Execute the scripted fault-recovery scenario s6."
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 0,
+            "preview": ""
+          },
+          {
+            "type": "ToolMessage",
+            "name": "write_file",
+            "chars": 32,
+            "preview": "Updated file /workspace/brief.md",
+            "tool_call_id": "call_fixed_0",
+            "status": "success"
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 0,
+            "preview": ""
+          },
+          {
+            "type": "ToolMessage",
+            "name": "collect_signal",
+            "chars": 83,
+            "preview": "SLOW SIGNAL for s6: Evidence id: SLOW-EVIDENCE-8C4; source: fixture://slow/2026-12.",
+            "tool_call_id": "call_fixed_0",
+            "status": "success"
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 0,
+            "preview": ""
+          },
+          {
+            "type": "ToolMessage",
+            "name": "read_file",
+            "chars": 132,
+            "preview": "@@ lines 1-4 of 4 @@\n# Recovery brief\n\nCoordination token: WORKSPACE-BRIEF-6B2\nQuestion: EV battery recycling sentiment in Shanghai.",
+            "tool_call_id": "call_fixed_0",
+            "status": "success"
+          },
+          {
+            "type": "AIMessage",
+            "name": "spike02-manager",
+            "chars": 60,
+            "preview": "manager final: workspace brief readable, WORKSPACE-BRIEF-6B2"
+          }
+        ],
+        "tool_message_artifacts": [],
+        "files": {
+          "/workspace/brief.md": {
+            "chars": 112,
+            "content_preview": "# Recovery brief\n\nCoordination token: WORKSPACE-BRIEF-6B2\nQuestion: EV battery recycling sentiment in Shanghai.\n",
+            "contains_brief_token": true
+          }
+        },
+        "final_ai_text": "manager final: workspace brief readable, WORKSPACE-BRIEF-6B2",
+        "usage_metadata": [
+          {
+            "input_tokens": 29,
+            "output_tokens": 12,
+            "total_tokens": 41
+          },
+          {
+            "input_tokens": 37,
+            "output_tokens": 12,
+            "total_tokens": 49
+          },
+          {
+            "input_tokens": 58,
+            "output_tokens": 12,
+            "total_tokens": 70
+          },
+          {
+            "input_tokens": 91,
+            "output_tokens": 15,
+            "total_tokens": 106
+          }
+        ],
+        "next": [],
+        "checkpoint_id": "1f1f4ad2-f5e8-6067-8009-5289302ede1a"
+      },
+      "checkpoints_after_resume": [
+        {
+          "checkpoint_id": "1f1f4ad2-f5e8-6067-8009-5289302ede1a",
+          "parent_checkpoint_id": "1f1f4ad2-f5da-6949-8008-ccd619a76151",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "9",
+          "ts": "2026-12-10T15:20:08.643799+00:00",
+          "pending_writes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-f5da-6949-8008-ccd619a76151",
+          "parent_checkpoint_id": "1f1f4ad2-f5a1-6e6c-8007-5432cac4de00",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "8",
+          "ts": "2026-12-10T15:20:08.638292+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-f5a1-6e6c-8007-5432cac4de00",
+          "parent_checkpoint_id": "1f1f4ad2-f58d-68d6-8006-6be8099ff6ba",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "7",
+          "ts": "2026-12-10T15:20:08.615076+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-f58d-68d6-8006-6be8099ff6ba",
+          "parent_checkpoint_id": "1f1f4ad2-f548-6a4b-8005-079ff4879f13",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "6",
+          "ts": "2026-12-10T15:20:08.606741+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-f548-6a4b-8005-079ff4879f13",
+          "parent_checkpoint_id": "1f1f4ad2-b178-6420-8004-fa855d286beb",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "5",
+          "ts": "2026-12-10T15:20:08.578516+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b178-6420-8004-fa855d286beb",
+          "parent_checkpoint_id": "1f1f4ad2-b14e-6d82-8003-ce1997a7eed0",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "4",
+          "ts": "2026-12-10T15:20:01.467702+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b14e-6d82-8003-ce1997a7eed0",
+          "parent_checkpoint_id": "1f1f4ad2-b13a-6202-8002-f0ca9aad6978",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "3",
+          "ts": "2026-12-10T15:20:01.450739+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b13a-6202-8002-f0ca9aad6978",
+          "parent_checkpoint_id": "1f1f4ad2-b10b-653e-8001-c9ae7aae0497",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "2",
+          "ts": "2026-12-10T15:20:01.442253+00:00",
+          "pending_writes": 3
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b10b-653e-8001-c9ae7aae0497",
+          "parent_checkpoint_id": "1f1f4ad2-b0f8-6176-8000-08440b9e2a39",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "1",
+          "ts": "2026-12-10T15:20:01.423084+00:00",
+          "pending_writes": 2
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b0f8-6176-8000-08440b9e2a39",
+          "parent_checkpoint_id": "1f1f4ad2-b0f6-6c39-bfff-4389b1177f58",
+          "checkpoint_ns": "",
+          "source": "loop",
+          "step": "0",
+          "ts": "2026-12-10T15:20:01.415205+00:00",
+          "pending_writes": 1
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b0f6-6c39-bfff-4389b1177f58",
+          "parent_checkpoint_id": null,
+          "checkpoint_ns": "",
+          "source": "input",
+          "step": "-1",
+          "ts": "2026-12-10T15:20:01.414661+00:00",
+          "pending_writes": 2
+        }
+      ],
+      "pending_writes_after_resume": [
+        {
+          "checkpoint_id": "1f1f4ad2-f5da-6949-8008-ccd619a76151",
+          "checkpoint_step": "8",
+          "checkpoint_ns": "",
+          "task_id": "57953425-c478-3f23-5a3b-392146637416",
+          "channel": "__no_writes__",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-f5a1-6e6c-8007-5432cac4de00",
+          "checkpoint_step": "7",
+          "checkpoint_ns": "",
+          "task_id": "09ac1fba-a7d7-9f3d-0730-bf433c545c2b",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 343
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-f5a1-6e6c-8007-5432cac4de00",
+          "checkpoint_step": "7",
+          "checkpoint_ns": "",
+          "task_id": "09ac1fba-a7d7-9f3d-0730-bf433c545c2b",
+          "channel": "branch:to:_ParentNotifierMiddleware.after_agent",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-f58d-68d6-8006-6be8099ff6ba",
+          "checkpoint_step": "6",
+          "checkpoint_ns": "",
+          "task_id": "e387d04f-fb0a-2ea9-b9a5-989aa6c28f6d",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 368
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-f58d-68d6-8006-6be8099ff6ba",
+          "checkpoint_step": "6",
+          "checkpoint_ns": "",
+          "task_id": "e387d04f-fb0a-2ea9-b9a5-989aa6c28f6d",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-f548-6a4b-8005-079ff4879f13",
+          "checkpoint_step": "5",
+          "checkpoint_ns": "",
+          "task_id": "81b9dd67-a82b-b043-2cc8-ce613b44cfc5",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 365
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-f548-6a4b-8005-079ff4879f13",
+          "checkpoint_step": "5",
+          "checkpoint_ns": "",
+          "task_id": "81b9dd67-a82b-b043-2cc8-ce613b44cfc5",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 116
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b178-6420-8004-fa855d286beb",
+          "checkpoint_step": "4",
+          "checkpoint_ns": "",
+          "task_id": "a59194d5-b52d-f0b3-d44f-a1bf5ec6e999",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 324
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b178-6420-8004-fa855d286beb",
+          "checkpoint_step": "4",
+          "checkpoint_ns": "",
+          "task_id": "a59194d5-b52d-f0b3-d44f-a1bf5ec6e999",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b14e-6d82-8003-ce1997a7eed0",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "",
+          "task_id": "dc8b6644-5adf-c668-84da-c3210ec64e48",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 349
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b14e-6d82-8003-ce1997a7eed0",
+          "checkpoint_step": "3",
+          "checkpoint_ns": "",
+          "task_id": "dc8b6644-5adf-c668-84da-c3210ec64e48",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 100
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b13a-6202-8002-f0ca9aad6978",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "aba4deaa-6fb4-a92c-47e9-95a323b8af50",
+          "channel": "files",
+          "type": "msgpack",
+          "bytes": 250
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b13a-6202-8002-f0ca9aad6978",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "aba4deaa-6fb4-a92c-47e9-95a323b8af50",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 269
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b13a-6202-8002-f0ca9aad6978",
+          "checkpoint_step": "2",
+          "checkpoint_ns": "",
+          "task_id": "aba4deaa-6fb4-a92c-47e9-95a323b8af50",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b10b-653e-8001-c9ae7aae0497",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "37eefa5c-0f42-66c7-aef8-2ba78b13681b",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 488
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b10b-653e-8001-c9ae7aae0497",
+          "checkpoint_step": "1",
+          "checkpoint_ns": "",
+          "task_id": "37eefa5c-0f42-66c7-aef8-2ba78b13681b",
+          "channel": "__pregel_tasks",
+          "type": "msgpack",
+          "bytes": 239
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b0f8-6176-8000-08440b9e2a39",
+          "checkpoint_step": "0",
+          "checkpoint_ns": "",
+          "task_id": "aa6053a4-8170-3853-25a0-dcef1aada798",
+          "channel": "branch:to:model",
+          "type": "null",
+          "bytes": 0
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b0f6-6c39-bfff-4389b1177f58",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "c952f5aa-d4b2-b8c0-ba08-5e923d61c56a",
+          "channel": "messages",
+          "type": "msgpack",
+          "bytes": 223
+        },
+        {
+          "checkpoint_id": "1f1f4ad2-b0f6-6c39-bfff-4389b1177f58",
+          "checkpoint_step": "-1",
+          "checkpoint_ns": "",
+          "task_id": "c952f5aa-d4b2-b8c0-ba08-5e923d61c56a",
+          "channel": "branch:to:PatchToolCallsMiddleware.before_agent",
+          "type": "null",
+          "bytes": 0
+        }
+      ],
+      "subgraph_states_after_resume": [],
+      "checks": {
+        "killed_not_exited_normally": true,
+        "resume_completed_without_error": true,
+        "same_thread_advanced": true,
+        "final_answer_present": true,
+        "workspace_file_persisted": true,
+        "tool_reexecuted_once": true,
+        "brief_token_in_final": true
+      }
+    }
+  },
+  "matrix": [
+    {
+      "scenario": "s1",
+      "boundary": "模型结果已持久化后终止",
+      "recovery_granularity": {
+        "checkpoint_id": "1f1f4acf-f794-6be9-8002-c73d9608a3e4",
+        "parent_checkpoint_id": "1f1f4acf-f75c-61ef-8001-a59d42a4e2e0",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "2",
+        "ts": "2026-12-10T15:18:48.288765+00:00",
+        "pending_writes": 0
+      },
+      "resume_execution_delta": {
+        "model_call": {
+          "manager-model": 1
+        },
+        "tool_start": {
+          "collect_signal": 1
+        },
+        "tool_done": {
+          "collect_signal": 1
+        }
+      },
+      "checks": {
+        "killed_not_exited_normally": true,
+        "resume_completed_without_error": true,
+        "same_thread_advanced": true,
+        "final_answer_present": true,
+        "tool_reexecuted_once": true,
+        "no_extra_model_decision": true,
+        "slow_evidence_in_final": true
+      }
+    },
+    {
+      "scenario": "s2",
+      "boundary": "工具执行中终止",
+      "recovery_granularity": {
+        "checkpoint_id": "1f1f4ad0-8691-6f5a-8002-4b8f048c4410",
+        "parent_checkpoint_id": "1f1f4ad0-865c-60ab-8001-d6065e1d60b0",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "2",
+        "ts": "2026-12-10T15:19:03.282261+00:00",
+        "pending_writes": 0
+      },
+      "resume_execution_delta": {
+        "model_call": {
+          "manager-model": 1
+        },
+        "tool_start": {
+          "collect_signal": 1
+        },
+        "tool_done": {
+          "collect_signal": 1
+        }
+      },
+      "checks": {
+        "killed_not_exited_normally": true,
+        "resume_completed_without_error": true,
+        "same_thread_advanced": true,
+        "final_answer_present": true,
+        "tool_reexecuted_once": true,
+        "no_extra_model_decision": true,
+        "slow_evidence_in_final": true
+      }
+    },
+    {
+      "scenario": "s3",
+      "boundary": "并行工具部分完成时终止",
+      "recovery_granularity": {
+        "checkpoint_id": "1f1f4ad1-1208-6ed7-8002-b9e1219b215f",
+        "parent_checkpoint_id": "1f1f4ad1-11c9-6dcd-8001-c56412f1f085",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "2",
+        "ts": "2026-12-10T15:19:17.906197+00:00",
+        "pending_writes": 2
+      },
+      "resume_execution_delta": {
+        "model_call": {
+          "manager-model": 1
+        },
+        "tool_start": {
+          "collect_signal": 1
+        },
+        "tool_done": {
+          "collect_signal": 1
+        }
+      },
+      "checks": {
+        "killed_not_exited_normally": true,
+        "resume_completed_without_error": true,
+        "same_thread_advanced": true,
+        "final_answer_present": true,
+        "completed_tool_reused": true,
+        "slow_tool_reexecuted": true,
+        "fast_evidence_in_final": true,
+        "slow_evidence_in_final": true
+      }
+    },
+    {
+      "scenario": "s4",
+      "boundary": "Subagent 执行中终止",
+      "recovery_granularity": {
+        "checkpoint_id": "1f1f4ad1-a12f-6da7-8002-c1dd8c3f0787",
+        "parent_checkpoint_id": "1f1f4ad1-a101-6f0d-8001-3c8d4dcf897d",
+        "checkpoint_ns": "tools:8e352151-615d-3436-3dba-f5db2d103b11",
+        "source": "loop",
+        "step": "2",
+        "ts": "2026-12-10T15:19:32.916778+00:00",
+        "pending_writes": 0
+      },
+      "resume_execution_delta": {
+        "model_call": {
+          "manager-model": 1,
+          "worker-slow-model": 1
+        },
+        "tool_start": {
+          "collect_signal": 1
+        },
+        "tool_done": {
+          "collect_signal": 1
+        }
+      },
+      "checks": {
+        "killed_not_exited_normally": true,
+        "resume_completed_without_error": true,
+        "same_thread_advanced": true,
+        "final_answer_present": true,
+        "subagent_checkpoint_namespace_present": true,
+        "subagent_redelegated": true,
+        "subagent_tool_reexecuted": true,
+        "slow_evidence_in_final": true
+      }
+    },
+    {
+      "scenario": "s5",
+      "boundary": "并行 Subagent 部分完成时终止",
+      "recovery_granularity": {
+        "checkpoint_id": "1f1f4ad2-2c09-68e0-8004-463ff05ea896",
+        "parent_checkpoint_id": "1f1f4ad2-2bba-62ec-8003-0d2238100062",
+        "checkpoint_ns": "tools:f241aff3-6506-bb88-f779-46e569cc395f",
+        "source": "loop",
+        "step": "4",
+        "ts": "2026-12-10T15:19:47.476297+00:00",
+        "pending_writes": 0
+      },
+      "resume_execution_delta": {
+        "model_call": {
+          "manager-model": 1,
+          "worker-slow-model": 1
+        },
+        "tool_start": {
+          "collect_signal": 1
+        },
+        "tool_done": {
+          "collect_signal": 1
+        }
+      },
+      "checks": {
+        "killed_not_exited_normally": true,
+        "resume_completed_without_error": true,
+        "same_thread_advanced": true,
+        "final_answer_present": true,
+        "completed_subagent_reused": true,
+        "slow_subagent_retried": true,
+        "fast_evidence_in_final": true,
+        "slow_evidence_in_final": true
+      }
+    },
+    {
+      "scenario": "s6",
+      "boundary": "Workspace 写入后终止",
+      "recovery_granularity": {
+        "checkpoint_id": "1f1f4ad2-b178-6420-8004-fa855d286beb",
+        "parent_checkpoint_id": "1f1f4ad2-b14e-6d82-8003-ce1997a7eed0",
+        "checkpoint_ns": "",
+        "source": "loop",
+        "step": "4",
+        "ts": "2026-12-10T15:20:01.467702+00:00",
+        "pending_writes": 0
+      },
+      "resume_execution_delta": {
+        "model_call": {
+          "manager-model": 2
+        },
+        "tool_start": {
+          "collect_signal": 1
+        },
+        "tool_done": {
+          "collect_signal": 1
+        }
+      },
+      "checks": {
+        "killed_not_exited_normally": true,
+        "resume_completed_without_error": true,
+        "same_thread_advanced": true,
+        "final_answer_present": true,
+        "workspace_file_persisted": true,
+        "tool_reexecuted_once": true,
+        "brief_token_in_final": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,711 @@
+{
+  "experiment": "D3: execution trace and observability",
+  "generated_at": "2026-12-10T15:25:08+00:00",
+  "manager_subagent": {
+    "events": [
+      {
+        "seq": 1,
+        "event": "on_chat_model_start",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e8fa-70ab-b0ac-2792fe8bd8ae",
+        "parent_ids": [
+          "01a2608e-e8e3-704e-8b35-38a21306f113",
+          "01a2608e-e8ee-75f2-9b86-4d36e9698e38"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-manager",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 2,
+          "checkpoint_ns": "model:ce3eba19-19cf-527e-d640-a0645e85c209"
+        },
+        "model": "ScriptedChatModel",
+        "message_count": 2,
+        "summary_prompt": false,
+        "last_message_type": "HumanMessage"
+      },
+      {
+        "seq": 2,
+        "event": "on_chat_model_end",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e8fa-70ab-b0ac-2792fe8bd8ae",
+        "parent_ids": [
+          "01a2608e-e8e3-704e-8b35-38a21306f113",
+          "01a2608e-e8ee-75f2-9b86-4d36e9698e38"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-manager",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 2,
+          "checkpoint_ns": "model:ce3eba19-19cf-527e-d640-a0645e85c209"
+        },
+        "usage": {
+          "input_tokens": 18,
+          "output_tokens": 12,
+          "total_tokens": 30
+        },
+        "response_preview": ""
+      },
+      {
+        "seq": 3,
+        "event": "on_tool_start",
+        "name": "write_file",
+        "run_id": "01a2608e-e8fe-710c-8676-9f9b8d53d4f8",
+        "parent_ids": [
+          "01a2608e-e8e3-704e-8b35-38a21306f113",
+          "01a2608e-e8fd-7351-9dde-31e3ebad859b"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-manager",
+          "langgraph_node": "tools",
+          "langgraph_step": 3,
+          "checkpoint_ns": "tools:206692be-8364-1dca-0f4f-ed795a322bb9"
+        },
+        "input": "{'file_path': '/workspace/brief.md', 'content': '# Brief\\nTRACE-BRIEF-5E8\\n'}"
+      },
+      {
+        "seq": 4,
+        "event": "on_tool_end",
+        "name": "write_file",
+        "run_id": "01a2608e-e8fe-710c-8676-9f9b8d53d4f8",
+        "parent_ids": [
+          "01a2608e-e8e3-704e-8b35-38a21306f113",
+          "01a2608e-e8fd-7351-9dde-31e3ebad859b"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-manager",
+          "langgraph_node": "tools",
+          "langgraph_step": 3,
+          "checkpoint_ns": "tools:206692be-8364-1dca-0f4f-ed795a322bb9"
+        },
+        "duration_s": 0.001,
+        "output": "content='Updated file /workspace/brief.md' name='write_file' id='lc_cf81f597-4b7f-49c6-b656-8a7ab1d100eb' tool_call_id='call_fixed_0'"
+      },
+      {
+        "seq": 5,
+        "event": "on_chat_model_start",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e903-7366-a88a-9f749536b429",
+        "parent_ids": [
+          "01a2608e-e8e3-704e-8b35-38a21306f113",
+          "01a2608e-e900-76c9-a91d-4907a053cb8d"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-manager",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 4,
+          "checkpoint_ns": "model:26a14461-62ea-f10b-da37-d45f3a7f8abe"
+        },
+        "model": "ScriptedChatModel",
+        "message_count": 4,
+        "summary_prompt": false,
+        "last_message_type": "ToolMessage"
+      },
+      {
+        "seq": 6,
+        "event": "on_chat_model_end",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e903-7366-a88a-9f749536b429",
+        "parent_ids": [
+          "01a2608e-e8e3-704e-8b35-38a21306f113",
+          "01a2608e-e900-76c9-a91d-4907a053cb8d"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-manager",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 4,
+          "checkpoint_ns": "model:26a14461-62ea-f10b-da37-d45f3a7f8abe"
+        },
+        "usage": {
+          "input_tokens": 26,
+          "output_tokens": 12,
+          "total_tokens": 38
+        },
+        "response_preview": ""
+      },
+      {
+        "seq": 7,
+        "event": "on_tool_start",
+        "name": "task",
+        "run_id": "01a2608e-e905-7140-9358-ff11bcdae800",
+        "parent_ids": [
+          "01a2608e-e8e3-704e-8b35-38a21306f113",
+          "01a2608e-e905-7140-9358-ff105b01c107"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-manager",
+          "langgraph_node": "tools",
+          "langgraph_step": 5,
+          "checkpoint_ns": "tools:5292d70c-6285-823b-3a9e-1c3025761c5d"
+        },
+        "input": "{'description': 'Read /workspace/brief.md and write /workspace/result.md.', 'subagent_type': 'observer'}"
+      },
+      {
+        "seq": 8,
+        "event": "on_chat_model_start",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e90f-7274-a88b-11e001df6c2e",
+        "parent_ids": [
+          "01a2608e-e906-7368-bc11-ef6880ce6f23",
+          "01a2608e-e908-75ee-a5ba-42b90a4d8d09"
+        ],
+        "metadata": {
+          "lc_agent_name": "observer",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 2,
+          "checkpoint_ns": "tools:5292d70c-6285-823b-3a9e-1c3025761c5d"
+        },
+        "model": "ScriptedChatModel",
+        "message_count": 2,
+        "summary_prompt": false,
+        "last_message_type": "HumanMessage"
+      },
+      {
+        "seq": 9,
+        "event": "on_chat_model_end",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e90f-7274-a88b-11e001df6c2e",
+        "parent_ids": [
+          "01a2608e-e906-7368-bc11-ef6880ce6f23",
+          "01a2608e-e908-75ee-a5ba-42b90a4d8d09"
+        ],
+        "metadata": {
+          "lc_agent_name": "observer",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 2,
+          "checkpoint_ns": "tools:5292d70c-6285-823b-3a9e-1c3025761c5d"
+        },
+        "usage": {
+          "input_tokens": 26,
+          "output_tokens": 12,
+          "total_tokens": 38
+        },
+        "response_preview": ""
+      },
+      {
+        "seq": 10,
+        "event": "on_tool_start",
+        "name": "read_file",
+        "run_id": "01a2608e-e911-772f-9608-5b93178d6e11",
+        "parent_ids": [
+          "01a2608e-e906-7368-bc11-ef6880ce6f23",
+          "01a2608e-e911-772f-9608-5b9272eff0e6"
+        ],
+        "metadata": {
+          "lc_agent_name": "observer",
+          "langgraph_node": "tools",
+          "langgraph_step": 3,
+          "checkpoint_ns": "tools:5292d70c-6285-823b-3a9e-1c3025761c5d"
+        },
+        "input": "{'file_path': '/workspace/brief.md'}"
+      },
+      {
+        "seq": 11,
+        "event": "on_tool_end",
+        "name": "read_file",
+        "run_id": "01a2608e-e911-772f-9608-5b93178d6e11",
+        "parent_ids": [
+          "01a2608e-e906-7368-bc11-ef6880ce6f23",
+          "01a2608e-e911-772f-9608-5b9272eff0e6"
+        ],
+        "metadata": {
+          "lc_agent_name": "observer",
+          "langgraph_node": "tools",
+          "langgraph_step": 3,
+          "checkpoint_ns": "tools:5292d70c-6285-823b-3a9e-1c3025761c5d"
+        },
+        "duration_s": 0.001,
+        "output": "content='@@ lines 1-2 of 2 @@\\n# Brief\\nTRACE-BRIEF-5E8' name='read_file' id='lc_3f3115e6-96da-44ce-b672-e1dd8a4431e8' tool_call_id='call_fixed_0'"
+      },
+      {
+        "seq": 12,
+        "event": "on_chat_model_start",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e916-7719-8c4e-495168f4e351",
+        "parent_ids": [
+          "01a2608e-e906-7368-bc11-ef6880ce6f23",
+          "01a2608e-e913-73e7-abfb-9d52b6373a1b"
+        ],
+        "metadata": {
+          "lc_agent_name": "observer",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 4,
+          "checkpoint_ns": "tools:5292d70c-6285-823b-3a9e-1c3025761c5d"
+        },
+        "model": "ScriptedChatModel",
+        "message_count": 4,
+        "summary_prompt": false,
+        "last_message_type": "ToolMessage"
+      },
+      {
+        "seq": 13,
+        "event": "on_chat_model_end",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e916-7719-8c4e-495168f4e351",
+        "parent_ids": [
+          "01a2608e-e906-7368-bc11-ef6880ce6f23",
+          "01a2608e-e913-73e7-abfb-9d52b6373a1b"
+        ],
+        "metadata": {
+          "lc_agent_name": "observer",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 4,
+          "checkpoint_ns": "tools:5292d70c-6285-823b-3a9e-1c3025761c5d"
+        },
+        "usage": {
+          "input_tokens": 37,
+          "output_tokens": 12,
+          "total_tokens": 49
+        },
+        "response_preview": ""
+      },
+      {
+        "seq": 14,
+        "event": "on_tool_start",
+        "name": "write_file",
+        "run_id": "01a2608e-e918-7634-9632-710c9188d040",
+        "parent_ids": [
+          "01a2608e-e906-7368-bc11-ef6880ce6f23",
+          "01a2608e-e918-7634-9632-710b3b11a61b"
+        ],
+        "metadata": {
+          "lc_agent_name": "observer",
+          "langgraph_node": "tools",
+          "langgraph_step": 5,
+          "checkpoint_ns": "tools:5292d70c-6285-823b-3a9e-1c3025761c5d"
+        },
+        "input": "{'file_path': '/workspace/result.md', 'content': '# Result\\nTRACE-RESULT-7A2\\n'}"
+      },
+      {
+        "seq": 15,
+        "event": "on_tool_end",
+        "name": "write_file",
+        "run_id": "01a2608e-e918-7634-9632-710c9188d040",
+        "parent_ids": [
+          "01a2608e-e906-7368-bc11-ef6880ce6f23",
+          "01a2608e-e918-7634-9632-710b3b11a61b"
+        ],
+        "metadata": {
+          "lc_agent_name": "observer",
+          "langgraph_node": "tools",
+          "langgraph_step": 5,
+          "checkpoint_ns": "tools:5292d70c-6285-823b-3a9e-1c3025761c5d"
+        },
+        "duration_s": 0.0,
+        "output": "content='Updated file /workspace/result.md' name='write_file' id='lc_58f4722b-3b41-46de-ba91-783aadd4003b' tool_call_id='call_fixed_0'"
+      },
+      {
+        "seq": 16,
+        "event": "on_chat_model_start",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e91d-742d-8f9a-8438ae02ccd8",
+        "parent_ids": [
+          "01a2608e-e906-7368-bc11-ef6880ce6f23",
+          "01a2608e-e91a-7513-9be0-db7c25c71b5b"
+        ],
+        "metadata": {
+          "lc_agent_name": "observer",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 6,
+          "checkpoint_ns": "tools:5292d70c-6285-823b-3a9e-1c3025761c5d"
+        },
+        "model": "ScriptedChatModel",
+        "message_count": 6,
+        "summary_prompt": false,
+        "last_message_type": "ToolMessage"
+      },
+      {
+        "seq": 17,
+        "event": "on_chat_model_end",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e91d-742d-8f9a-8438ae02ccd8",
+        "parent_ids": [
+          "01a2608e-e906-7368-bc11-ef6880ce6f23",
+          "01a2608e-e91a-7513-9be0-db7c25c71b5b"
+        ],
+        "metadata": {
+          "lc_agent_name": "observer",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 6,
+          "checkpoint_ns": "tools:5292d70c-6285-823b-3a9e-1c3025761c5d"
+        },
+        "usage": {
+          "input_tokens": 45,
+          "output_tokens": 7,
+          "total_tokens": 52
+        },
+        "response_preview": "observer done: TRACE-RESULT-7A2"
+      },
+      {
+        "seq": 18,
+        "event": "on_tool_end",
+        "name": "task",
+        "run_id": "01a2608e-e905-7140-9358-ff11bcdae800",
+        "parent_ids": [
+          "01a2608e-e8e3-704e-8b35-38a21306f113",
+          "01a2608e-e905-7140-9358-ff105b01c107"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-manager",
+          "langgraph_node": "tools",
+          "langgraph_step": 5,
+          "checkpoint_ns": "tools:5292d70c-6285-823b-3a9e-1c3025761c5d"
+        },
+        "duration_s": 0.025,
+        "output": "Command(update={'files': {'/workspace/brief.md': {'content': '# Brief\\nTRACE-BRIEF-5E8\\n', 'encoding': 'utf-8', 'created_at': '2026-12-10T15:25:08.222025+00:00', 'modified_at': '2026-12-10T15:25:08.222025+00:00'}, '/workspace/result.md': {'content': '# Result\\"
+      },
+      {
+        "seq": 19,
+        "event": "on_chat_model_start",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e923-7067-9d0a-3c23fc728372",
+        "parent_ids": [
+          "01a2608e-e8e3-704e-8b35-38a21306f113",
+          "01a2608e-e920-73d4-b780-c4b21a4b59af"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-manager",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 6,
+          "checkpoint_ns": "model:25c0013e-f4c6-12b6-1ccb-29afa77e21b4"
+        },
+        "model": "ScriptedChatModel",
+        "message_count": 6,
+        "summary_prompt": false,
+        "last_message_type": "ToolMessage"
+      },
+      {
+        "seq": 20,
+        "event": "on_chat_model_end",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e923-7067-9d0a-3c23fc728372",
+        "parent_ids": [
+          "01a2608e-e8e3-704e-8b35-38a21306f113",
+          "01a2608e-e920-73d4-b780-c4b21a4b59af"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-manager",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 6,
+          "checkpoint_ns": "model:25c0013e-f4c6-12b6-1ccb-29afa77e21b4"
+        },
+        "usage": {
+          "input_tokens": 33,
+          "output_tokens": 12,
+          "total_tokens": 45
+        },
+        "response_preview": ""
+      },
+      {
+        "seq": 21,
+        "event": "on_tool_start",
+        "name": "read_file",
+        "run_id": "01a2608e-e925-71eb-b054-cbedb1e6de58",
+        "parent_ids": [
+          "01a2608e-e8e3-704e-8b35-38a21306f113",
+          "01a2608e-e925-71eb-b054-cbec5d5a9ed8"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-manager",
+          "langgraph_node": "tools",
+          "langgraph_step": 7,
+          "checkpoint_ns": "tools:01441b76-79df-8d4f-f788-a21e10ad08e3"
+        },
+        "input": "{'file_path': '/workspace/result.md'}"
+      },
+      {
+        "seq": 22,
+        "event": "on_tool_end",
+        "name": "read_file",
+        "run_id": "01a2608e-e925-71eb-b054-cbedb1e6de58",
+        "parent_ids": [
+          "01a2608e-e8e3-704e-8b35-38a21306f113",
+          "01a2608e-e925-71eb-b054-cbec5d5a9ed8"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-manager",
+          "langgraph_node": "tools",
+          "langgraph_step": 7,
+          "checkpoint_ns": "tools:01441b76-79df-8d4f-f788-a21e10ad08e3"
+        },
+        "duration_s": 0.001,
+        "output": "content='@@ lines 1-2 of 2 @@\\n# Result\\nTRACE-RESULT-7A2' name='read_file' id='lc_9829376b-1e16-4105-914f-43649a806cc9' tool_call_id='call_fixed_0'"
+      },
+      {
+        "seq": 23,
+        "event": "on_chat_model_start",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e92a-72ba-a28e-106a7294ce1c",
+        "parent_ids": [
+          "01a2608e-e8e3-704e-8b35-38a21306f113",
+          "01a2608e-e927-7500-a1fc-0a4fd66b64d9"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-manager",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 8,
+          "checkpoint_ns": "model:df20872f-df90-c46c-d24c-43745f385531"
+        },
+        "model": "ScriptedChatModel",
+        "message_count": 8,
+        "summary_prompt": false,
+        "last_message_type": "ToolMessage"
+      },
+      {
+        "seq": 24,
+        "event": "on_chat_model_end",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e92a-72ba-a28e-106a7294ce1c",
+        "parent_ids": [
+          "01a2608e-e8e3-704e-8b35-38a21306f113",
+          "01a2608e-e927-7500-a1fc-0a4fd66b64d9"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-manager",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 8,
+          "checkpoint_ns": "model:df20872f-df90-c46c-d24c-43745f385531"
+        },
+        "usage": {
+          "input_tokens": 45,
+          "output_tokens": 11,
+          "total_tokens": 56
+        },
+        "response_preview": "manager final: TRACE-BRIEF-5E8 TRACE-RESULT-7A2"
+      }
+    ],
+    "duration_s": 0.075,
+    "state": {
+      "message_count": 8,
+      "files": [
+        "/workspace/brief.md",
+        "/workspace/result.md"
+      ],
+      "final_text": "manager final: TRACE-BRIEF-5E8 TRACE-RESULT-7A2"
+    }
+  },
+  "summarization": {
+    "events": [
+      {
+        "seq": 1,
+        "event": "on_chat_model_start",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e943-75ae-ae76-2a06f54d9b85",
+        "parent_ids": [
+          "01a2608e-e93a-76ae-8264-5c000d9c3f33",
+          "01a2608e-e93c-76e5-91aa-9eaca3b720b3"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-summary-agent",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 2,
+          "checkpoint_ns": "model:7da2fc9a-36fc-dcca-92a3-32bcbbb66d55"
+        },
+        "model": "ScriptedChatModel",
+        "message_count": 2,
+        "summary_prompt": false,
+        "last_message_type": "HumanMessage"
+      },
+      {
+        "seq": 2,
+        "event": "on_chat_model_end",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e943-75ae-ae76-2a06f54d9b85",
+        "parent_ids": [
+          "01a2608e-e93a-76ae-8264-5c000d9c3f33",
+          "01a2608e-e93c-76e5-91aa-9eaca3b720b3"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-summary-agent",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 2,
+          "checkpoint_ns": "model:7da2fc9a-36fc-dcca-92a3-32bcbbb66d55"
+        },
+        "usage": {
+          "input_tokens": 18,
+          "output_tokens": 12,
+          "total_tokens": 30
+        },
+        "response_preview": ""
+      },
+      {
+        "seq": 3,
+        "event": "on_tool_start",
+        "name": "early_lookup",
+        "run_id": "01a2608e-e946-703a-b58d-bfdb864f61ae",
+        "parent_ids": [
+          "01a2608e-e93a-76ae-8264-5c000d9c3f33",
+          "01a2608e-e946-703a-b58d-bfda6768e66d"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-summary-agent",
+          "langgraph_node": "tools",
+          "langgraph_step": 3,
+          "checkpoint_ns": "tools:35430afd-3300-a281-1549-d0cafa265350"
+        },
+        "input": "{'case_id': 'trace'}"
+      },
+      {
+        "seq": 4,
+        "event": "on_tool_end",
+        "name": "early_lookup",
+        "run_id": "01a2608e-e946-703a-b58d-bfdb864f61ae",
+        "parent_ids": [
+          "01a2608e-e93a-76ae-8264-5c000d9c3f33",
+          "01a2608e-e946-703a-b58d-bfda6768e66d"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-summary-agent",
+          "langgraph_node": "tools",
+          "langgraph_step": 3,
+          "checkpoint_ns": "tools:35430afd-3300-a281-1549-d0cafa265350"
+        },
+        "duration_s": 0.001,
+        "output": "content='EARLY RECORD trace: TRACE-EARLY-1C9' name='early_lookup' id='lc_b9c46df6-b243-4d33-aa60-818867d00f45' tool_call_id='call_fixed_0'"
+      },
+      {
+        "seq": 5,
+        "event": "on_chat_model_start",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e94e-750b-a8e5-9d33d80fcb7d",
+        "parent_ids": [
+          "01a2608e-e94a-73e3-9af3-fd823d91ed2b",
+          "01a2608e-e94d-750b-ab72-c1d0ee3e3731"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-summary-agent",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 4,
+          "checkpoint_ns": "model:4571951b-18a6-2064-ed5b-dbc0bb4640c1"
+        },
+        "model": "ScriptedChatModel",
+        "message_count": 1,
+        "summary_prompt": true,
+        "last_message_type": "HumanMessage"
+      },
+      {
+        "seq": 6,
+        "event": "on_chat_model_end",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e94e-750b-a8e5-9d33d80fcb7d",
+        "parent_ids": [
+          "01a2608e-e94a-73e3-9af3-fd823d91ed2b",
+          "01a2608e-e94d-750b-ab72-c1d0ee3e3731"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-summary-agent",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 4,
+          "checkpoint_ns": "model:4571951b-18a6-2064-ed5b-dbc0bb4640c1"
+        },
+        "usage": {
+          "input_tokens": 852,
+          "output_tokens": 8,
+          "total_tokens": 860
+        },
+        "response_preview": "SUMMARY: TRACE-EARLY-1C9 retained."
+      },
+      {
+        "seq": 7,
+        "event": "on_chat_model_start",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e94f-7407-ad53-3a6b026612a5",
+        "parent_ids": [
+          "01a2608e-e93a-76ae-8264-5c000d9c3f33",
+          "01a2608e-e94a-73e3-9af3-fd823d91ed2b"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-summary-agent",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 4,
+          "checkpoint_ns": "model:4571951b-18a6-2064-ed5b-dbc0bb4640c1"
+        },
+        "model": "ScriptedChatModel",
+        "message_count": 4,
+        "summary_prompt": false,
+        "last_message_type": "ToolMessage"
+      },
+      {
+        "seq": 8,
+        "event": "on_chat_model_end",
+        "name": "ScriptedChatModel",
+        "run_id": "01a2608e-e94f-7407-ad53-3a6b026612a5",
+        "parent_ids": [
+          "01a2608e-e93a-76ae-8264-5c000d9c3f33",
+          "01a2608e-e94a-73e3-9af3-fd823d91ed2b"
+        ],
+        "metadata": {
+          "lc_agent_name": "trace-summary-agent",
+          "ls_model_name": "spike-scripted",
+          "langgraph_node": "model",
+          "langgraph_step": 4,
+          "checkpoint_ns": "model:4571951b-18a6-2064-ed5b-dbc0bb4640c1"
+        },
+        "usage": {
+          "input_tokens": 98,
+          "output_tokens": 8,
+          "total_tokens": 106
+        },
+        "response_preview": "summary run final: TRACE-EARLY-1C9"
+      }
+    ],
+    "duration_s": 0.023,
+    "state": {
+      "message_count": 4,
+      "files": [
+        "/conversation_history/session_c4363cd66ed141c99930fcca155e1187.md"
+      ],
+      "summarization_event": {
+        "file_path": "/conversation_history/session_c4363cd66ed141c99930fcca155e1187.md",
+        "cutoff_index": 1,
+        "summary_preview": "You are in the middle of a conversation that has been summarized.\n\nThe full conversation history has been saved to /conversation_history/session_c4363cd66ed141c99930fcca155e1187.md should you need to refer back to it for details.\n\nA condensed summary follows:\n\n<summary>\nSUMMARY: TRACE-EARLY-1C9 reta"
+      },
+      "final_text": "summary run final: TRACE-EARLY-1C9"
+    }
+  },
+  "checks": {
+    "manager_and_worker_identity_present": true,
+    "subagent_checkpoint_namespace_present": true,
+    "model_usage_recorded": true,
+    "task_tool_events_recorded": true,
+    "tool_duration_recorded": true,
+    "file_read_write_events_recorded": true,
+    "summary_prompt_model_call_visible": true,
+    "no_dedicated_summarization_event": true,
+    "summary_state_key_present": true,
+    "summary_history_file_present": true,
+    "event_kinds_observed": true
+  },
+  "capability_map": {
+    "manager_and_subagent_identity": "native metadata: lc_agent_name, checkpoint_ns, parent_ids",
+    "model_call_and_usage": "native on_chat_model_start/end + usage_metadata",
+    "tool_args_results_duration": "native on_tool_start/end; duration must be computed by the collector",
+    "subagent_delegation": "native on_tool_start/end for the task tool; final artifact carries checkpoint_ns",
+    "file_read_write": "native tool events (read_file/write_file); no separate file audit event",
+    "summarization": "no dedicated event; visible as a model call with the summary prompt plus state key",
+    "interrupt": "not an astream_event; surfaced through stream values/__interrupt__, see D4",
+    "final_result": "state/ainvoke result"
+  },
+  "notes": [
+    "The collector is application-side; the framework emits the underlying events.",
+    "No LangSmith or other cloud service was used."
+  ]
+}

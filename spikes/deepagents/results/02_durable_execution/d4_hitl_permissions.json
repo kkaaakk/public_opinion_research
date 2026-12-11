@@ -1,0 +1,608 @@
+{
+  "experiment": "D4: HITL and permission boundaries",
+  "generated_at": "2026-12-10T15:27:45+00:00",
+  "hitl": {
+    "approve": {
+      "thread": "spike02-d4-20261210-232719-5c81-approve",
+      "initial_child": {
+        "exit_code": 0,
+        "marker_seen": false,
+        "killed": false,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\d4_approve_initial.log"
+      },
+      "initial": {
+        "phase": "initial",
+        "thread_id": "spike02-d4-20261210-232719-5c81-approve",
+        "pid": 47416,
+        "interrupt": [
+          "Interrupt(value={'action_requests': [{'name': 'publish_report', 'args': {'topic': 'EV battery'}, 'description': \"Tool execution requires approval\\n\\nTool: publish_report\\nArgs: {'topic': 'EV battery'}\"}], 'review_configs': [{'action_name': 'publish_report', 'allowed_decisions': ['approve', 'edit', 'reject', 'respond']}]}, id='2e8e24ebed2570fa8cba4cf191013738', response_schema=None)"
+        ],
+        "ledger": {
+          "counts": {
+            "model_call:hitl-model": 1
+          },
+          "by_kind": {
+            "model_call": {
+              "hitl-model": 1
+            }
+          },
+          "total": 1
+        },
+        "state": {
+          "message_count": 2,
+          "messages": [
+            {
+              "type": "HumanMessage",
+              "name": null,
+              "preview": "publish the report",
+              "tool_call_id": null
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-hitl",
+              "preview": "",
+              "tool_call_id": null
+            }
+          ],
+          "files": [],
+          "final_text": "",
+          "next": [
+            "HumanInTheLoopMiddleware.after_model"
+          ],
+          "checkpoint_id": "1f1f4ae3-3f53-6f0f-8002-aef9f86afda6"
+        }
+      },
+      "resume_child": {
+        "exit_code": 0,
+        "marker_seen": false,
+        "killed": false,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\d4_approve_resume.log"
+      },
+      "resume": {
+        "phase": "resume",
+        "decision": "approve",
+        "thread_id": "spike02-d4-20261210-232719-5c81-approve",
+        "pid": 20112,
+        "ledger": {
+          "counts": {
+            "model_call:hitl-model": 2,
+            "publish_executed:publish_report": 1
+          },
+          "by_kind": {
+            "model_call": {
+              "hitl-model": 2
+            },
+            "publish_executed": {
+              "publish_report": 1
+            }
+          },
+          "total": 3
+        },
+        "state": {
+          "message_count": 4,
+          "messages": [
+            {
+              "type": "HumanMessage",
+              "name": null,
+              "preview": "publish the report",
+              "tool_call_id": null
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-hitl",
+              "preview": "",
+              "tool_call_id": null
+            },
+            {
+              "type": "ToolMessage",
+              "name": "publish_report",
+              "preview": "REPORT PUBLISHED: HITL-PUBLISH-3D9",
+              "tool_call_id": "call_fixed_0"
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-hitl",
+              "preview": "hitl final: HITL-PUBLISH-3D9",
+              "tool_call_id": null
+            }
+          ],
+          "files": [],
+          "final_text": "hitl final: HITL-PUBLISH-3D9",
+          "next": [],
+          "checkpoint_id": "1f1f4ae3-7ce9-61d1-8007-6397886e7aa5"
+        }
+      },
+      "checkpoint_stats": {
+        "checkpoints": {
+          "rows": 9,
+          "checkpoint_json_bytes": 6997
+        },
+        "blobs": {
+          "rows": 4,
+          "payload_bytes": 313
+        },
+        "writes": {
+          "rows": 17,
+          "payload_bytes": 1988
+        },
+        "namespaces": [
+          {
+            "checkpoint_ns": "",
+            "n": 9
+          }
+        ],
+        "channels": [
+          {
+            "channel": "hitl_edited_tool_calls",
+            "n": 1,
+            "bytes": 1
+          },
+          {
+            "channel": "__pregel_tasks",
+            "n": 2,
+            "bytes": 110
+          },
+          {
+            "channel": "__start__",
+            "n": 1,
+            "bytes": 202
+          }
+        ]
+      }
+    },
+    "reject": {
+      "thread": "spike02-d4-20261210-232719-5c81-reject",
+      "initial_child": {
+        "exit_code": 0,
+        "marker_seen": false,
+        "killed": false,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\d4_reject_initial.log"
+      },
+      "initial": {
+        "phase": "initial",
+        "thread_id": "spike02-d4-20261210-232719-5c81-reject",
+        "pid": 21408,
+        "interrupt": [
+          "Interrupt(value={'action_requests': [{'name': 'publish_report', 'args': {'topic': 'EV battery'}, 'description': \"Tool execution requires approval\\n\\nTool: publish_report\\nArgs: {'topic': 'EV battery'}\"}], 'review_configs': [{'action_name': 'publish_report', 'allowed_decisions': ['approve', 'edit', 'reject', 'respond']}]}, id='ea5a3efb81adf6f101d74f6e594467de', response_schema=None)"
+        ],
+        "ledger": {
+          "counts": {
+            "model_call:hitl-model": 1
+          },
+          "by_kind": {
+            "model_call": {
+              "hitl-model": 1
+            }
+          },
+          "total": 1
+        },
+        "state": {
+          "message_count": 2,
+          "messages": [
+            {
+              "type": "HumanMessage",
+              "name": null,
+              "preview": "publish the report",
+              "tool_call_id": null
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-hitl",
+              "preview": "",
+              "tool_call_id": null
+            }
+          ],
+          "files": [],
+          "final_text": "",
+          "next": [
+            "HumanInTheLoopMiddleware.after_model"
+          ],
+          "checkpoint_id": "1f1f4ae3-ba5b-6f64-8002-66d285aeda23"
+        }
+      },
+      "resume_child": {
+        "exit_code": 0,
+        "marker_seen": false,
+        "killed": false,
+        "log_tail": "",
+        "log_path": "C:\\codex_workspace\\Public Opinion Research\\spikes\\deepagents\\results\\02_durable_execution\\child\\d4_reject_resume.log"
+      },
+      "resume": {
+        "phase": "resume",
+        "decision": "reject",
+        "thread_id": "spike02-d4-20261210-232719-5c81-reject",
+        "pid": 10440,
+        "ledger": {
+          "counts": {
+            "model_call:hitl-model": 2
+          },
+          "by_kind": {
+            "model_call": {
+              "hitl-model": 2
+            }
+          },
+          "total": 2
+        },
+        "state": {
+          "message_count": 4,
+          "messages": [
+            {
+              "type": "HumanMessage",
+              "name": null,
+              "preview": "publish the report",
+              "tool_call_id": null
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-hitl",
+              "preview": "",
+              "tool_call_id": null
+            },
+            {
+              "type": "ToolMessage",
+              "name": "publish_report",
+              "preview": "User rejected the tool call for `publish_report` with reason: rejected by reviewer",
+              "tool_call_id": "call_fixed_0"
+            },
+            {
+              "type": "AIMessage",
+              "name": "spike02-hitl",
+              "preview": "hitl final: publication rejected by reviewer",
+              "tool_call_id": null
+            }
+          ],
+          "files": [],
+          "final_text": "hitl final: publication rejected by reviewer",
+          "next": [],
+          "checkpoint_id": "1f1f4ae3-f7c3-6022-8006-404f752a16a5"
+        }
+      },
+      "checkpoint_stats": {
+        "checkpoints": {
+          "rows": 8,
+          "checkpoint_json_bytes": 6066
+        },
+        "blobs": {
+          "rows": 2,
+          "payload_bytes": 203
+        },
+        "writes": {
+          "rows": 15,
+          "payload_bytes": 2057
+        },
+        "namespaces": [
+          {
+            "checkpoint_ns": "",
+            "n": 8
+          }
+        ],
+        "channels": [
+          {
+            "channel": "hitl_edited_tool_calls",
+            "n": 1,
+            "bytes": 1
+          },
+          {
+            "channel": "__start__",
+            "n": 1,
+            "bytes": 202
+          }
+        ]
+      }
+    }
+  },
+  "permission_deny": {
+    "files": [
+      "/workspace/ok.md"
+    ],
+    "messages": [
+      {
+        "name": "write_file",
+        "preview": "Error: permission denied for write on /secrets/leak.md"
+      },
+      {
+        "name": "write_file",
+        "preview": "Updated file /workspace/ok.md"
+      }
+    ],
+    "state": {
+      "message_count": 6,
+      "messages": [
+        {
+          "type": "HumanMessage",
+          "name": null,
+          "preview": "write both files",
+          "tool_call_id": null
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-permission-deny",
+          "preview": "",
+          "tool_call_id": null
+        },
+        {
+          "type": "ToolMessage",
+          "name": "write_file",
+          "preview": "Error: permission denied for write on /secrets/leak.md",
+          "tool_call_id": "call_fixed_0"
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-permission-deny",
+          "preview": "",
+          "tool_call_id": null
+        },
+        {
+          "type": "ToolMessage",
+          "name": "write_file",
+          "preview": "Updated file /workspace/ok.md",
+          "tool_call_id": "call_fixed_0"
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-permission-deny",
+          "preview": "permission deny final",
+          "tool_call_id": null
+        }
+      ],
+      "files": [
+        "/workspace/ok.md"
+      ],
+      "final_text": "permission deny final",
+      "next": [],
+      "checkpoint_id": "1f1f4ae3-fd08-617c-8007-0c0b633831e2"
+    }
+  },
+  "permission_interrupt_approve": {
+    "decision": "approve",
+    "interrupted": true,
+    "interrupt": [
+      {
+        "id": "9edb537a0b2cf6def4808aab48ed2b2a",
+        "value": {
+          "action_requests": [
+            {
+              "name": "read_file",
+              "args": {
+                "file_path": "/workspace/private/secret.md"
+              },
+              "description": "Tool execution requires approval\n\nTool: read_file\nArgs: {'file_path': '/workspace/private/secret.md'}"
+            }
+          ],
+          "review_configs": [
+            {
+              "action_name": "read_file",
+              "allowed_decisions": [
+                "approve",
+                "edit",
+                "reject",
+                "respond"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "before": {
+      "message_count": 4,
+      "messages": [
+        {
+          "type": "HumanMessage",
+          "name": null,
+          "preview": "write then read the private file",
+          "tool_call_id": null
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-permission-interrupt",
+          "preview": "",
+          "tool_call_id": null
+        },
+        {
+          "type": "ToolMessage",
+          "name": "write_file",
+          "preview": "Updated file /workspace/private/secret.md",
+          "tool_call_id": "call_fixed_0"
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-permission-interrupt",
+          "preview": "",
+          "tool_call_id": null
+        }
+      ],
+      "files": [
+        "/workspace/private/secret.md"
+      ],
+      "final_text": "",
+      "next": [
+        "HumanInTheLoopMiddleware.after_model"
+      ],
+      "checkpoint_id": "1f1f4ae3-fd57-6063-8005-ff3c53d0edcb"
+    },
+    "after": {
+      "message_count": 6,
+      "messages": [
+        {
+          "type": "HumanMessage",
+          "name": null,
+          "preview": "write then read the private file",
+          "tool_call_id": null
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-permission-interrupt",
+          "preview": "",
+          "tool_call_id": null
+        },
+        {
+          "type": "ToolMessage",
+          "name": "write_file",
+          "preview": "Updated file /workspace/private/secret.md",
+          "tool_call_id": "call_fixed_0"
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-permission-interrupt",
+          "preview": "",
+          "tool_call_id": null
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_file",
+          "preview": "@@ lines 1-1 of 1 @@\nPRIVATE PRIVATE-TOKEN-9E2",
+          "tool_call_id": "call_fixed_0"
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-permission-interrupt",
+          "preview": "private read final: PRIVATE-TOKEN-9E2",
+          "tool_call_id": null
+        }
+      ],
+      "files": [
+        "/workspace/private/secret.md"
+      ],
+      "final_text": "private read final: PRIVATE-TOKEN-9E2",
+      "next": [],
+      "checkpoint_id": "1f1f4ae3-fd6b-6846-800a-d4782aefd1fd"
+    }
+  },
+  "permission_interrupt_reject": {
+    "decision": "reject",
+    "interrupted": true,
+    "interrupt": [
+      {
+        "id": "f82b9e032ff63c396f9d635b6fd9d10d",
+        "value": {
+          "action_requests": [
+            {
+              "name": "read_file",
+              "args": {
+                "file_path": "/workspace/private/secret.md"
+              },
+              "description": "Tool execution requires approval\n\nTool: read_file\nArgs: {'file_path': '/workspace/private/secret.md'}"
+            }
+          ],
+          "review_configs": [
+            {
+              "action_name": "read_file",
+              "allowed_decisions": [
+                "approve",
+                "edit",
+                "reject",
+                "respond"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "before": {
+      "message_count": 4,
+      "messages": [
+        {
+          "type": "HumanMessage",
+          "name": null,
+          "preview": "write then read the private file",
+          "tool_call_id": null
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-permission-interrupt",
+          "preview": "",
+          "tool_call_id": null
+        },
+        {
+          "type": "ToolMessage",
+          "name": "write_file",
+          "preview": "Updated file /workspace/private/secret.md",
+          "tool_call_id": "call_fixed_0"
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-permission-interrupt",
+          "preview": "",
+          "tool_call_id": null
+        }
+      ],
+      "files": [
+        "/workspace/private/secret.md"
+      ],
+      "final_text": "",
+      "next": [
+        "HumanInTheLoopMiddleware.after_model"
+      ],
+      "checkpoint_id": "1f1f4ae3-fdb6-61c1-8005-5903df23a1ba"
+    },
+    "after": {
+      "message_count": 6,
+      "messages": [
+        {
+          "type": "HumanMessage",
+          "name": null,
+          "preview": "write then read the private file",
+          "tool_call_id": null
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-permission-interrupt",
+          "preview": "",
+          "tool_call_id": null
+        },
+        {
+          "type": "ToolMessage",
+          "name": "write_file",
+          "preview": "Updated file /workspace/private/secret.md",
+          "tool_call_id": "call_fixed_0"
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-permission-interrupt",
+          "preview": "",
+          "tool_call_id": null
+        },
+        {
+          "type": "ToolMessage",
+          "name": "read_file",
+          "preview": "User rejected the tool call for `read_file` with reason: rejected by reviewer",
+          "tool_call_id": "call_fixed_0"
+        },
+        {
+          "type": "AIMessage",
+          "name": "spike02-permission-interrupt",
+          "preview": "private read final: denied by reviewer",
+          "tool_call_id": null
+        }
+      ],
+      "files": [
+        "/workspace/private/secret.md"
+      ],
+      "final_text": "private read final: denied by reviewer",
+      "next": [],
+      "checkpoint_id": "1f1f4ae3-fdc8-6aec-8009-aeb4b3db13a6"
+    }
+  },
+  "checks": {
+    "approve_run_interrupted_in_initial_process": true,
+    "approve_resume_executed_tool_once": true,
+    "approve_final_answer_present": true,
+    "reject_run_interrupted_in_initial_process": true,
+    "reject_prevented_tool_execution": true,
+    "reject_final_does_not_claim_publication": true,
+    "deny_blocks_secret_write": true,
+    "deny_allows_workspace_write": true,
+    "permission_read_interrupt_pauses": true,
+    "permission_read_approved": true,
+    "permission_read_rejected": true
+  },
+  "notes": [
+    "HITL approval and rejection run in separate processes against PostgreSQL.",
+    "FilesystemPermission deny rules are enforced at the filesystem tool layer.",
+    "Interrupt-mode permissions are converted to HumanInTheLoopMiddleware entries.",
+    "No host shell backend was enabled; LocalShellBackend/LangSmithSandbox are documented only."
+  ]
+}

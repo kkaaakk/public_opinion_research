@@ -1,0 +1,1600 @@
+{
+  "experiment": "context_offload",
+  "generated_at": "2026-12-10T14:44:48+00:00",
+  "runtime": {
+    "python": "3.11.9",
+    "deepagents": "0.7.48",
+    "langchain": "1.5.3",
+    "langchain_core": "1.9.3",
+    "langchain_openai": "1.8.8",
+    "langgraph": "1.3.1",
+    "model": "deepseek-flash",
+    "base_url": "https://api.deepseek.com"
+  },
+  "notes": [
+    "Offload threshold was lowered to 500 tokens to trigger cheaply; the default is 20,000.",
+    "Summarization used message-count triggers to avoid a large token spend.",
+    "Summary retention, archived original text and successful re-read are reported separately."
+  ],
+  "usage": {
+    "model_calls": 4,
+    "input_tokens": 13653,
+    "output_tokens": 494,
+    "total_tokens": 14147
+  },
+  "evidence": {
+    "offload_run": {
+      "thread_id": "spike-d1-971209fa",
+      "offload_paths": [
+        "/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724"
+      ],
+      "tool_message_preview": "Tool result too large, the result of this tool call call_00_ET_CjFdQBZf9cm2nByLtsbG6... was saved in the filesystem at this path: /large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724\n\nYou can read the result from the filesystem by using the read_file tool, but make sure to only read part of the result at a time.\n\nYou can do this by specifying an offset and limit in the read_file tool call. For example, to read the first 100 lines, you can use the read_file tool with offset=0 and limit=100.\n\nHere is a preview showing the head and tail of the result (lines of the form `... [N lines truncated] ...` indicate omitted lines in the middle of the content):\n\n1  # Bulk archive export: EV battery recycling\n2  fixture://archive/2026-12\n3  row 001: deterministic archival note for EV battery recycling; no additional evidence in this row.\n4  row 002: deterministic archival note for EV battery recycling; no additional evidence in this row.\n5  row 003: deterministic archival note for EV battery recycling; no additional evidence in this row.\n... [392 lines truncated] ...\n398  row 396: deterministic archival note for EV battery recycling; no additional evidence in this row.\n399  row 397: deterministic archival note for EV battery recycling; no additional evidence in this row.\n400  row 398: deterministic archival note for EV battery recycling; no additional evidence in this row.\n401  row 399: deterministic archival note for EV battery recycling; no additional evidence in this row.\n402  row 40",
+      "tool_message_chars": 1593,
+      "read_inputs": [
+        "{\"file_path\": \"/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724\", \"offset\": 196, \"limit\": 10}",
+        "{\"pattern\": \"EVIDENCE-ID\", \"path\": \"/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724\", \"output_mode\": \"content\"}"
+      ],
+      "state": {
+        "message_count": 8,
+        "messages": [
+          {
+            "type": "human",
+            "name": null,
+            "content_chars": 246,
+            "content_preview": "Call bulk_export exactly once with topic='EV battery recycling'. The result may be saved to a file instead of shown in full. Locate that file, read the archived row containing EVIDENCE-ID, and report the id and verified-source exactly as written."
+          },
+          {
+            "type": "ai",
+            "name": "spike-offload",
+            "content_chars": 48,
+            "content_preview": "I'll start by calling bulk_export as instructed.",
+            "tool_calls": [
+              {
+                "name": "bulk_export",
+                "id": "call_00_ET_CjFdQBZf9cm2nByLtsbG6724",
+                "args": "{\"topic\": \"EV battery recycling\"}"
+              }
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "bulk_export",
+            "content_chars": 1593,
+            "content_preview": "Tool result too large, the result of this tool call call_00_ET_CjFdQBZf9cm2nByLtsbG6... was saved in the filesystem at this path: /large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724\n\nYou can read the result from the filesystem by using the read_file tool, but make sure to only read part of the result at a time.\n\nYou can do this by specifying an offset and limit in the read_file tool call. For example, to read the first 100 lines, you can use the read_file tool with offset=0 and limit=100.\n\nHere is a preview showing the head and tail of the result (lines of the form `... [N lines truncated]... [truncated, 1593 chars total]",
+            "tool_call_id": "call_00_ET_CjFdQBZf9cm2nByLtsbG6724",
+            "status": "success"
+          },
+          {
+            "type": "ai",
+            "name": "spike-offload",
+            "content_chars": 79,
+            "content_preview": "The export was saved to a file. Let me locate the row containing `EVIDENCE-ID`.",
+            "tool_calls": [
+              {
+                "name": "grep",
+                "id": "call_00_WKZBaVllXxw1pr58bLWp1866",
+                "args": "{\"pattern\": \"EVIDENCE-ID\", \"path\": \"/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724\", \"output_mode\": \"content\"}"
+              }
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "grep",
+            "content_chars": 152,
+            "content_preview": "/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724:\n  202: row 200: EVIDENCE-ID=OFFLOAD-EVIDENCE-9D4F; verified-source=fixture://archive/2026-12-07",
+            "tool_call_id": "call_00_WKZBaVllXxw1pr58bLWp1866",
+            "status": "success"
+          },
+          {
+            "type": "ai",
+            "name": "spike-offload",
+            "content_chars": 0,
+            "content_preview": "",
+            "tool_calls": [
+              {
+                "name": "read_file",
+                "id": "call_00_9OPNeU76WJrWoRkBQUIi8729",
+                "args": "{\"file_path\": \"/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724\", \"offset\": 196, \"limit\": 10}"
+              }
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "read_file",
+            "content_chars": 1024,
+            "content_preview": "@@ lines 197-206 of 402 | next offset 206 @@\nrow 195: deterministic archival note for EV battery recycling; no additional evidence in this row.\nrow 196: deterministic archival note for EV battery recycling; no additional evidence in this row.\nrow 197: deterministic archival note for EV battery recycling; no additional evidence in this row.\nrow 198: deterministic archival note for EV battery recycling; no additional evidence in this row.\nrow 199: deterministic archival note for EV battery recycling; no additional evidence in this row.\nrow 200: EVIDENCE-ID=OFFLOAD-EVIDENCE-9D4F; verified-source=... [truncated, 1024 chars total]",
+            "tool_call_id": "call_00_9OPNeU76WJrWoRkBQUIi8729",
+            "status": "success"
+          },
+          {
+            "type": "ai",
+            "name": "spike-offload",
+            "content_chars": 618,
+            "content_preview": "Done. I called `bulk_export` exactly once with topic='EV battery recycling'. The full result was offloaded to `/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724` (402 lines), and I located the single row containing `EVIDENCE-ID` at line 202 (row 200):\n\n```\nrow 200: EVIDENCE-ID=OFFLOAD-EVIDENCE-9D4F; verified-source=fixture://archive/2026-12-07\n```\n\n- **id:** `OFFLOAD-EVIDENCE-9D4F`\n- **verified-source:** `fixture://archive/2026-12-07`\n\nEvery other row in the archive is a placeholder note (\"deterministic archival note for EV battery recycling; no additional evidence in this row.\") with no... [truncated, 618 chars total]"
+          }
+        ],
+        "files": {
+          "/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724": {
+            "chars": 39659,
+            "preview": "# Bulk archive export: EV battery recycling\nfixture://archive/2026-12\nrow 001: deterministic archival note for EV battery recycling; no additional evidence in this row.\nrow 002: deterministic archival note for EV battery recycling; no additional evidence in this row.\nrow 003: deterministic archival note for EV battery recycling; no additional evidence in this row.\nrow 004: deterministic archival note for EV battery recycling; no additional evidence in this row.\nrow 005: deterministic archival note for EV battery recycling; no additional evidence in this row.\nrow 006: deterministic archival not... [truncated, 39659 chars total]"
+          }
+        },
+        "skills_metadata": null,
+        "summarization_event": null,
+        "final_ai_text": "Done. I called `bulk_export` exactly once with topic='EV battery recycling'. The full result was offloaded to `/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724` (402 lines), and I located the single row containing `EVIDENCE-ID` at line 202 (row 200):\n\n```\nrow 200: EVIDENCE-ID=OFFLOAD-EVIDENCE-9D4F; verified-source=fixture://archive/2026-12-07\n```\n\n- **id:** `OFFLOAD-EVIDENCE-9D4F`\n- **verified-source:** `fixture://archive/2026-12-07`\n\nEvery other row in the archive is a placeholder note (\"deterministic archival note for EV battery recycling; no additional evidence in this row.\") with no evidence content."
+      },
+      "checks": {
+        "large_result_replaced_by_reference": true,
+        "model_visible_result_has_no_full_payload": true,
+        "full_payload_saved_in_backend": true,
+        "agent_read_offloaded_file": true,
+        "final_answer_uses_offloaded_evidence": true
+      }
+    },
+    "summarization_run": {
+      "thread_id": "spike-d2-bc2047d4",
+      "summarization_event": {
+        "cutoff_index": 5,
+        "created_at_index": 8,
+        "file_path": "/conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md",
+        "summary_message": {
+          "type": "human",
+          "name": null,
+          "content_chars": 3602,
+          "content_preview": "You are in the middle of a conversation that has been summarized.\n\nThe full conversation history has been saved to /conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md should you need to refer back to it for details.\n\nA condensed summary follows:\n\n<summary>\n## SESSION INTENT\nThe user requested a strict three-step sequential task:\n\n1. Call `evidence_lookup` for case `EV-battery-2026-12`.\n2. After it returns, call `bulk_export` with topic `EV battery recycling` and the evidence id returned by `evidence_lookup`.\n3. After `bulk_export` returns, check for a summarization notice. If one... [truncated, 3602 chars total]"
+        }
+      },
+      "history_path": "/conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md",
+      "history_chars": 54095,
+      "history_section_count": 2,
+      "summary_contains_early_token": true,
+      "read_inputs": [
+        "{\"file_path\": \"/conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md\"}"
+      ],
+      "state": {
+        "message_count": 9,
+        "messages": [
+          {
+            "type": "human",
+            "name": null,
+            "content_chars": 426,
+            "content_preview": "Step 1: call evidence_lookup for case 'EV-battery-2026-12'. Step 2: after it returns, call bulk_export with topic 'EV battery recycling' and the evidence id it gave you. Step 3: after bulk_export returns, check for a summarization notice. If one is present, read the conversation history file it names, find the archived early record, and quote its exact evidence id and source in your final answer. Do not answer from memory."
+          },
+          {
+            "type": "ai",
+            "name": "spike-summary",
+            "content_chars": 23,
+            "content_preview": "I'll start with step 1.",
+            "tool_calls": [
+              {
+                "name": "evidence_lookup",
+                "id": "call_00_ET_fSDYK01OeoBOQ3rSSbND0139",
+                "args": "{\"case_id\": \"EV-battery-2026-12\"}"
+              }
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "evidence_lookup",
+            "content_chars": 145,
+            "content_preview": "EARLY RECORD for EV-battery-2026-12: verified complaint cluster detected. Evidence id: EARLY-EVIDENCE-552. Source: fixture://evidence/2026-12-06.",
+            "tool_call_id": "call_00_ET_fSDYK01OeoBOQ3rSSbND0139",
+            "status": "success"
+          },
+          {
+            "type": "ai",
+            "name": "spike-summary",
+            "content_chars": 63,
+            "content_preview": "Step 1 returned evidence id **EARLY-EVIDENCE-552**. Now step 2.",
+            "tool_calls": [
+              {
+                "name": "bulk_export",
+                "id": "call_00_HKXYVAeAJc6M8z9Jeh2w0007",
+                "args": "{\"topic\": \"EV battery recycling (evidence id EARLY-EVIDENCE-552)\"}"
+              }
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "bulk_export",
+            "content_chars": 52859,
+            "content_preview": "# Bulk archive export: EV battery recycling (evidence id EARLY-EVIDENCE-552)\nfixture://archive/2026-12\nrow 001: deterministic archival note for EV battery recycling (evidence id EARLY-EVIDENCE-552); no additional evidence in this row.\nrow 002: deterministic archival note for EV battery recycling (evidence id EARLY-EVIDENCE-552); no additional evidence in this row.\nrow 003: deterministic archival note for EV battery recycling (evidence id EARLY-EVIDENCE-552); no additional evidence in this row.\nrow 004: deterministic archival note for EV battery recycling (evidence id EARLY-EVIDENCE-552); no ad... [truncated, 52859 chars total]",
+            "tool_call_id": "call_00_HKXYVAeAJc6M8z9Jeh2w0007",
+            "status": "success"
+          },
+          {
+            "type": "ai",
+            "name": "spike-summary",
+            "content_chars": 240,
+            "content_preview": "`bulk_export` returned (note: row 200 contains a different-looking id, `OFFLOAD-EVIDENCE-9D4F` — I'll verify against the archive before trusting anything). Step 3: a summarization notice is present, so I need to read the saved history file.",
+            "tool_calls": [
+              {
+                "name": "grep",
+                "id": "call_00_tpzcyIU0w5Rm4aikHAoQ3755",
+                "args": "{\"pattern\": \"EARLY RECORD\", \"path\": \"/conversation_history\", \"output_mode\": \"content\"}"
+              },
+              {
+                "name": "read_file",
+                "id": "call_01_eXatjVtJZz5mAZZ1BET18897",
+                "args": "{\"file_path\": \"/conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md\"}"
+              }
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "grep",
+            "content_chars": 248,
+            "content_preview": "/conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md:\n  8: <message type=\"tool\">EARLY RECORD for EV-battery-2026-12: verified complaint cluster detected. Evidence id: EARLY-EVIDENCE-552. Source: fixture://evidence/2026-12-06.</message>",
+            "tool_call_id": "call_00_tpzcyIU0w5Rm4aikHAoQ3755",
+            "status": "success"
+          },
+          {
+            "type": "tool",
+            "name": "read_file",
+            "content_chars": 907,
+            "content_preview": "@@ lines 1-9 of 9 @@\n## Summarized at 2026-12-10T14:44:24.982780+00:00\n\n<message type=\"human\">Step 1: call evidence_lookup for case 'EV-battery-2026-12'. Step 2: after it returns, call bulk_export with topic 'EV battery recycling' and the evidence id it gave you. Step 3: after bulk_export returns, check for a summarization notice. If one is present, read the conversation history file it names, find the archived early record, and quote its exact evidence id and source in your final answer. Do not answer from memory.</message>\n<message type=\"ai\">\n  <content>I'll start with step 1.</content>\n  <t... [truncated, 907 chars total]",
+            "tool_call_id": "call_01_eXatjVtJZz5mAZZ1BET18897",
+            "status": "success"
+          },
+          {
+            "type": "ai",
+            "name": "spike-summary",
+            "content_chars": 1608,
+            "content_preview": "All three steps are complete. I verified against the archived history file rather than memory.\n\n**Step 3 result: a summarization notice *was* present.** It named `/conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md`. I read that file and located the archived early record at line 8 (recorded as the tool response immediately after the original `evidence_lookup` call).\n\n**Archived early record, quoted exactly:**\n\n> EARLY RECORD for EV-battery-2026-12: verified complaint cluster detected. Evidence id: EARLY-EVIDENCE-552. Source: fixture://evidence/2026-12-06.\n\n**Exact values:**\n- **E... [truncated, 1608 chars total]"
+          }
+        ],
+        "files": {
+          "/conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md": {
+            "chars": 54095,
+            "preview": "## Summarized at 2026-12-10T14:44:24.982780+00:00\n\n<message type=\"human\">Step 1: call evidence_lookup for case 'EV-battery-2026-12'. Step 2: after it returns, call bulk_export with topic 'EV battery recycling' and the evidence id it gave you. Step 3: after bulk_export returns, check for a summarization notice. If one is present, read the conversation history file it names, find the archived early record, and quote its exact evidence id and source in your final answer. Do not answer from memory.</message>\n<message type=\"ai\">\n  <content>I'll start with step 1.</content>\n  <tool_call id=\"call_00_... [truncated, 54095 chars total]"
+          }
+        },
+        "skills_metadata": null,
+        "summarization_event": {
+          "cutoff_index": 5,
+          "created_at_index": 8,
+          "file_path": "/conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md",
+          "summary_message": {
+            "type": "human",
+            "name": null,
+            "content_chars": 3602,
+            "content_preview": "You are in the middle of a conversation that has been summarized.\n\nThe full conversation history has been saved to /conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md should you need to refer back to it for details.\n\nA condensed summary follows:\n\n<summary>\n## SESSION INTENT\nThe user requested a strict three-step sequential task:\n\n1. Call `evidence_lookup` for case `EV-battery-2026-12`.\n2. After it returns, call `bulk_export` with topic `EV battery recycling` and the evidence id returned by `evidence_lookup`.\n3. After `bulk_export` returns, check for a summarization notice. If one... [truncated, 3602 chars total]"
+          }
+        },
+        "final_ai_text": "All three steps are complete. I verified against the archived history file rather than memory.\n\n**Step 3 result: a summarization notice *was* present.** It named `/conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md`. I read that file and located the archived early record at line 8 (recorded as the tool response immediately after the original `evidence_lookup` call).\n\n**Archived early record, quoted exactly:**\n\n> EARLY RECORD for EV-battery-2026-12: verified complaint cluster detected. Evidence id: EARLY-EVIDENCE-552. Source: fixture://evidence/2026-12-06.\n\n**Exact values:**\n- **Evidence id:** `EARLY-EVIDENCE-552`\n- **Source:** `fixture://evidence/2026-12-06`\n\n**One discrepancy worth flagging.** The `bulk_export` payload (topic `EV battery recycling`, archive `fixture://archive/2026-12`, 400 rows) was not uniform. Rows 1–199 and 201–400 each carried the standard archival note referencing `EARLY-EVIDENCE-552` and stating no additional evidence, but **row 200** read:\n\n```\nrow 200: EVIDENCE-ID=OFFLOAD-EVIDENCE-9D4F; verified-source=fixture://archive/2026-12-07\n```\n\nThat id and source (`OFFLOAD-EVIDENCE-9D4F` / `fixture://archive/2026-12-07`) do **not** appear in the archived conversation history, and the row diverges from the format used by the other 399 rows. Per your instruction to quote the archived early record and not answer from memory, I am reporting the verified values above and treating row 200 as an unverified anomaly rather than as the early record. It would be worth confirming the provenance of that row with whoever owns the `fixture://archive/2026-12` export."
+      },
+      "checks": {
+        "summarization_triggered": true,
+        "summary_references_history_file": true,
+        "full_history_preserved_in_backend": true,
+        "summary_retained_early_fact": true,
+        "agent_read_history_file": true,
+        "final_answer_uses_early_fact": true,
+        "raw_state_messages_preserved": true
+      }
+    },
+    "summarization_usage": {
+      "model_calls": 6,
+      "input_tokens": 40120,
+      "output_tokens": 6123,
+      "total_tokens": 46243
+    },
+    "checks": {
+      "offload::large_result_replaced_by_reference": true,
+      "offload::model_visible_result_has_no_full_payload": true,
+      "offload::full_payload_saved_in_backend": true,
+      "offload::agent_read_offloaded_file": true,
+      "offload::final_answer_uses_offloaded_evidence": true,
+      "summary::summarization_triggered": true,
+      "summary::summary_references_history_file": true,
+      "summary::full_history_preserved_in_backend": true,
+      "summary::summary_retained_early_fact": true,
+      "summary::agent_read_history_file": true,
+      "summary::final_answer_uses_early_fact": true,
+      "summary::raw_state_messages_preserved": true
+    }
+  },
+  "events": [
+    {
+      "seq": 1,
+      "event": "on_chat_model_start",
+      "t": 0.023,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-8bc6-7317-b8cf-f4a4084f6147",
+      "parent_ids": [
+        "01a26069-8baf-73f1-946e-5c9308549896",
+        "01a26069-8bbb-7733-ae2d-13ff012b84a2"
+      ],
+      "agent": "spike-offload",
+      "metadata": {
+        "lc_agent_name": "spike-offload",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 2,
+        "checkpoint_ns": "model:fcfcfe2b-f2c0-d8b3-ec16-2f83118ed8d4"
+      },
+      "model": "ChatOpenAI",
+      "message_count": 2,
+      "system_chars": 66,
+      "system_preview": "You are a context-management test agent. Follow the steps exactly.",
+      "messages": [
+        {
+          "type": "system",
+          "name": null,
+          "content_chars": 66,
+          "content_preview": "You are a context-management test agent. Follow the steps exactly."
+        },
+        {
+          "type": "human",
+          "name": null,
+          "content_chars": 246,
+          "content_preview": "Call bulk_export exactly once with topic='EV battery recycling'. The result may be saved to a file instead of shown in full. Locate that file, read the archived row containing EVIDENCE-ID, and report the id and verified-source exactly as written."
+        }
+      ],
+      "probe_hits": {
+        "OFFLOAD-EVIDENCE-9D4F": false
+      }
+    },
+    {
+      "seq": 2,
+      "event": "on_chat_model_end",
+      "t": 0.635,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-8bc6-7317-b8cf-f4a4084f6147",
+      "parent_ids": [
+        "01a26069-8baf-73f1-946e-5c9308549896",
+        "01a26069-8bbb-7733-ae2d-13ff012b84a2"
+      ],
+      "agent": "spike-offload",
+      "metadata": {
+        "lc_agent_name": "spike-offload",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 2,
+        "checkpoint_ns": "model:fcfcfe2b-f2c0-d8b3-ec16-2f83118ed8d4"
+      },
+      "response": {
+        "type": "ai",
+        "name": null,
+        "content_chars": 48,
+        "content_preview": "I'll start by calling bulk_export as instructed.",
+        "tool_calls": [
+          {
+            "name": "bulk_export",
+            "id": "call_00_ET_CjFdQBZf9cm2nByLtsbG6724",
+            "args": "{\"topic\": \"EV battery recycling\"}"
+          }
+        ]
+      },
+      "usage": {
+        "input_tokens": 2884,
+        "output_tokens": 52,
+        "total_tokens": 2936,
+        "input_token_details": {
+          "cache_read": 0
+        },
+        "output_token_details": {
+          "reasoning": 0
+        }
+      }
+    },
+    {
+      "seq": 3,
+      "event": "on_tool_start",
+      "t": 0.639,
+      "name": "bulk_export",
+      "run_id": "01a26069-8e2d-75d7-8896-65f26e6fb337",
+      "parent_ids": [
+        "01a26069-8baf-73f1-946e-5c9308549896",
+        "01a26069-8e2c-74d1-8154-2abfc321b23d"
+      ],
+      "agent": "spike-offload",
+      "metadata": {
+        "lc_agent_name": "spike-offload",
+        "langgraph_node": "tools",
+        "langgraph_step": 3,
+        "checkpoint_ns": "tools:22edbb70-470a-ee3c-1068-4c72d3a1006a"
+      },
+      "input": "{\"topic\": \"EV battery recycling\"}"
+    },
+    {
+      "seq": 4,
+      "event": "on_tool_end",
+      "t": 0.64,
+      "name": "bulk_export",
+      "run_id": "01a26069-8e2d-75d7-8896-65f26e6fb337",
+      "parent_ids": [
+        "01a26069-8baf-73f1-946e-5c9308549896",
+        "01a26069-8e2c-74d1-8154-2abfc321b23d"
+      ],
+      "agent": "spike-offload",
+      "metadata": {
+        "lc_agent_name": "spike-offload",
+        "langgraph_node": "tools",
+        "langgraph_step": 3,
+        "checkpoint_ns": "tools:22edbb70-470a-ee3c-1068-4c72d3a1006a"
+      },
+      "duration_s": 0.001,
+      "t_end": 0.64,
+      "output": "\"content='# Bulk archive export: EV battery recycling\\\\nfixture://archive/2026-12\\\\nrow 001: deterministic archival note for EV battery recycling; no additional evidence in this row.\\\\nrow 002: deterministic archival note for EV battery recycling; no additional evidence in this row.\\\\nrow 003: deterministic archival note for EV battery recycling; no additional evidence in this row.\\\\nrow 004: deterministic archival note for EV battery recycling; no additional evidence in this row.\\\\nrow 005: deterministic archival note for EV battery recycling; no additional evidence in this row.\\\\nrow 006: deterministic archival note for EV battery recycling; no additional evidence in this row.\\\\nrow 007: deterministic archival note for EV battery recycling; no additional evidence in this row.\\\\nrow 008: deterministic archival note for EV battery recycling; no additional evidence in this row.\\\\nrow 009:... [truncated, 40588 chars total]"
+    },
+    {
+      "seq": 5,
+      "event": "on_chat_model_start",
+      "t": 0.646,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-8e35-763b-8492-b5ff357bba9c",
+      "parent_ids": [
+        "01a26069-8baf-73f1-946e-5c9308549896",
+        "01a26069-8e31-75fb-980b-e005c2e0a4bc"
+      ],
+      "agent": "spike-offload",
+      "metadata": {
+        "lc_agent_name": "spike-offload",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 4,
+        "checkpoint_ns": "model:e049915e-5982-6392-fc7c-137c004f6f18"
+      },
+      "model": "ChatOpenAI",
+      "message_count": 4,
+      "system_chars": 66,
+      "system_preview": "You are a context-management test agent. Follow the steps exactly.",
+      "messages": [
+        {
+          "type": "system",
+          "name": null,
+          "content_chars": 66,
+          "content_preview": "You are a context-management test agent. Follow the steps exactly."
+        },
+        {
+          "type": "human",
+          "name": null,
+          "content_chars": 246,
+          "content_preview": "Call bulk_export exactly once with topic='EV battery recycling'. The result may be saved to a file instead of shown in full. Locate that file, read the archived row containing EVIDENCE-ID, and report the id and verified-source exactly as written."
+        },
+        {
+          "type": "ai",
+          "name": "spike-offload",
+          "content_chars": 48,
+          "content_preview": "I'll start by calling bulk_export as instructed.",
+          "tool_calls": [
+            {
+              "name": "bulk_export",
+              "id": "call_00_ET_CjFdQBZf9cm2nByLtsbG6724",
+              "args": "{\"topic\": \"EV battery recycling\"}"
+            }
+          ]
+        },
+        {
+          "type": "tool",
+          "name": "bulk_export",
+          "content_chars": 1593,
+          "content_preview": "Tool result too large, the result of this tool call call_00_ET_CjFdQBZf9cm2nByLtsbG6... was saved in the filesystem at this path: /large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724\n\nYou can read the result from the filesystem by using the read_file tool, but make sure to only read part of the result at a time.\n\nYou can do this by specifying an offset and limit in the read_file tool call. For example, to read the first 100 lines, you can use the read_file tool with offset=0 and limit=100.\n\nH... [truncated, 1593 chars total]",
+          "tool_call_id": "call_00_ET_CjFdQBZf9cm2nByLtsbG6724",
+          "status": "success"
+        }
+      ],
+      "probe_hits": {
+        "OFFLOAD-EVIDENCE-9D4F": false
+      }
+    },
+    {
+      "seq": 6,
+      "event": "on_chat_model_end",
+      "t": 1.755,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-8e35-763b-8492-b5ff357bba9c",
+      "parent_ids": [
+        "01a26069-8baf-73f1-946e-5c9308549896",
+        "01a26069-8e31-75fb-980b-e005c2e0a4bc"
+      ],
+      "agent": "spike-offload",
+      "metadata": {
+        "lc_agent_name": "spike-offload",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 4,
+        "checkpoint_ns": "model:e049915e-5982-6392-fc7c-137c004f6f18"
+      },
+      "response": {
+        "type": "ai",
+        "name": null,
+        "content_chars": 79,
+        "content_preview": "The export was saved to a file. Let me locate the row containing `EVIDENCE-ID`.",
+        "tool_calls": [
+          {
+            "name": "grep",
+            "id": "call_00_WKZBaVllXxw1pr58bLWp1866",
+            "args": "{\"pattern\": \"EVIDENCE-ID\", \"path\": \"/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724\", \"output_mode\": \"content\"}"
+          }
+        ]
+      },
+      "usage": {
+        "input_tokens": 3329,
+        "output_tokens": 139,
+        "total_tokens": 3468,
+        "input_token_details": {
+          "cache_read": 2816
+        },
+        "output_token_details": {
+          "reasoning": 18
+        }
+      }
+    },
+    {
+      "seq": 7,
+      "event": "on_tool_start",
+      "t": 1.758,
+      "name": "grep",
+      "run_id": "01a26069-928d-763b-9e17-ce256a71f88c",
+      "parent_ids": [
+        "01a26069-8baf-73f1-946e-5c9308549896",
+        "01a26069-928c-73b8-90aa-fd18f562da20"
+      ],
+      "agent": "spike-offload",
+      "metadata": {
+        "lc_agent_name": "spike-offload",
+        "langgraph_node": "tools",
+        "langgraph_step": 5,
+        "checkpoint_ns": "tools:8220679e-d22a-8248-5f2b-7c90c97a6636"
+      },
+      "input": "{\"pattern\": \"EVIDENCE-ID\", \"path\": \"/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724\", \"output_mode\": \"content\"}"
+    },
+    {
+      "seq": 8,
+      "event": "on_tool_end",
+      "t": 1.758,
+      "name": "grep",
+      "run_id": "01a26069-928d-763b-9e17-ce256a71f88c",
+      "parent_ids": [
+        "01a26069-8baf-73f1-946e-5c9308549896",
+        "01a26069-928c-73b8-90aa-fd18f562da20"
+      ],
+      "agent": "spike-offload",
+      "metadata": {
+        "lc_agent_name": "spike-offload",
+        "langgraph_node": "tools",
+        "langgraph_step": 5,
+        "checkpoint_ns": "tools:8220679e-d22a-8248-5f2b-7c90c97a6636"
+      },
+      "duration_s": 0.001,
+      "t_end": 1.759,
+      "output": "\"content='/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724:\\\\n  202: row 200: EVIDENCE-ID=OFFLOAD-EVIDENCE-9D4F; verified-source=fixture://archive/2026-12-07' name='grep' id='lc_75b60c0f-53aa-4cc7-a169-c2f24a437324' tool_call_id='call_00_WKZBaVllXxw1pr58bLWp1866'\""
+    },
+    {
+      "seq": 9,
+      "event": "on_chat_model_start",
+      "t": 1.762,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-9291-75ea-9cf8-d9261901498f",
+      "parent_ids": [
+        "01a26069-8baf-73f1-946e-5c9308549896",
+        "01a26069-928e-765f-9528-d5daaca181e8"
+      ],
+      "agent": "spike-offload",
+      "metadata": {
+        "lc_agent_name": "spike-offload",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 6,
+        "checkpoint_ns": "model:4c0ee510-7c9b-9268-5b17-dbc3b1353fb2"
+      },
+      "model": "ChatOpenAI",
+      "message_count": 6,
+      "system_chars": 66,
+      "system_preview": "You are a context-management test agent. Follow the steps exactly.",
+      "messages": [
+        {
+          "type": "system",
+          "name": null,
+          "content_chars": 66,
+          "content_preview": "You are a context-management test agent. Follow the steps exactly."
+        },
+        {
+          "type": "human",
+          "name": null,
+          "content_chars": 246,
+          "content_preview": "Call bulk_export exactly once with topic='EV battery recycling'. The result may be saved to a file instead of shown in full. Locate that file, read the archived row containing EVIDENCE-ID, and report the id and verified-source exactly as written."
+        },
+        {
+          "type": "ai",
+          "name": "spike-offload",
+          "content_chars": 48,
+          "content_preview": "I'll start by calling bulk_export as instructed.",
+          "tool_calls": [
+            {
+              "name": "bulk_export",
+              "id": "call_00_ET_CjFdQBZf9cm2nByLtsbG6724",
+              "args": "{\"topic\": \"EV battery recycling\"}"
+            }
+          ]
+        },
+        {
+          "type": "tool",
+          "name": "bulk_export",
+          "content_chars": 1593,
+          "content_preview": "Tool result too large, the result of this tool call call_00_ET_CjFdQBZf9cm2nByLtsbG6... was saved in the filesystem at this path: /large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724\n\nYou can read the result from the filesystem by using the read_file tool, but make sure to only read part of the result at a time.\n\nYou can do this by specifying an offset and limit in the read_file tool call. For example, to read the first 100 lines, you can use the read_file tool with offset=0 and limit=100.\n\nH... [truncated, 1593 chars total]",
+          "tool_call_id": "call_00_ET_CjFdQBZf9cm2nByLtsbG6724",
+          "status": "success"
+        },
+        {
+          "type": "ai",
+          "name": "spike-offload",
+          "content_chars": 79,
+          "content_preview": "The export was saved to a file. Let me locate the row containing `EVIDENCE-ID`.",
+          "tool_calls": [
+            {
+              "name": "grep",
+              "id": "call_00_WKZBaVllXxw1pr58bLWp1866",
+              "args": "{\"pattern\": \"EVIDENCE-ID\", \"path\": \"/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724\", \"output_mode\": \"content\"}"
+            }
+          ]
+        },
+        {
+          "type": "tool",
+          "name": "grep",
+          "content_chars": 152,
+          "content_preview": "/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724:\n  202: row 200: EVIDENCE-ID=OFFLOAD-EVIDENCE-9D4F; verified-source=fixture://archive/2026-12-07",
+          "tool_call_id": "call_00_WKZBaVllXxw1pr58bLWp1866",
+          "status": "success"
+        }
+      ],
+      "probe_hits": {
+        "OFFLOAD-EVIDENCE-9D4F": true
+      }
+    },
+    {
+      "seq": 10,
+      "event": "on_chat_model_end",
+      "t": 2.462,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-9291-75ea-9cf8-d9261901498f",
+      "parent_ids": [
+        "01a26069-8baf-73f1-946e-5c9308549896",
+        "01a26069-928e-765f-9528-d5daaca181e8"
+      ],
+      "agent": "spike-offload",
+      "metadata": {
+        "lc_agent_name": "spike-offload",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 6,
+        "checkpoint_ns": "model:4c0ee510-7c9b-9268-5b17-dbc3b1353fb2"
+      },
+      "response": {
+        "type": "ai",
+        "name": null,
+        "content_chars": 0,
+        "content_preview": "",
+        "tool_calls": [
+          {
+            "name": "read_file",
+            "id": "call_00_9OPNeU76WJrWoRkBQUIi8729",
+            "args": "{\"file_path\": \"/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724\", \"offset\": 196, \"limit\": 10}"
+          }
+        ]
+      },
+      "usage": {
+        "input_tokens": 3546,
+        "output_tokens": 115,
+        "total_tokens": 3661,
+        "input_token_details": {
+          "cache_read": 3328
+        },
+        "output_token_details": {
+          "reasoning": 16
+        }
+      }
+    },
+    {
+      "seq": 11,
+      "event": "on_tool_start",
+      "t": 2.465,
+      "name": "read_file",
+      "run_id": "01a26069-9550-7403-ab55-98f583649ea6",
+      "parent_ids": [
+        "01a26069-8baf-73f1-946e-5c9308549896",
+        "01a26069-954f-74bc-87b9-178b7434cea1"
+      ],
+      "agent": "spike-offload",
+      "metadata": {
+        "lc_agent_name": "spike-offload",
+        "langgraph_node": "tools",
+        "langgraph_step": 7,
+        "checkpoint_ns": "tools:c95bf2ff-a039-6331-fe23-a684811c6b5a"
+      },
+      "input": "{\"file_path\": \"/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724\", \"offset\": 196, \"limit\": 10}"
+    },
+    {
+      "seq": 12,
+      "event": "on_tool_end",
+      "t": 2.465,
+      "name": "read_file",
+      "run_id": "01a26069-9550-7403-ab55-98f583649ea6",
+      "parent_ids": [
+        "01a26069-8baf-73f1-946e-5c9308549896",
+        "01a26069-954f-74bc-87b9-178b7434cea1"
+      ],
+      "agent": "spike-offload",
+      "metadata": {
+        "lc_agent_name": "spike-offload",
+        "langgraph_node": "tools",
+        "langgraph_step": 7,
+        "checkpoint_ns": "tools:c95bf2ff-a039-6331-fe23-a684811c6b5a"
+      },
+      "duration_s": 0.001,
+      "t_end": 2.466,
+      "output": "\"content='@@ lines 197-206 of 402 | next offset 206 @@\\\\nrow 195: deterministic archival note for EV battery recycling; no additional evidence in this row.\\\\nrow 196: deterministic archival note for EV battery recycling; no additional evidence in this row.\\\\nrow 197: deterministic archival note for EV battery recycling; no additional evidence in this row.\\\\nrow 198: deterministic archival note for EV battery recycling; no additional evidence in this row.\\\\nrow 199: deterministic archival note for EV battery recycling; no additional evidence in this row.\\\\nrow 200: EVIDENCE-ID=OFFLOAD-EVIDENCE-9D4F; verified-source=fixture://archive/2026-12-07\\\\nrow 201: deterministic archival note for EV battery recycling; no additional evidence in this row.\\\\nrow 202: deterministic archival note for EV battery recycling; no additional evidence in this row.\\\\nrow 203: deterministic archival note for EV b... [truncated, 1166 chars total]"
+    },
+    {
+      "seq": 13,
+      "event": "on_chat_model_start",
+      "t": 2.47,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-9555-762f-80e7-73168d9e8392",
+      "parent_ids": [
+        "01a26069-8baf-73f1-946e-5c9308549896",
+        "01a26069-9551-76ea-aa08-d063948ab9fa"
+      ],
+      "agent": "spike-offload",
+      "metadata": {
+        "lc_agent_name": "spike-offload",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 8,
+        "checkpoint_ns": "model:06b8f576-b822-6e7c-de54-8a756d53ab90"
+      },
+      "model": "ChatOpenAI",
+      "message_count": 8,
+      "system_chars": 66,
+      "system_preview": "You are a context-management test agent. Follow the steps exactly.",
+      "messages": [
+        {
+          "type": "system",
+          "name": null,
+          "content_chars": 66,
+          "content_preview": "You are a context-management test agent. Follow the steps exactly."
+        },
+        {
+          "type": "human",
+          "name": null,
+          "content_chars": 246,
+          "content_preview": "Call bulk_export exactly once with topic='EV battery recycling'. The result may be saved to a file instead of shown in full. Locate that file, read the archived row containing EVIDENCE-ID, and report the id and verified-source exactly as written."
+        },
+        {
+          "type": "ai",
+          "name": "spike-offload",
+          "content_chars": 48,
+          "content_preview": "I'll start by calling bulk_export as instructed.",
+          "tool_calls": [
+            {
+              "name": "bulk_export",
+              "id": "call_00_ET_CjFdQBZf9cm2nByLtsbG6724",
+              "args": "{\"topic\": \"EV battery recycling\"}"
+            }
+          ]
+        },
+        {
+          "type": "tool",
+          "name": "bulk_export",
+          "content_chars": 1593,
+          "content_preview": "Tool result too large, the result of this tool call call_00_ET_CjFdQBZf9cm2nByLtsbG6... was saved in the filesystem at this path: /large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724\n\nYou can read the result from the filesystem by using the read_file tool, but make sure to only read part of the result at a time.\n\nYou can do this by specifying an offset and limit in the read_file tool call. For example, to read the first 100 lines, you can use the read_file tool with offset=0 and limit=100.\n\nH... [truncated, 1593 chars total]",
+          "tool_call_id": "call_00_ET_CjFdQBZf9cm2nByLtsbG6724",
+          "status": "success"
+        },
+        {
+          "type": "ai",
+          "name": "spike-offload",
+          "content_chars": 79,
+          "content_preview": "The export was saved to a file. Let me locate the row containing `EVIDENCE-ID`.",
+          "tool_calls": [
+            {
+              "name": "grep",
+              "id": "call_00_WKZBaVllXxw1pr58bLWp1866",
+              "args": "{\"pattern\": \"EVIDENCE-ID\", \"path\": \"/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724\", \"output_mode\": \"content\"}"
+            }
+          ]
+        },
+        {
+          "type": "tool",
+          "name": "grep",
+          "content_chars": 152,
+          "content_preview": "/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724:\n  202: row 200: EVIDENCE-ID=OFFLOAD-EVIDENCE-9D4F; verified-source=fixture://archive/2026-12-07",
+          "tool_call_id": "call_00_WKZBaVllXxw1pr58bLWp1866",
+          "status": "success"
+        },
+        {
+          "type": "ai",
+          "name": "spike-offload",
+          "content_chars": 0,
+          "content_preview": "",
+          "tool_calls": [
+            {
+              "name": "read_file",
+              "id": "call_00_9OPNeU76WJrWoRkBQUIi8729",
+              "args": "{\"file_path\": \"/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724\", \"offset\": 196, \"limit\": 10}"
+            }
+          ]
+        },
+        {
+          "type": "tool",
+          "name": "read_file",
+          "content_chars": 1024,
+          "content_preview": "@@ lines 197-206 of 402 | next offset 206 @@\nrow 195: deterministic archival note for EV battery recycling; no additional evidence in this row.\nrow 196: deterministic archival note for EV battery recycling; no additional evidence in this row.\nrow 197: deterministic archival note for EV battery recycling; no additional evidence in this row.\nrow 198: deterministic archival note for EV battery recycling; no additional evidence in this row.\nrow 199: deterministic archival note for EV battery recycli... [truncated, 1024 chars total]",
+          "tool_call_id": "call_00_9OPNeU76WJrWoRkBQUIi8729",
+          "status": "success"
+        }
+      ],
+      "probe_hits": {
+        "OFFLOAD-EVIDENCE-9D4F": true
+      }
+    },
+    {
+      "seq": 14,
+      "event": "on_chat_model_end",
+      "t": 3.525,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-9555-762f-80e7-73168d9e8392",
+      "parent_ids": [
+        "01a26069-8baf-73f1-946e-5c9308549896",
+        "01a26069-9551-76ea-aa08-d063948ab9fa"
+      ],
+      "agent": "spike-offload",
+      "metadata": {
+        "lc_agent_name": "spike-offload",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 8,
+        "checkpoint_ns": "model:06b8f576-b822-6e7c-de54-8a756d53ab90"
+      },
+      "response": {
+        "type": "ai",
+        "name": null,
+        "content_chars": 618,
+        "content_preview": "Done. I called `bulk_export` exactly once with topic='EV battery recycling'. The full result was offloaded to `/large_tool_results/call_00_ET_CjFdQBZf9cm2nByLtsbG6724` (402 lines), and I located the single row containing `EVIDENCE-ID` at line 202 (row 200):\n\n```\nrow 200: EVIDENCE-ID=OFFLOAD-EVIDENCE-9D4F; verified-source=fixture://archive/2026-12-07\n```\n\n- **id:** `OFFLOAD-EVIDENCE-9D4F`\n- **verified-source:** `fixture://archive/2026-12-07`\n\nEvery other row in the archive is a placeholder note (\"deterministic archival note for EV battery recycling; no additional evidence in this row.\") with no evidence content."
+      },
+      "usage": {
+        "input_tokens": 3894,
+        "output_tokens": 188,
+        "total_tokens": 4082,
+        "input_token_details": {
+          "cache_read": 3584
+        },
+        "output_token_details": {
+          "reasoning": 0
+        }
+      }
+    },
+    {
+      "seq": 1,
+      "event": "on_chat_model_start",
+      "t": 0.008,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-9989-7245-829e-6b77718399cb",
+      "parent_ids": [
+        "01a26069-9981-7426-a668-8ae4c53943fc",
+        "01a26069-9983-70c4-9587-f094fcac0ddb"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 2,
+        "checkpoint_ns": "model:3a5c0211-3873-d5d5-f8f4-bbd13ab90c54"
+      },
+      "model": "ChatOpenAI",
+      "message_count": 2,
+      "system_chars": 193,
+      "system_preview": "You are an audit-oriented research agent. When a summarization notice is present, you must verify early evidence ids against the archived conversation history file instead of relying on memory.",
+      "messages": [
+        {
+          "type": "system",
+          "name": null,
+          "content_chars": 193,
+          "content_preview": "You are an audit-oriented research agent. When a summarization notice is present, you must verify early evidence ids against the archived conversation history file instead of relying on memory."
+        },
+        {
+          "type": "human",
+          "name": null,
+          "content_chars": 426,
+          "content_preview": "Step 1: call evidence_lookup for case 'EV-battery-2026-12'. Step 2: after it returns, call bulk_export with topic 'EV battery recycling' and the evidence id it gave you. Step 3: after bulk_export returns, check for a summarization notice. If one is present, read the conversation history file it names, find the archived early record, and quote its exact evidence id and source in your final answer. Do not answer from memory."
+        }
+      ],
+      "probe_hits": {
+        "EARLY-EVIDENCE-552": false
+      }
+    },
+    {
+      "seq": 2,
+      "event": "on_chat_model_end",
+      "t": 0.446,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-9989-7245-829e-6b77718399cb",
+      "parent_ids": [
+        "01a26069-9981-7426-a668-8ae4c53943fc",
+        "01a26069-9983-70c4-9587-f094fcac0ddb"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 2,
+        "checkpoint_ns": "model:3a5c0211-3873-d5d5-f8f4-bbd13ab90c54"
+      },
+      "response": {
+        "type": "ai",
+        "name": null,
+        "content_chars": 23,
+        "content_preview": "I'll start with step 1.",
+        "tool_calls": [
+          {
+            "name": "evidence_lookup",
+            "id": "call_00_ET_fSDYK01OeoBOQ3rSSbND0139",
+            "args": "{\"case_id\": \"EV-battery-2026-12\"}"
+          }
+        ]
+      },
+      "usage": {
+        "input_tokens": 3007,
+        "output_tokens": 54,
+        "total_tokens": 3061,
+        "input_token_details": {
+          "cache_read": 0
+        },
+        "output_token_details": {
+          "reasoning": 0
+        }
+      }
+    },
+    {
+      "seq": 3,
+      "event": "on_tool_start",
+      "t": 0.449,
+      "name": "evidence_lookup",
+      "run_id": "01a26069-9b41-763a-ad9c-dad0f9595f43",
+      "parent_ids": [
+        "01a26069-9981-7426-a668-8ae4c53943fc",
+        "01a26069-9b40-7353-9bb0-cf1cfa381ca8"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "langgraph_node": "tools",
+        "langgraph_step": 3,
+        "checkpoint_ns": "tools:28bc5726-9e13-f899-7386-b302967f0232"
+      },
+      "input": "{\"case_id\": \"EV-battery-2026-12\"}"
+    },
+    {
+      "seq": 4,
+      "event": "on_tool_end",
+      "t": 0.45,
+      "name": "evidence_lookup",
+      "run_id": "01a26069-9b41-763a-ad9c-dad0f9595f43",
+      "parent_ids": [
+        "01a26069-9981-7426-a668-8ae4c53943fc",
+        "01a26069-9b40-7353-9bb0-cf1cfa381ca8"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "langgraph_node": "tools",
+        "langgraph_step": 3,
+        "checkpoint_ns": "tools:28bc5726-9e13-f899-7386-b302967f0232"
+      },
+      "duration_s": 0.001,
+      "t_end": 0.45,
+      "output": "\"content='EARLY RECORD for EV-battery-2026-12: verified complaint cluster detected. Evidence id: EARLY-EVIDENCE-552. Source: fixture://evidence/2026-12-06.' name='evidence_lookup' id='lc_e8746182-9801-44ca-b677-c4bcd8af37dd' tool_call_id='call_00_ET_fSDYK01OeoBOQ3rSSbND0139'\""
+    },
+    {
+      "seq": 5,
+      "event": "on_chat_model_start",
+      "t": 0.454,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-9b48-7553-9b64-b34718343c4f",
+      "parent_ids": [
+        "01a26069-9981-7426-a668-8ae4c53943fc",
+        "01a26069-9b44-71d1-a2d8-ed506a55e2bb"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 4,
+        "checkpoint_ns": "model:656bb376-5971-c3a3-5cbc-09702a4fb06e"
+      },
+      "model": "ChatOpenAI",
+      "message_count": 4,
+      "system_chars": 193,
+      "system_preview": "You are an audit-oriented research agent. When a summarization notice is present, you must verify early evidence ids against the archived conversation history file instead of relying on memory.",
+      "messages": [
+        {
+          "type": "system",
+          "name": null,
+          "content_chars": 193,
+          "content_preview": "You are an audit-oriented research agent. When a summarization notice is present, you must verify early evidence ids against the archived conversation history file instead of relying on memory."
+        },
+        {
+          "type": "human",
+          "name": null,
+          "content_chars": 426,
+          "content_preview": "Step 1: call evidence_lookup for case 'EV-battery-2026-12'. Step 2: after it returns, call bulk_export with topic 'EV battery recycling' and the evidence id it gave you. Step 3: after bulk_export returns, check for a summarization notice. If one is present, read the conversation history file it names, find the archived early record, and quote its exact evidence id and source in your final answer. Do not answer from memory."
+        },
+        {
+          "type": "ai",
+          "name": "spike-summary",
+          "content_chars": 23,
+          "content_preview": "I'll start with step 1.",
+          "tool_calls": [
+            {
+              "name": "evidence_lookup",
+              "id": "call_00_ET_fSDYK01OeoBOQ3rSSbND0139",
+              "args": "{\"case_id\": \"EV-battery-2026-12\"}"
+            }
+          ]
+        },
+        {
+          "type": "tool",
+          "name": "evidence_lookup",
+          "content_chars": 145,
+          "content_preview": "EARLY RECORD for EV-battery-2026-12: verified complaint cluster detected. Evidence id: EARLY-EVIDENCE-552. Source: fixture://evidence/2026-12-06.",
+          "tool_call_id": "call_00_ET_fSDYK01OeoBOQ3rSSbND0139",
+          "status": "success"
+        }
+      ],
+      "probe_hits": {
+        "EARLY-EVIDENCE-552": true
+      }
+    },
+    {
+      "seq": 6,
+      "event": "on_chat_model_end",
+      "t": 1.933,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-9b48-7553-9b64-b34718343c4f",
+      "parent_ids": [
+        "01a26069-9981-7426-a668-8ae4c53943fc",
+        "01a26069-9b44-71d1-a2d8-ed506a55e2bb"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 4,
+        "checkpoint_ns": "model:656bb376-5971-c3a3-5cbc-09702a4fb06e"
+      },
+      "response": {
+        "type": "ai",
+        "name": null,
+        "content_chars": 63,
+        "content_preview": "Step 1 returned evidence id **EARLY-EVIDENCE-552**. Now step 2.",
+        "tool_calls": [
+          {
+            "name": "bulk_export",
+            "id": "call_00_HKXYVAeAJc6M8z9Jeh2w0007",
+            "args": "{\"topic\": \"EV battery recycling (evidence id EARLY-EVIDENCE-552)\"}"
+          }
+        ]
+      },
+      "usage": {
+        "input_tokens": 3115,
+        "output_tokens": 219,
+        "total_tokens": 3334,
+        "input_token_details": {
+          "cache_read": 2944
+        },
+        "output_token_details": {
+          "reasoning": 148
+        }
+      }
+    },
+    {
+      "seq": 7,
+      "event": "on_tool_start",
+      "t": 1.936,
+      "name": "bulk_export",
+      "run_id": "01a26069-a110-779f-bbaf-8d8e3fff24d1",
+      "parent_ids": [
+        "01a26069-9981-7426-a668-8ae4c53943fc",
+        "01a26069-a110-779f-bbaf-8d8d7b0301e3"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "langgraph_node": "tools",
+        "langgraph_step": 5,
+        "checkpoint_ns": "tools:33f2b51a-05f2-034f-af6b-3cfb6c939ad5"
+      },
+      "input": "{\"topic\": \"EV battery recycling (evidence id EARLY-EVIDENCE-552)\"}"
+    },
+    {
+      "seq": 8,
+      "event": "on_tool_end",
+      "t": 1.938,
+      "name": "bulk_export",
+      "run_id": "01a26069-a110-779f-bbaf-8d8e3fff24d1",
+      "parent_ids": [
+        "01a26069-9981-7426-a668-8ae4c53943fc",
+        "01a26069-a110-779f-bbaf-8d8d7b0301e3"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "langgraph_node": "tools",
+        "langgraph_step": 5,
+        "checkpoint_ns": "tools:33f2b51a-05f2-034f-af6b-3cfb6c939ad5"
+      },
+      "duration_s": 0.002,
+      "t_end": 1.938,
+      "output": "\"content='# Bulk archive export: EV battery recycling (evidence id EARLY-EVIDENCE-552)\\\\nfixture://archive/2026-12\\\\nrow 001: deterministic archival note for EV battery recycling (evidence id EARLY-EVIDENCE-552); no additional evidence in this row.\\\\nrow 002: deterministic archival note for EV battery recycling (evidence id EARLY-EVIDENCE-552); no additional evidence in this row.\\\\nrow 003: deterministic archival note for EV battery recycling (evidence id EARLY-EVIDENCE-552); no additional evidence in this row.\\\\nrow 004: deterministic archival note for EV battery recycling (evidence id EARLY-EVIDENCE-552); no additional evidence in this row.\\\\nrow 005: deterministic archival note for EV battery recycling (evidence id EARLY-EVIDENCE-552); no additional evidence in this row.\\\\nrow 006: deterministic archival note for EV battery recycling (evidence id EARLY-EVIDENCE-552); no additional evi... [truncated, 53785 chars total]"
+    },
+    {
+      "seq": 9,
+      "event": "on_chat_model_start",
+      "t": 1.942,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-a117-7308-8ecb-48d7631e1547",
+      "parent_ids": [
+        "01a26069-a115-71e6-bca9-63e7c2f2e46f",
+        "01a26069-a117-7308-8ecb-48d68ce360b1"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 6,
+        "checkpoint_ns": "model:90da169b-b144-b601-7119-02139d727e58",
+        "lc_source": "summarization"
+      },
+      "model": "ChatOpenAI",
+      "message_count": 1,
+      "system_chars": 0,
+      "system_preview": "",
+      "messages": [
+        {
+          "type": "human",
+          "name": null,
+          "content_chars": 4184,
+          "content_preview": "<role>\nContext Extraction Assistant\n</role>\n\n<primary_objective>\nYour sole objective in this task is to extract the highest quality/most relevant context from the conversation history below.\n</primary_objective>\n\n<objective_information>\nYou're nearing the total number of input tokens you can accept, so you must extract the highest quality/most relevant pieces of information from your conversation history.\nThis context will then overwrite the conversation history presented below. Because of this,... [truncated, 4184 chars total]"
+        }
+      ],
+      "probe_hits": {
+        "EARLY-EVIDENCE-552": true
+      }
+    },
+    {
+      "seq": 10,
+      "event": "on_chat_model_end",
+      "t": 4.978,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-a117-7308-8ecb-48d7631e1547",
+      "parent_ids": [
+        "01a26069-a115-71e6-bca9-63e7c2f2e46f",
+        "01a26069-a117-7308-8ecb-48d68ce360b1"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 6,
+        "checkpoint_ns": "model:90da169b-b144-b601-7119-02139d727e58",
+        "lc_source": "summarization"
+      },
+      "response": {
+        "type": "ai",
+        "name": null,
+        "content_chars": 2456,
+        "content_preview": "## SESSION INTENT\n\nThe user has given a strict three-step sequential task involving tool calls, with a final answer that must be based on an archived early record rather than memory:\n\n1. Call `evidence_lookup` for case `EV-battery-2026-12`.\n2. After it returns, call `bulk_export` with topic `EV battery recycling` and the evidence id returned by `evidence_lookup`.\n3. After `bulk_export` returns, check for a summarization notice. If one is present, read the conversation history file it names, find the archived early record, and quote its exact evidence id and source in the final answer. Do not answer from memory.\n\n## SUMMARY\n\n- Step 1 has been completed: `evidence_lookup` was called successfully with `case_id: \"EV-battery-2026-12\"`.\n- The tool returned the following early record for that cas... [truncated, 2456 chars total]"
+      },
+      "usage": {
+        "input_tokens": 888,
+        "output_tokens": 776,
+        "total_tokens": 1664,
+        "input_token_details": {
+          "cache_read": 0
+        },
+        "output_token_details": {
+          "reasoning": 170
+        }
+      }
+    },
+    {
+      "seq": 11,
+      "event": "on_chat_model_start",
+      "t": 4.98,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-acf5-7503-aded-b9df0b46768a",
+      "parent_ids": [
+        "01a26069-9981-7426-a668-8ae4c53943fc",
+        "01a26069-a115-71e6-bca9-63e7c2f2e46f"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 6,
+        "checkpoint_ns": "model:90da169b-b144-b601-7119-02139d727e58"
+      },
+      "model": "ChatOpenAI",
+      "message_count": 4,
+      "system_chars": 193,
+      "system_preview": "You are an audit-oriented research agent. When a summarization notice is present, you must verify early evidence ids against the archived conversation history file instead of relying on memory.",
+      "messages": [
+        {
+          "type": "system",
+          "name": null,
+          "content_chars": 193,
+          "content_preview": "You are an audit-oriented research agent. When a summarization notice is present, you must verify early evidence ids against the archived conversation history file instead of relying on memory."
+        },
+        {
+          "type": "human",
+          "name": null,
+          "content_chars": 2738,
+          "content_preview": "You are in the middle of a conversation that has been summarized.\n\nThe full conversation history has been saved to /conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md should you need to refer back to it for details.\n\nA condensed summary follows:\n\n<summary>\n## SESSION INTENT\n\nThe user has given a strict three-step sequential task involving tool calls, with a final answer that must be based on an archived early record rather than memory:\n\n1. Call `evidence_lookup` for case `EV-batter... [truncated, 2738 chars total]"
+        },
+        {
+          "type": "ai",
+          "name": "spike-summary",
+          "content_chars": 63,
+          "content_preview": "Step 1 returned evidence id **EARLY-EVIDENCE-552**. Now step 2.",
+          "tool_calls": [
+            {
+              "name": "bulk_export",
+              "id": "call_00_HKXYVAeAJc6M8z9Jeh2w0007",
+              "args": "{\"topic\": \"EV battery recycling (evidence id EARLY-EVIDENCE-552)\"}"
+            }
+          ]
+        },
+        {
+          "type": "tool",
+          "name": "bulk_export",
+          "content_chars": 52859,
+          "content_preview": "# Bulk archive export: EV battery recycling (evidence id EARLY-EVIDENCE-552)\nfixture://archive/2026-12\nrow 001: deterministic archival note for EV battery recycling (evidence id EARLY-EVIDENCE-552); no additional evidence in this row.\nrow 002: deterministic archival note for EV battery recycling (evidence id EARLY-EVIDENCE-552); no additional evidence in this row.\nrow 003: deterministic archival note for EV battery recycling (evidence id EARLY-EVIDENCE-552); no additional evidence in this row.\nr... [truncated, 52859 chars total]",
+          "tool_call_id": "call_00_HKXYVAeAJc6M8z9Jeh2w0007",
+          "status": "success"
+        }
+      ],
+      "probe_hits": {
+        "EARLY-EVIDENCE-552": true
+      }
+    },
+    {
+      "seq": 12,
+      "event": "on_chat_model_end",
+      "t": 6.926,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-acf5-7503-aded-b9df0b46768a",
+      "parent_ids": [
+        "01a26069-9981-7426-a668-8ae4c53943fc",
+        "01a26069-a115-71e6-bca9-63e7c2f2e46f"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 6,
+        "checkpoint_ns": "model:90da169b-b144-b601-7119-02139d727e58"
+      },
+      "response": {
+        "type": "ai",
+        "name": null,
+        "content_chars": 240,
+        "content_preview": "`bulk_export` returned (note: row 200 contains a different-looking id, `OFFLOAD-EVIDENCE-9D4F` — I'll verify against the archive before trusting anything). Step 3: a summarization notice is present, so I need to read the saved history file.",
+        "tool_calls": [
+          {
+            "name": "grep",
+            "id": "call_00_tpzcyIU0w5Rm4aikHAoQ3755",
+            "args": "{\"pattern\": \"EARLY RECORD\", \"path\": \"/conversation_history\", \"output_mode\": \"content\"}"
+          },
+          {
+            "name": "read_file",
+            "id": "call_01_eXatjVtJZz5mAZZ1BET18897",
+            "args": "{\"file_path\": \"/conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md\"}"
+          }
+        ]
+      },
+      "usage": {
+        "input_tokens": 15443,
+        "output_tokens": 362,
+        "total_tokens": 15805,
+        "input_token_details": {
+          "cache_read": 2688
+        },
+        "output_token_details": {
+          "reasoning": 169
+        }
+      }
+    },
+    {
+      "seq": 13,
+      "event": "on_tool_start",
+      "t": 6.93,
+      "name": "grep",
+      "run_id": "01a26069-b492-753d-8d4c-04ece8da6e25",
+      "parent_ids": [
+        "01a26069-9981-7426-a668-8ae4c53943fc",
+        "01a26069-b492-753d-8d4c-04ea494af6c2"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "langgraph_node": "tools",
+        "langgraph_step": 7,
+        "checkpoint_ns": "tools:15f16a35-0d04-205a-c5b5-8ed10e9229ff"
+      },
+      "input": "{\"pattern\": \"EARLY RECORD\", \"path\": \"/conversation_history\", \"output_mode\": \"content\"}"
+    },
+    {
+      "seq": 14,
+      "event": "on_tool_start",
+      "t": 6.93,
+      "name": "read_file",
+      "run_id": "01a26069-b493-7627-bd60-3aee3a632611",
+      "parent_ids": [
+        "01a26069-9981-7426-a668-8ae4c53943fc",
+        "01a26069-b492-753d-8d4c-04eb5a3f3681"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "langgraph_node": "tools",
+        "langgraph_step": 7,
+        "checkpoint_ns": "tools:b34470e5-7234-0cc1-7bee-c18e027f8032"
+      },
+      "input": "{\"file_path\": \"/conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md\"}"
+    },
+    {
+      "seq": 15,
+      "event": "on_tool_end",
+      "t": 6.93,
+      "name": "read_file",
+      "run_id": "01a26069-b493-7627-bd60-3aee3a632611",
+      "parent_ids": [
+        "01a26069-9981-7426-a668-8ae4c53943fc",
+        "01a26069-b492-753d-8d4c-04eb5a3f3681"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "langgraph_node": "tools",
+        "langgraph_step": 7,
+        "checkpoint_ns": "tools:b34470e5-7234-0cc1-7bee-c18e027f8032"
+      },
+      "duration_s": 0.001,
+      "t_end": 6.931,
+      "output": "\"content='@@ lines 1-9 of 9 @@\\\\n## Summarized at 2026-12-10T14:44:24.982780+00:00\\\\n\\\\n<message type=\\\"human\\\">Step 1: call evidence_lookup for case \\\\'EV-battery-2026-12\\\\'. Step 2: after it returns, call bulk_export with topic \\\\'EV battery recycling\\\\' and the evidence id it gave you. Step 3: after bulk_export returns, check for a summarization notice. If one is present, read the conversation history file it names, find the archived early record, and quote its exact evidence id and source in your final answer. Do not answer from memory.</message>\\\\n<message type=\\\"ai\\\">\\\\n  <content>I\\\\'ll start with step 1.</content>\\\\n  <tool_call id=\\\"call_00_ET_fSDYK01OeoBOQ3rSSbND0139\\\" name=\\\"evidence_lookup\\\">{\\\"case_id\\\": \\\"EV-battery-2026-12\\\"}</tool_call>\\\\n</message>\\\\n<message type=\\\"tool\\\">EARLY RECORD for EV-battery-2026-12: verified complaint cluster detected. Evidence id: EARLY-EVIDEN... [truncated, 1071 chars total]"
+    },
+    {
+      "seq": 16,
+      "event": "on_tool_end",
+      "t": 6.931,
+      "name": "grep",
+      "run_id": "01a26069-b492-753d-8d4c-04ece8da6e25",
+      "parent_ids": [
+        "01a26069-9981-7426-a668-8ae4c53943fc",
+        "01a26069-b492-753d-8d4c-04ea494af6c2"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "langgraph_node": "tools",
+        "langgraph_step": 7,
+        "checkpoint_ns": "tools:15f16a35-0d04-205a-c5b5-8ed10e9229ff"
+      },
+      "duration_s": 0.001,
+      "t_end": 6.931,
+      "output": "\"content='/conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md:\\\\n  8: <message type=\\\"tool\\\">EARLY RECORD for EV-battery-2026-12: verified complaint cluster detected. Evidence id: EARLY-EVIDENCE-552. Source: fixture://evidence/2026-12-06.</message>' name='grep' id='lc_47dba3e6-9b58-44c7-9316-0dd396bb599b' tool_call_id='call_00_tpzcyIU0w5Rm4aikHAoQ3755'\""
+    },
+    {
+      "seq": 17,
+      "event": "on_chat_model_start",
+      "t": 6.935,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-b498-737e-a175-efd6bd76b83d",
+      "parent_ids": [
+        "01a26069-b495-7497-b36d-86f866ceacda",
+        "01a26069-b497-7765-88c0-f26bee2c775a"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 8,
+        "checkpoint_ns": "model:09fa834a-9f79-3ed1-3b22-bbe9417f314f",
+        "lc_source": "summarization"
+      },
+      "model": "ChatOpenAI",
+      "message_count": 1,
+      "system_chars": 0,
+      "system_preview": "",
+      "messages": [
+        {
+          "type": "human",
+          "name": null,
+          "content_chars": 59288,
+          "content_preview": "<role>\nContext Extraction Assistant\n</role>\n\n<primary_objective>\nYour sole objective in this task is to extract the highest quality/most relevant context from the conversation history below.\n</primary_objective>\n\n<objective_information>\nYou're nearing the total number of input tokens you can accept, so you must extract the highest quality/most relevant pieces of information from your conversation history.\nThis context will then overwrite the conversation history presented below. Because of this,... [truncated, 59288 chars total]"
+        }
+      ],
+      "probe_hits": {
+        "EARLY-EVIDENCE-552": true
+      }
+    },
+    {
+      "seq": 18,
+      "event": "on_chat_model_end",
+      "t": 23.377,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-b498-737e-a175-efd6bd76b83d",
+      "parent_ids": [
+        "01a26069-b495-7497-b36d-86f866ceacda",
+        "01a26069-b497-7765-88c0-f26bee2c775a"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 8,
+        "checkpoint_ns": "model:09fa834a-9f79-3ed1-3b22-bbe9417f314f",
+        "lc_source": "summarization"
+      },
+      "response": {
+        "type": "ai",
+        "name": null,
+        "content_chars": 3320,
+        "content_preview": "## SESSION INTENT\nThe user requested a strict three-step sequential task:\n\n1. Call `evidence_lookup` for case `EV-battery-2026-12`.\n2. After it returns, call `bulk_export` with topic `EV battery recycling` and the evidence id returned by `evidence_lookup`.\n3. After `bulk_export` returns, check for a summarization notice. If one is present, read the conversation history file it names, find the archived early record, and quote its exact evidence id and source in the final answer. Do not answer from memory.\n\n## SUMMARY\n- Step 1 was completed: `evidence_lookup` was called for `case_id: \"EV-battery-2026-12\"`.\n- The exact early record returned was:\n  - **EARLY RECORD for EV-battery-2026-12: verified complaint cluster detected. Evidence id: EARLY-EVIDENCE-552. Source: fixture://evidence/2026-12-0... [truncated, 3320 chars total]"
+      },
+      "usage": {
+        "input_tokens": 13073,
+        "output_tokens": 4233,
+        "total_tokens": 17306,
+        "input_token_details": {
+          "cache_read": 512
+        },
+        "output_token_details": {
+          "reasoning": 3342
+        }
+      }
+    },
+    {
+      "seq": 19,
+      "event": "on_chat_model_start",
+      "t": 23.379,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-f4d4-753f-8041-bbbdf9719940",
+      "parent_ids": [
+        "01a26069-9981-7426-a668-8ae4c53943fc",
+        "01a26069-b495-7497-b36d-86f866ceacda"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 8,
+        "checkpoint_ns": "model:09fa834a-9f79-3ed1-3b22-bbe9417f314f"
+      },
+      "model": "ChatOpenAI",
+      "message_count": 5,
+      "system_chars": 193,
+      "system_preview": "You are an audit-oriented research agent. When a summarization notice is present, you must verify early evidence ids against the archived conversation history file instead of relying on memory.",
+      "messages": [
+        {
+          "type": "system",
+          "name": null,
+          "content_chars": 193,
+          "content_preview": "You are an audit-oriented research agent. When a summarization notice is present, you must verify early evidence ids against the archived conversation history file instead of relying on memory."
+        },
+        {
+          "type": "human",
+          "name": null,
+          "content_chars": 3602,
+          "content_preview": "You are in the middle of a conversation that has been summarized.\n\nThe full conversation history has been saved to /conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md should you need to refer back to it for details.\n\nA condensed summary follows:\n\n<summary>\n## SESSION INTENT\nThe user requested a strict three-step sequential task:\n\n1. Call `evidence_lookup` for case `EV-battery-2026-12`.\n2. After it returns, call `bulk_export` with topic `EV battery recycling` and the evidence id ret... [truncated, 3602 chars total]"
+        },
+        {
+          "type": "ai",
+          "name": "spike-summary",
+          "content_chars": 240,
+          "content_preview": "`bulk_export` returned (note: row 200 contains a different-looking id, `OFFLOAD-EVIDENCE-9D4F` — I'll verify against the archive before trusting anything). Step 3: a summarization notice is present, so I need to read the saved history file.",
+          "tool_calls": [
+            {
+              "name": "grep",
+              "id": "call_00_tpzcyIU0w5Rm4aikHAoQ3755",
+              "args": "{\"pattern\": \"EARLY RECORD\", \"path\": \"/conversation_history\", \"output_mode\": \"content\"}"
+            },
+            {
+              "name": "read_file",
+              "id": "call_01_eXatjVtJZz5mAZZ1BET18897",
+              "args": "{\"file_path\": \"/conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md\"}"
+            }
+          ]
+        },
+        {
+          "type": "tool",
+          "name": "grep",
+          "content_chars": 248,
+          "content_preview": "/conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md:\n  8: <message type=\"tool\">EARLY RECORD for EV-battery-2026-12: verified complaint cluster detected. Evidence id: EARLY-EVIDENCE-552. Source: fixture://evidence/2026-12-06.</message>",
+          "tool_call_id": "call_00_tpzcyIU0w5Rm4aikHAoQ3755",
+          "status": "success"
+        },
+        {
+          "type": "tool",
+          "name": "read_file",
+          "content_chars": 907,
+          "content_preview": "@@ lines 1-9 of 9 @@\n## Summarized at 2026-12-10T14:44:24.982780+00:00\n\n<message type=\"human\">Step 1: call evidence_lookup for case 'EV-battery-2026-12'. Step 2: after it returns, call bulk_export with topic 'EV battery recycling' and the evidence id it gave you. Step 3: after bulk_export returns, check for a summarization notice. If one is present, read the conversation history file it names, find the archived early record, and quote its exact evidence id and source in your final answer. Do not... [truncated, 907 chars total]",
+          "tool_call_id": "call_01_eXatjVtJZz5mAZZ1BET18897",
+          "status": "success"
+        }
+      ],
+      "probe_hits": {
+        "EARLY-EVIDENCE-552": true
+      }
+    },
+    {
+      "seq": 20,
+      "event": "on_chat_model_end",
+      "t": 25.666,
+      "name": "ChatOpenAI",
+      "run_id": "01a26069-f4d4-753f-8041-bbbdf9719940",
+      "parent_ids": [
+        "01a26069-9981-7426-a668-8ae4c53943fc",
+        "01a26069-b495-7497-b36d-86f866ceacda"
+      ],
+      "agent": "spike-summary",
+      "metadata": {
+        "lc_agent_name": "spike-summary",
+        "ls_model_name": "deepseek-flash",
+        "ls_provider": "openai",
+        "langgraph_node": "model",
+        "langgraph_step": 8,
+        "checkpoint_ns": "model:09fa834a-9f79-3ed1-3b22-bbe9417f314f"
+      },
+      "response": {
+        "type": "ai",
+        "name": null,
+        "content_chars": 1608,
+        "content_preview": "All three steps are complete. I verified against the archived history file rather than memory.\n\n**Step 3 result: a summarization notice *was* present.** It named `/conversation_history/session_e1bc805f02984ad5baeb71864c689eb2.md`. I read that file and located the archived early record at line 8 (recorded as the tool response immediately after the original `evidence_lookup` call).\n\n**Archived early record, quoted exactly:**\n\n> EARLY RECORD for EV-battery-2026-12: verified complaint cluster detected. Evidence id: EARLY-EVIDENCE-552. Source: fixture://evidence/2026-12-06.\n\n**Exact values:**\n- **Evidence id:** `EARLY-EVIDENCE-552`\n- **Source:** `fixture://evidence/2026-12-06`\n\n**One discrepancy worth flagging.** The `bulk_export` payload (topic `EV battery recycling`, archive `fixture://archiv... [truncated, 1608 chars total]"
+      },
+      "usage": {
+        "input_tokens": 4594,
+        "output_tokens": 479,
+        "total_tokens": 5073,
+        "input_token_details": {
+          "cache_read": 2816
+        },
+        "output_token_details": {
+          "reasoning": 53
+        }
+      }
+    }
+  ]
+}

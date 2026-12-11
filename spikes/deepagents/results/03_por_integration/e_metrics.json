@@ -1,0 +1,497 @@
+{
+  "experiment": "E: observed run cost and storage",
+  "generated_at": "2026-12-11T02:15:18+00:00",
+  "runtime": {
+    "python": "3.11.9",
+    "deepagents": "0.7.48",
+    "langchain": "1.5.3",
+    "langchain_core": "1.9.3",
+    "langchain_openai": "1.8.8",
+    "langgraph": "1.3.1",
+    "model": "deepseek-v4.1-flash",
+    "model_family": "DeepSeek-V4.1-Flash",
+    "model_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "model_api_key_env": "DASHSCOPE_API_KEY"
+  },
+  "service": "por-spike03",
+  "model_provider_note": "DeepSeek-V4.1-Flash 通过 DashScope OpenAI 兼容端点调用。直接 DeepSeek 账户余额在首次 A 运行中耗尽（402 Insufficient Balance），该失败运行单独留存；本轮结论不依赖DeepSeek 官方端点。",
+  "thresholds": {
+    "production_trigger_tokens": 111411,
+    "production_keep_messages": 6,
+    "production_offload_tokens": 20000,
+    "app_window_tokens": 131072
+  },
+  "notes": [
+    "全部指标来自 A/B/D 的实际运行证据与 PostgreSQL 表统计，不含估算。",
+    "耗时是 collector 观测到的墙钟时间，包含网络检索与模型时延。"
+  ],
+  "runs": {
+    "A": {
+      "source": "A",
+      "thread_id": "spike03-a-20261211-094110-67e2",
+      "duration_s": 173.094,
+      "model_requests": 25,
+      "usage": {
+        "main": {
+          "model_requests": 10,
+          "requests_with_usage": 10,
+          "requests_without_usage": 0,
+          "input_tokens": 143893,
+          "output_tokens": 14351,
+          "total_tokens": 158244
+        },
+        "summarization": {
+          "model_requests": 0,
+          "requests_with_usage": 0,
+          "requests_without_usage": 0,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0
+        },
+        "subagent": {
+          "model_requests": 15,
+          "requests_with_usage": 15,
+          "requests_without_usage": 0,
+          "input_tokens": 150144,
+          "output_tokens": 19554,
+          "total_tokens": 169698
+        },
+        "total": {
+          "model_requests": 25,
+          "requests_with_usage": 25,
+          "requests_without_usage": 0,
+          "input_tokens": 294037,
+          "output_tokens": 33905,
+          "total_tokens": 327942
+        }
+      },
+      "tool_calls": {
+        "read_file": 5,
+        "list_references": 3,
+        "read_reference": 14,
+        "ls": 2,
+        "web_search": 10,
+        "write_file": 2,
+        "task": 2
+      },
+      "total_tool_calls": 38,
+      "task_delegations": 2,
+      "web_search_queries": 10,
+      "duplicate_search_queries": [],
+      "reference_reads": {
+        "REF-02": 3,
+        "REF-01": 3,
+        "REF-05": 2,
+        "REF-04": 3,
+        "REF-03": 3
+      },
+      "repeated_reference_reads": {
+        "REF-02": 3,
+        "REF-01": 3,
+        "REF-05": 2,
+        "REF-04": 3,
+        "REF-03": 3
+      },
+      "context_growth": {
+        "first_input_tokens": 4099,
+        "max_input_tokens": 37921,
+        "last_input_tokens": 37921
+      },
+      "workspace_files": {
+        "/workspace/notes_regulator_industry.md": 9422,
+        "/workspace/notes_consumer_kol.md": 11724
+      },
+      "workspace_files_count": 2,
+      "workspace_bytes": 21146,
+      "postgres": {
+        "checkpoints": {
+          "rows": 68,
+          "checkpoint_json_bytes": 62689
+        },
+        "blobs": {
+          "rows": 89,
+          "payload_bytes": 1018808
+        },
+        "writes": {
+          "rows": 180,
+          "payload_bytes": 492059
+        },
+        "namespaces": [
+          {
+            "checkpoint_ns": "",
+            "n": 34
+          },
+          {
+            "checkpoint_ns": "tools:04204f25-6e02-466d-cd3a-ecf69fc6b1bc",
+            "n": 16
+          },
+          {
+            "checkpoint_ns": "tools:07cd21af-ad9a-7891-5d91-e9d5b4b67644",
+            "n": 18
+          }
+        ],
+        "channels": [
+          {
+            "channel": "messages",
+            "n": 30,
+            "bytes": 941979
+          },
+          {
+            "channel": "__pregel_tasks",
+            "n": 44,
+            "bytes": 53272
+          },
+          {
+            "channel": "skills_load_errors",
+            "n": 1,
+            "bytes": 1
+          },
+          {
+            "channel": "skills_metadata",
+            "n": 1,
+            "bytes": 319
+          },
+          {
+            "channel": "_skill_tools_disclosed",
+            "n": 10,
+            "bytes": 10
+          },
+          {
+            "channel": "__start__",
+            "n": 3,
+            "bytes": 23227
+          }
+        ]
+      },
+      "storage": {
+        "checkpoint_rows": 68,
+        "checkpoint_json_bytes": 62689,
+        "blob_rows": 89,
+        "blob_payload_bytes": 1018808,
+        "write_rows": 180,
+        "write_payload_bytes": 492059,
+        "state_files_total_bytes": 23529
+      }
+    },
+    "B": {
+      "source": "B",
+      "thread_id": "spike03-b-20261211-095821-c347",
+      "duration_s": 553.183,
+      "model_requests": 45,
+      "usage": {
+        "main": {
+          "model_requests": 24,
+          "requests_with_usage": 24,
+          "requests_without_usage": 0,
+          "input_tokens": 362533,
+          "output_tokens": 27575,
+          "total_tokens": 390108
+        },
+        "summarization": {
+          "model_requests": 7,
+          "requests_with_usage": 7,
+          "requests_without_usage": 0,
+          "input_tokens": 84248,
+          "output_tokens": 61692,
+          "total_tokens": 145940
+        },
+        "subagent": {
+          "model_requests": 14,
+          "requests_with_usage": 14,
+          "requests_without_usage": 0,
+          "input_tokens": 147553,
+          "output_tokens": 15035,
+          "total_tokens": 162588
+        },
+        "total": {
+          "model_requests": 45,
+          "requests_with_usage": 45,
+          "requests_without_usage": 0,
+          "input_tokens": 594334,
+          "output_tokens": 104302,
+          "total_tokens": 698636
+        }
+      },
+      "tool_calls": {
+        "read_file": 18,
+        "list_references": 4,
+        "read_reference": 14,
+        "web_search": 9,
+        "write_file": 4,
+        "ls": 5,
+        "task": 2
+      },
+      "total_tool_calls": 56,
+      "task_delegations": 2,
+      "web_search_queries": 9,
+      "duplicate_search_queries": [],
+      "reference_reads": {
+        "REF-03": 2,
+        "REF-02": 4,
+        "REF-01": 3,
+        "REF-04": 3,
+        "REF-05": 2
+      },
+      "repeated_reference_reads": {
+        "REF-03": 2,
+        "REF-02": 4,
+        "REF-01": 3,
+        "REF-04": 3,
+        "REF-05": 2
+      },
+      "context_growth": {
+        "first_input_tokens": 3924,
+        "max_input_tokens": 23633,
+        "last_input_tokens": 21727
+      },
+      "workspace_files": {
+        "/workspace/timeline-draft.md": 8666,
+        "/workspace/window-0922-0930.md": 4064,
+        "/workspace/conflict-check.md": 7714
+      },
+      "workspace_files_count": 3,
+      "workspace_bytes": 20444,
+      "postgres": {
+        "checkpoints": {
+          "rows": 112,
+          "checkpoint_json_bytes": 107302
+        },
+        "blobs": {
+          "rows": 133,
+          "payload_bytes": 1448328
+        },
+        "writes": {
+          "rows": 307,
+          "payload_bytes": 2006809
+        },
+        "namespaces": [
+          {
+            "checkpoint_ns": "",
+            "n": 80
+          },
+          {
+            "checkpoint_ns": "tools:3ff83753-b94a-b134-1270-7e0565790af5",
+            "n": 16
+          },
+          {
+            "checkpoint_ns": "tools:a8a02334-3b2d-8ae5-8c97-0300785a5ade",
+            "n": 16
+          }
+        ],
+        "channels": [
+          {
+            "channel": "messages",
+            "n": 28,
+            "bytes": 910149
+          },
+          {
+            "channel": "__pregel_tasks",
+            "n": 68,
+            "bytes": 67522
+          },
+          {
+            "channel": "skills_load_errors",
+            "n": 1,
+            "bytes": 1
+          },
+          {
+            "channel": "skills_metadata",
+            "n": 1,
+            "bytes": 319
+          },
+          {
+            "channel": "_skill_tools_disclosed",
+            "n": 24,
+            "bytes": 24
+          },
+          {
+            "channel": "__start__",
+            "n": 4,
+            "bytes": 299841
+          },
+          {
+            "channel": "_summarization_event",
+            "n": 7,
+            "bytes": 170472
+          }
+        ]
+      },
+      "storage": {
+        "checkpoint_rows": 112,
+        "checkpoint_json_bytes": 107302,
+        "blob_rows": 133,
+        "blob_payload_bytes": 1448328,
+        "write_rows": 307,
+        "write_payload_bytes": 2006809,
+        "state_files_total_bytes": 114332
+      }
+    },
+    "D": {
+      "source": "D",
+      "thread_id": "spike03-d-20261211-100949-464c",
+      "duration_s": 202.60199999999998,
+      "model_requests": 24,
+      "usage": {
+        "main": {
+          "model_requests": 8,
+          "input_tokens": 81257,
+          "output_tokens": 12571,
+          "total_tokens": 93828
+        },
+        "subagent": {
+          "model_requests": 16,
+          "input_tokens": 178769,
+          "output_tokens": 24723,
+          "total_tokens": 203492
+        },
+        "summarization": {
+          "model_requests": 0,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0
+        },
+        "total": {
+          "model_requests": 24,
+          "input_tokens": 260026,
+          "output_tokens": 37294,
+          "total_tokens": 297320
+        }
+      },
+      "tool_calls": {
+        "read_file": 6,
+        "list_references": 3,
+        "read_reference": 12,
+        "task": 2,
+        "ls": 3,
+        "web_search": 5,
+        "write_file": 2,
+        "slow_evidence_scan": 2
+      },
+      "total_tool_calls": 35,
+      "task_delegations": 2,
+      "web_search_queries": 5,
+      "duplicate_search_queries": [],
+      "reference_reads": {},
+      "repeated_reference_reads": {},
+      "context_growth": {
+        "first_input_tokens": null,
+        "max_input_tokens": null,
+        "last_input_tokens": null,
+        "resume_input_tokens": 37363
+      },
+      "workspace_files": {
+        "/workspace/evidence-web.md": 6016,
+        "/workspace/stakeholder.md": 15987
+      },
+      "workspace_files_count": 2,
+      "workspace_bytes": 22003,
+      "postgres": {
+        "checkpoints": {
+          "rows": 64,
+          "checkpoint_json_bytes": 60640
+        },
+        "blobs": {
+          "rows": 87,
+          "payload_bytes": 1223502
+        },
+        "writes": {
+          "rows": 163,
+          "payload_bytes": 449062
+        },
+        "namespaces": [
+          {
+            "checkpoint_ns": "",
+            "n": 28
+          },
+          {
+            "checkpoint_ns": "tools:d578f5d9-41b3-08a1-1f2a-4d83771da333",
+            "n": 16
+          },
+          {
+            "checkpoint_ns": "tools:f02b65ea-79a5-0392-5460-5c072bead7b2",
+            "n": 20
+          }
+        ],
+        "channels": [
+          {
+            "channel": "messages",
+            "n": 32,
+            "bytes": 1138719
+          },
+          {
+            "channel": "__pregel_tasks",
+            "n": 42,
+            "bytes": 58481
+          },
+          {
+            "channel": "skills_load_errors",
+            "n": 1,
+            "bytes": 1
+          },
+          {
+            "channel": "skills_metadata",
+            "n": 1,
+            "bytes": 319
+          },
+          {
+            "channel": "_skill_tools_disclosed",
+            "n": 8,
+            "bytes": 8
+          },
+          {
+            "channel": "__start__",
+            "n": 3,
+            "bytes": 25974
+          }
+        ]
+      },
+      "storage": {
+        "checkpoint_rows": 64,
+        "checkpoint_json_bytes": 60640,
+        "blob_rows": 87,
+        "blob_payload_bytes": 1223502,
+        "write_rows": 163,
+        "write_payload_bytes": 449062,
+        "state_files_total_bytes": 22003
+      },
+      "usage_note": "初始进程已完成请求的 usage 由增量 trace 恢复；终止时受控工具正在执行，没有在途模型请求。"
+    }
+  },
+  "totals": {
+    "model_requests": 94,
+    "input_tokens": 1148397,
+    "output_tokens": 175501,
+    "tool_calls": 129,
+    "duration_s": 928.9
+  },
+  "postgres_tables": {
+    "checkpoints": {
+      "rows": 676,
+      "total_bytes": 1253376
+    },
+    "checkpoint_blobs": {
+      "rows": 897,
+      "total_bytes": 12337152
+    },
+    "checkpoint_writes": {
+      "rows": 1861,
+      "total_bytes": 5922816
+    },
+    "checkpoint_migrations": {
+      "rows": 10,
+      "total_bytes": 24576
+    }
+  },
+  "observations": [
+    "A 使用生产阈值（压缩 111,411 tokens、外部化 20,000 tokens），因此没有触发压缩或外部化；模型实际输入峰值仍远低于生产阈值。",
+    "B 使用低阈值，触发原生摘要 7 次、外部化 3 个工具结果，历史归档 71,067 字符；压缩后 Agent 进行了 13 次原文回查。",
+    "D 在子 Agent 结果已提交、受控工具执行中终止；恢复只花 2 次模型调用，未重跑子 Agent，但受控工具重执行 1 次。",
+    "StateBackend 把文件写入 checkpoint；B 的 112 个 checkpoint / 1.45MB blob / 2.0MB write 说明存储放大明显，且没有自动 GC。",
+    "本轮只记录实际数据，不做压力测试，也不与旧版 POR 做 A/B 对照。"
+  ],
+  "limitations": [
+    "D 初始进程被终止，其最后一次在途模型请求的 Usage 未知，不计入总量。",
+    "Token 数来自 provider usage_metadata，未与供应商账单对账。",
+    "不同实验的阈值不同，不能把 B 的 Token 直接当作生产预算。"
+  ]
+}

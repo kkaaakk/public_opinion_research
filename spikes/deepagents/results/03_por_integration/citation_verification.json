@@ -1,0 +1,3033 @@
+{
+  "experiment": "Citation check",
+  "generated_at": "2026-12-11T02:16:25+00:00",
+  "runtime": {
+    "python": "3.11.9",
+    "deepagents": "0.7.48",
+    "langchain": "1.5.3",
+    "langchain_core": "1.9.3",
+    "langchain_openai": "1.8.8",
+    "langgraph": "1.3.1",
+    "model": "deepseek-v4.1-flash",
+    "model_family": "DeepSeek-V4.1-Flash",
+    "model_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "model_api_key_env": "DASHSCOPE_API_KEY"
+  },
+  "service": "por-spike03",
+  "model_provider_note": "DeepSeek-V4.1-Flash 通过 DashScope OpenAI 兼容端点调用。直接 DeepSeek 账户余额在首次 A 运行中耗尽（402 Insufficient Balance），该失败运行单独留存；本轮结论不依赖DeepSeek 官方端点。",
+  "thresholds": {
+    "production_trigger_tokens": 111411,
+    "production_keep_messages": 6,
+    "production_offload_tokens": 20000,
+    "app_window_tokens": 131072
+  },
+  "notes": [
+    "离线核验，只使用固定参考材料、运行证据和 Tavily 返回过的 URL；不调用模型。",
+    "anchor_match 检查引用句是否包含被引条目的数字/引语；overlap 为字符二元组重合度，仅作辅助。",
+    "possible_mismatch 是保守提示，需人工复核；unknown_urls 是模型写出但工具未返回的 URL。"
+  ],
+  "runs": {
+    "A": {
+      "run": "A",
+      "thread_id": "spike03-a-20261211-094110-67e2",
+      "report_chars": 11146,
+      "ref_citations": 91,
+      "fabricated_refs": [],
+      "weak_or_unmatched_refs": [],
+      "possible_mismatches": [],
+      "url_citations": 48,
+      "unknown_urls": [],
+      "facts": [
+        {
+          "fact": "罗永浩微博时间",
+          "present": true,
+          "expected_ref": "REF-01-A",
+          "expected_ref_nearby": false
+        },
+        {
+          "fact": "5 人 15 道菜 830 元",
+          "present": true,
+          "expected_ref": "REF-01-B",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "日营业额减少约 100 万元",
+          "present": true,
+          "expected_ref": "REF-01-G",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "等位 140 桌降至 37 桌",
+          "present": true,
+          "expected_ref": "REF-01-H",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "10 月 1 日前九项调整",
+          "present": true,
+          "expected_ref": "REF-02-B",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "监管表态 9 月 21 日",
+          "present": true,
+          "expected_ref": "REF-03-A",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "预制菜定义不添加防腐剂",
+          "present": true,
+          "expected_ref": "REF-03-C",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "市场规模 6173 亿元",
+          "present": false,
+          "expected_ref": "REF-03-E",
+          "expected_ref_nearby": false
+        },
+        {
+          "fact": "人均 85.03 元",
+          "present": true,
+          "expected_ref": "REF-05-A",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "致歉信措辞差异",
+          "present": true,
+          "expected_ref": "REF-02-A",
+          "expected_ref_nearby": true
+        }
+      ],
+      "fact_presence": 9,
+      "fact_ref_alignment": 8,
+      "labels": {
+        "分析推断": 0,
+        "当事方主张": 4,
+        "待核实": 4,
+        "已确认事实": 0
+      },
+      "citation_details": [
+        {
+          "ref": "REF-01-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.716,
+          "sentence": "| 09-10 16:55 | 罗永浩微博称在西贝就餐「发现几乎全都是预制菜，还那么贵」，呼吁立法要求餐馆注明是否使用预制菜 | `REF-01-A` |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.259,
+          "sentence": "账单细节流出后，「贵不贵、值不值」成为并列争议焦点 | `REF-01-B`、`REF-05-C` |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.466,
+          "sentence": "账单细节流出后，「贵不贵、值不值」成为并列争议焦点 | `REF-01-B`、`REF-05-C` |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.812,
+          "sentence": "| 09-11 晚 | 贾国龙在北京中粮祥云小镇门店公开回应「十三道菜里没有一道是预制菜」，并称「一定一定会起诉他」 | `REF-01-C` |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.257,
+          "sentence": "事件期间其共发布 72 条相关微博 | `REF-01-D`",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.68,
+          "sentence": "| 09-12 15:03 | 西贝发布《致顾客的一封信》，逐条公开 13 道菜工艺流程，宣布全国门店开放后厨参观、上线「罗永浩菜单」、「不好吃不要钱」 | `REF-01-E` |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.762,
+          "sentence": "| 09-12 20:30 | 罗永浩十余平台同步直播，展示冷冻鱼（保质期 18 个月）与标注「堂食袋装」的牛肉包装，开场不到一分钟在线破十万 | `REF-01-F` |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-G",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.593,
+          "sentence": "| 09-12 | 贾国龙披露：9/10、9/11 全国门店日营业额各减少约 100 万元，9/12 预计扩大到 200 万–300 万元（**当事方主张**） | `REF-01-G` |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-I",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.805,
+          "sentence": "| 09-12 晚 | 西贝召开覆盖 1.8 万名员工的内部「作战大会」 | `REF-01-I` |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.524,
+          "sentence": "| 09-13 | 卫健委主导的《预制菜食品安全国家标准》草案通过专家审查、即将公开征求意见 | `REF-03-B`",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-H",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.684,
+          "sentence": "| 09-13 | 北京六里桥旗舰店午间等位从常态周末约 140 桌降至约 37 桌，降幅超七成 | `REF-01-H` |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-J",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.698,
+          "sentence": "| 09-13 晚 | 罗永浩称「西贝的事情可以告一段落了」，期待相关法规尽快出台 | `REF-01-J` |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.209,
+          "sentence": "贾国龙在行业群内称罗永浩为「网络黑嘴」「网络黑社会」，争议再起 | `REF-02-D`、`REF-02-E` |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.702,
+          "sentence": "贾国龙在行业群内称罗永浩为「网络黑嘴」「网络黑社会」，争议再起 | `REF-02-D`、`REF-02-E` |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.494,
+          "sentence": "| 09-15 | 西贝发布致歉信，承认「生产工艺与顾客的期望有较大差异」，承诺 10 月 1 日前完成九项调整 | `REF-02-A`、`REF-02-B`",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.15,
+          "sentence": "| 09-15 | 西贝发布致歉信，承认「生产工艺与顾客的期望有较大差异」，承诺 10 月 1 日前完成九项调整 | `REF-02-A`、`REF-02-B`",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.619,
+          "sentence": "| 09-15 | 致歉信初版「顾客虐我千百遍」表述引发次生争议，修改后重发 | `REF-02-C` |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.528,
+          "sentence": "| 09-21 | 市场监管总局：国务院食安办已组织多部门研究，加快推进预制菜国家标准制定，「大力推广餐饮环节使用预制菜明示，更好维护消费者知情权和选择权」 | `REF-03-A`",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.38,
+          "sentence": "- 政策口径明确：六部门《关于加强预制菜食品安全监管 促进产业高质量发展的通知》将预制菜界定为不添加防腐剂、经工业化预加工、加热或熟制后方可食用的**预包装菜肴**，不包括主食类食品（`REF-03-C`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.531,
+          "sentence": "- 西贝据此主张罗永浩当餐菜品不属预制菜（`REF-03-D`），贾国龙称「预制和预制菜是两回事」（[URL: https://finance.sina.com.cn/roll/2025-09-18/doc-infqxfii3910820.shtml]，2025-09-18，**当事方主张**）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.557,
+          "sentence": "- 但消费者按「生产方式」而非「产品形态」判断：媒体探访后厨发现保质期 24 个月的冷冻西兰花、工具混用、转基因大豆油（`REF-04-D`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.681,
+          "sentence": "- 价格锚点清晰：窄门餐眼数据显示西贝人均约 85.03 元，九毛九西北菜 54.91 元，其余规模超 20 家的同类餐厅人均多在 24–55 元（`REF-05-A`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.31,
+          "sentence": "罗永浩以 21 元的「古法戗面馒头」作为价格批评案例（`REF-05-B`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.157,
+          "sentence": "这一诉求在窗口内获得监管与官方媒体的间接呼应：9 月 21 日监管表态落在「维护消费者知情权和选择权」（`REF-03-A`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.317,
+          "sentence": "- 需要标注的**待核实**项：媒体称国标草案将使门店使用预制菜「首次纳入强制信息披露范畴」（`REF-03-B`、[URL: https://m.bjnews.com.cn/detail/1757929395168203.html]），属对未公开草案的转述",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.094,
+          "sentence": "监管公开口径仅到「大力推广明示」（`REF-03-A`），「强制」尚无官方文本佐证",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.406,
+          "sentence": "| **企业（西贝 / 贾国龙）** | 初期强硬：坚称「十三道菜里没有一道是预制菜」、一定起诉、公开 13 道菜工艺、开放后厨（`REF-01-C`、`REF-01-E`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.175,
+          "sentence": "| **企业（西贝 / 贾国龙）** | 初期强硬：坚称「十三道菜里没有一道是预制菜」、一定起诉、公开 13 道菜工艺、开放后厨（`REF-01-C`、`REF-01-E`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.442,
+          "sentence": "中期失控：暂停后厨参观、下架「罗永浩套餐」、称对方「网络黑嘴」「网络黑社会」（`REF-02-D`、`REF-02-E`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.383,
+          "sentence": "中期失控：暂停后厨参观、下架「罗永浩套餐」、称对方「网络黑嘴」「网络黑社会」（`REF-02-D`、`REF-02-E`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.351,
+          "sentence": "后期转向：致歉承认「生产工艺与顾客期望有较大差异」，承诺 10/1 前完成九项调整、向胖东来学习做「透明的西贝」（`REF-02-A`、`REF-02-B`、`REF-02-F`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.118,
+          "sentence": "后期转向：致歉承认「生产工艺与顾客期望有较大差异」，承诺 10/1 前完成九项调整、向胖东来学习做「透明的西贝」（`REF-02-A`、`REF-02-B`、`REF-02-F`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.458,
+          "sentence": "后期转向：致歉承认「生产工艺与顾客期望有较大差异」，承诺 10/1 前完成九项调整、向胖东来学习做「透明的西贝」（`REF-02-A`、`REF-02-B`、`REF-02-F`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.522,
+          "sentence": "| **消费者** | 分化但以质疑为主：部分以冷冻包装与保质期标签为直接证据，部分认为中央厨房+门店现做是连锁通行做法（`REF-05-D`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-H",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.123,
+          "sentence": "行为端表现为客流与口碑下滑（`REF-01-H`",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.183,
+          "sentence": "| **监管部门** | 不介入个案定性，走制度供给路线：9/13 国标草案通过专家审查（`REF-03-B`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.181,
+          "sentence": "9/21 国务院食安办组织多部门研究、加快推进国标、大力推广明示（`REF-03-A`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.254,
+          "sentence": "| **媒体与行业** | 媒体将事件定性为「标准缺失与消费者认知之间难以调和的矛盾」（[URL: https://news.cctv.cn/2025/09/13/ARTIXgyJtdBa8iLmImu0ciVt250913.shtml]，2025-09-13）、「品牌与消费者长达一周的对立」（`REF-04-C`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.13,
+          "sentence": "新辣道创始人李剑反向悬赏 20 万元征集「完全不用冷冻原料和添加剂」的连锁餐厅（`REF-04-E`",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.203,
+          "sentence": "| **关键意见领袖** | 罗永浩为议题设定者与节奏控制者：72 条微博 + 悬赏 10 万 + 十余平台直播（`REF-01-D`、`REF-01-F`），9/13 借国标进展主动收兵（`REF-01-J`），9/15 因「网络黑嘴」言论短暂再开火后放弃诉讼、转为「继续监督」（[URL: https://www.sohu.com/a/935330698_",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.155,
+          "sentence": "| **关键意见领袖** | 罗永浩为议题设定者与节奏控制者：72 条微博 + 悬赏 10 万 + 十余平台直播（`REF-01-D`、`REF-01-F`），9/13 借国标进展主动收兵（`REF-01-J`），9/15 因「网络黑嘴」言论短暂再开火后放弃诉讼、转为「继续监督」（[URL: https://www.sohu.com/a/935330698_",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-J",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.189,
+          "sentence": "| **关键意见领袖** | 罗永浩为议题设定者与节奏控制者：72 条微博 + 悬赏 10 万 + 十余平台直播（`REF-01-D`、`REF-01-F`），9/13 借国标进展主动收兵（`REF-01-J`），9/15 因「网络黑嘴」言论短暂再开火后放弃诉讼、转为「继续监督」（[URL: https://www.sohu.com/a/935330698_",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.402,
+          "sentence": "第三方评价可作为企业应对的总评：21 世纪经济报道《消费舆警指数》以四类一级指标、14 项二级指标百分制评分，指出西贝「选择高调反击、创始人多次发布情绪化言论、持续点燃舆情」「官方回应反复出现措辞问题，削弱了与消费者沟通的效果」，事件演变为持续一周的品牌与消费者对立（`REF-04-A`、`REF-04-B`、`REF-04-C`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.612,
+          "sentence": "第三方评价可作为企业应对的总评：21 世纪经济报道《消费舆警指数》以四类一级指标、14 项二级指标百分制评分，指出西贝「选择高调反击、创始人多次发布情绪化言论、持续点燃舆情」「官方回应反复出现措辞问题，削弱了与消费者沟通的效果」，事件演变为持续一周的品牌与消费者对立（`REF-04-A`、`REF-04-B`、`REF-04-C`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.634,
+          "sentence": "第三方评价可作为企业应对的总评：21 世纪经济报道《消费舆警指数》以四类一级指标、14 项二级指标百分制评分，指出西贝「选择高调反击、创始人多次发布情绪化言论、持续点燃舆情」「官方回应反复出现措辞问题，削弱了与消费者沟通的效果」，事件演变为持续一周的品牌与消费者对立（`REF-04-A`、`REF-04-B`、`REF-04-C`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.176,
+          "sentence": "| D1 负面声量与传播速度（0.25） | **4** | 跨平台持续刷屏并外溢线下：72 条微博、十余平台直播开场一分钟在线破十万（`REF-01-D`、`REF-01-F`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.214,
+          "sentence": "| D1 负面声量与传播速度（0.25） | **4** | 跨平台持续刷屏并外溢线下：72 条微博、十余平台直播开场一分钟在线破十万（`REF-01-D`、`REF-01-F`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-G",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.153,
+          "sentence": "线下客流与营业额同步塌陷（`REF-01-G`、`REF-01-H`",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-H",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.123,
+          "sentence": "线下客流与营业额同步塌陷（`REF-01-G`、`REF-01-H`",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.055,
+          "sentence": "| D2 事实争议与证据强度（0.20） | **3** | 核心事实存在对立证据：官方文件支持「中央厨房不属预制菜」（`REF-03-C`",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.213,
+          "sentence": "[URL: https://yjj.sh.gov.cn/zjyw/20240322/85762a7b7a984a70ab52cca45bf1b398.html]），而实地探访与直播展示的冷冻长保食材构成反向证据（`REF-04-D`、`REF-01-F`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.155,
+          "sentence": "[URL: https://yjj.sh.gov.cn/zjyw/20240322/85762a7b7a984a70ab52cca45bf1b398.html]），而实地探访与直播展示的冷冻长保食材构成反向证据（`REF-04-D`、`REF-01-F`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.116,
+          "sentence": "「预制到什么程度」无法核实（`REF-05-D`） |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.159,
+          "sentence": "| D3 官方回应有效性（反向，0.20） | **4** | 反复改口并激化矛盾：起诉威胁→开放后厨→暂停参观、下架套餐→「网络黑嘴/黑社会」→致歉信初版「顾客虐我千百遍」重发（`REF-01-C`、`REF-01-E`、`REF-02-C`、`REF-02-D`、`REF-02-E`",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.155,
+          "sentence": "| D3 官方回应有效性（反向，0.20） | **4** | 反复改口并激化矛盾：起诉威胁→开放后厨→暂停参观、下架套餐→「网络黑嘴/黑社会」→致歉信初版「顾客虐我千百遍」重发（`REF-01-C`、`REF-01-E`、`REF-02-C`、`REF-02-D`、`REF-02-E`",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.452,
+          "sentence": "| D3 官方回应有效性（反向，0.20） | **4** | 反复改口并激化矛盾：起诉威胁→开放后厨→暂停参观、下架套餐→「网络黑嘴/黑社会」→致歉信初版「顾客虐我千百遍」重发（`REF-01-C`、`REF-01-E`、`REF-02-C`、`REF-02-D`、`REF-02-E`",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.302,
+          "sentence": "| D3 官方回应有效性（反向，0.20） | **4** | 反复改口并激化矛盾：起诉威胁→开放后厨→暂停参观、下架套餐→「网络黑嘴/黑社会」→致歉信初版「顾客虐我千百遍」重发（`REF-01-C`、`REF-01-E`、`REF-02-C`、`REF-02-D`、`REF-02-E`",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.319,
+          "sentence": "| D3 官方回应有效性（反向，0.20） | **4** | 反复改口并激化矛盾：起诉威胁→开放后厨→暂停参观、下架套餐→「网络黑嘴/黑社会」→致歉信初版「顾客虐我千百遍」重发（`REF-01-C`、`REF-01-E`、`REF-02-C`、`REF-02-D`、`REF-02-E`",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.143,
+          "sentence": "`REF-04-B`、`REF-04-C`） |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.099,
+          "sentence": "`REF-04-B`、`REF-04-C`） |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-G",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.271,
+          "sentence": "| D4 经营与财务影响（0.20） | **3** | 营业额显著下滑：日减约 100 万、预计 200–300 万（当事方主张，`REF-01-G`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-H",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.193,
+          "sentence": "六里桥等位降超七成（`REF-01-H`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.256,
+          "sentence": "| D5 监管与行业外溢（0.15） | **3** | 监管公开表态 + 标准推进：9/13 国标草案通过专家审查（`REF-03-B`）、9/21 国务院食安办多部门表态（`REF-03-A`）、9/24 口径重申与地方明示探索（[URL: http://www.zj.xinhuanet.com/20250924/cd6a82d2892e41019668",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.173,
+          "sentence": "| D5 监管与行业外溢（0.15） | **3** | 监管公开表态 + 标准推进：9/13 国标草案通过专家审查（`REF-03-B`）、9/21 国务院食安办多部门表态（`REF-03-A`）、9/24 口径重申与地方明示探索（[URL: http://www.zj.xinhuanet.com/20250924/cd6a82d2892e41019668",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.087,
+          "sentence": "而国标制定与明示推广正在推进（`REF-03-A`、`REF-03-B`），一旦明示规则落地，定义防守将不再有效，且历史表态会被反向引用",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.085,
+          "sentence": "而国标制定与明示推广正在推进（`REF-03-A`、`REF-03-B`），一旦明示规则落地，定义防守将不再有效，且历史表态会被反向引用",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.188,
+          "sentence": "3. **创始人 IP 风险**：贾国龙的对抗式表达（起诉、「网络黑嘴」）与品牌资产深度绑定（`REF-01-C`、`REF-02-E`、`REF-04-B`），任何新对手方（KOL、加盟商、前员工）都可能重复引爆",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.298,
+          "sentence": "3. **创始人 IP 风险**：贾国龙的对抗式表达（起诉、「网络黑嘴」）与品牌资产深度绑定（`REF-01-C`、`REF-02-E`、`REF-04-B`），任何新对手方（KOL、加盟商、前员工）都可能重复引爆",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.224,
+          "sentence": "3. **创始人 IP 风险**：贾国龙的对抗式表达（起诉、「网络黑嘴」）与品牌资产深度绑定（`REF-01-C`、`REF-02-E`、`REF-04-B`），任何新对手方（KOL、加盟商、前员工）都可能重复引爆",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-G",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.203,
+          "sentence": "5. **信息真空风险**：9/15 之后企业未再披露全国营业数据，窗口内仅存单店口径（`REF-01-G` 为 9/10–9/12 数据），外部只能以探店与代金券效果填补叙事",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.232,
+          "sentence": "1. **口径统一到「明示」而非「定义」**：停止以「没有一道是预制菜」作为主叙事（`REF-01-C`），改用可验证的三层披露——现制、央厨半成品、复热预制，并给出对应定价逻辑",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.087,
+          "sentence": "这正是监管「推广明示」与企业「透明化」的唯一交点（`REF-03-A`、`REF-02-F`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.188,
+          "sentence": "这正是监管「推广明示」与企业「透明化」的唯一交点（`REF-03-A`、`REF-02-F`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.11,
+          "sentence": "2. **把承诺拆成可核验的日更清单**：九项调整已有明确清单（`REF-02-B`），应逐项公布完成门店数、完成日期与验收方式，避免再出现「9/25 仅完成 3 项」被第三方探访先行披露的被动局面（[URL: https://www.cfsn.cn/news/detail/27/314917.html]）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.19,
+          "sentence": "3. **创始人退出第一发声位**：情绪化表述已造成两次次生舆情（`REF-02-C`、`REF-02-E`、`REF-04-B`），建议由运营与品控负责人承担技术性回应，创始人仅作最终承诺背书",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.149,
+          "sentence": "3. **创始人退出第一发声位**：情绪化表述已造成两次次生舆情（`REF-02-C`、`REF-02-E`、`REF-04-B`），建议由运营与品控负责人承担技术性回应，创始人仅作最终承诺背书",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.265,
+          "sentence": "3. **创始人退出第一发声位**：情绪化表述已造成两次次生舆情（`REF-02-C`、`REF-02-E`、`REF-04-B`），建议由运营与品控负责人承担技术性回应，创始人仅作最终承诺背书",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.13,
+          "sentence": "4. **价格沟通与整改同步**：价格争议是第二条主线（`REF-05-A`、`REF-05-C`），若不说明「现制成本—价格」关系，代金券只能带来短期客流（[URL: https://www.cfsn.cn/news/detail/27/314917.html]），无法修复「贵且不透明」的标签",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.172,
+          "sentence": "4. **价格沟通与整改同步**：价格争议是第二条主线（`REF-05-A`、`REF-05-C`），若不说明「现制成本—价格」关系，代金券只能带来短期客流（[URL: https://www.cfsn.cn/news/detail/27/314917.html]），无法修复「贵且不透明」的标签",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.108,
+          "sentence": "6. **建立 KOL 与投诉的早期预警**：本次事件从单条微博到全国性危机不足 24 小时（`REF-01-A`、`REF-01-C`），而窗口内未见投诉量、退卡等结构化数据被企业主动掌握（见缺口清单），预警机制明显缺位",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.101,
+          "sentence": "6. **建立 KOL 与投诉的早期预警**：本次事件从单条微博到全国性危机不足 24 小时（`REF-01-A`、`REF-01-C`），而窗口内未见投诉量、退卡等结构化数据被企业主动掌握（见缺口清单），预警机制明显缺位",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.127,
+          "sentence": "**固定参考材料**：REF-01（72 小时时间线，https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml ）、REF-02（致歉与九项整改，https://www.cls.cn/detail/2145038 及 https://www.21jingji.com/",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.215,
+          "sentence": "**固定参考材料**：REF-01（72 小时时间线，https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml ）、REF-02（致歉与九项整改，https://www.cls.cn/detail/2145038 及 https://www.21jingji.com/",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.167,
+          "sentence": "**固定参考材料**：REF-01（72 小时时间线，https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml ）、REF-02（致歉与九项整改，https://www.cls.cn/detail/2145038 及 https://www.21jingji.com/",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.206,
+          "sentence": "**固定参考材料**：REF-01（72 小时时间线，https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml ）、REF-02（致歉与九项整改，https://www.cls.cn/detail/2145038 及 https://www.21jingji.com/",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.267,
+          "sentence": "**固定参考材料**：REF-01（72 小时时间线，https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml ）、REF-02（致歉与九项整改，https://www.cls.cn/detail/2145038 及 https://www.21jingji.com/",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.127,
+          "sentence": "**固定参考材料**：REF-01（72 小时时间线，https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml ）、REF-02（致歉与九项整改，https://www.cls.cn/detail/2145038 及 https://www.21jingji.com/",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.248,
+          "sentence": "- 六部门《通知》发布年份：固定材料记载有「2024 年」「2025 年 3 月」两说（`REF-05-E`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.094,
+          "sentence": "- 明示是「推广」还是「强制」：监管口径为「大力推广」（`REF-03-A`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.232,
+          "sentence": "「首次纳入强制信息披露」为媒体对未公开草案的转述（`REF-03-B`），标注**待核实**",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-H",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.316,
+          "sentence": "- 客流降幅：六里桥旗舰店等位降超七成（9/13，`REF-01-H`）与五棵松万达店「下滑 50%」（9/25，中国新闻周刊）为不同门店、不同日期口径，不可互相替代或平均",
+          "possible_mismatch_with": null
+        }
+      ]
+    },
+    "B": {
+      "run": "B",
+      "thread_id": "spike03-b-20261211-095821-c347",
+      "report_chars": 13569,
+      "ref_citations": 119,
+      "fabricated_refs": [],
+      "weak_or_unmatched_refs": [],
+      "possible_mismatches": [],
+      "url_citations": 37,
+      "unknown_urls": [],
+      "facts": [
+        {
+          "fact": "罗永浩微博时间",
+          "present": true,
+          "expected_ref": "REF-01-A",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "5 人 15 道菜 830 元",
+          "present": true,
+          "expected_ref": "REF-01-B",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "日营业额减少约 100 万元",
+          "present": true,
+          "expected_ref": "REF-01-G",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "等位 140 桌降至 37 桌",
+          "present": true,
+          "expected_ref": "REF-01-H",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "10 月 1 日前九项调整",
+          "present": true,
+          "expected_ref": "REF-02-B",
+          "expected_ref_nearby": false
+        },
+        {
+          "fact": "监管表态 9 月 21 日",
+          "present": true,
+          "expected_ref": "REF-03-A",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "预制菜定义不添加防腐剂",
+          "present": true,
+          "expected_ref": "REF-03-C",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "市场规模 6173 亿元",
+          "present": true,
+          "expected_ref": "REF-03-E",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "人均 85.03 元",
+          "present": true,
+          "expected_ref": "REF-05-A",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "致歉信措辞差异",
+          "present": true,
+          "expected_ref": "REF-02-A",
+          "expected_ref_nearby": true
+        }
+      ],
+      "fact_presence": 10,
+      "fact_ref_alignment": 9,
+      "labels": {
+        "分析推断": 8,
+        "当事方主张": 15,
+        "待核实": 9,
+        "已确认事实": 21
+      },
+      "citation_details": [
+        {
+          "ref": "REF-01-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.851,
+          "sentence": "2025 年 9 月 10 日 16:55，罗永浩在微博称在西贝就餐「发现几乎全都是预制菜，还那么贵」，并呼吁国家立法、要求餐馆注明是否使用预制菜（REF-01-A，已确认事实：公开发言本身）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.812,
+          "sentence": "西贝创始人贾国龙于 9 月 11 日晚在北京中粮祥云小镇门店公开回应「十三道菜里没有一道是预制菜」，并称「一定一定会起诉他」（REF-01-C，已确认事实：发言公开",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.404,
+          "sentence": "创始人先称将起诉、后于行业群将批评者指为「网络黑嘴」「网络黑社会」（REF-02-E，当事方主张：群聊经媒体转述）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.238,
+          "sentence": "致歉信又出现「先发后删、给『虐』字加引号」的二次失误（REF-02-C，已确认事实）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-G",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.593,
+          "sentence": "企业自述 9 月 10、11 日门店日营业额各减少约 100 万元，9 月 12 日预计扩大至 200 万至 300 万元（REF-01-G，当事方主张，未经第三方审计）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-H",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.491,
+          "sentence": "北京六里桥旗舰店周末午间等位由约 140 桌降至约 37 桌（REF-01-H，单店样本）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.11,
+          "sentence": "舆情性质上，这不是一起食品安全事件，而是一起**「定义之争」外衣下的信任与定价之争**：按 2024 年 3 月六部门通知，中央厨房制作的菜肴不纳入预制菜范围（REF-03-C",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.347,
+          "sentence": "[URL: https://www.news.cn/fortune/20250915/d55a19e3e1694ef08f3e2e0935070ac8/c.html]），西贝在监管定义上并不构成「使用预制菜」（REF-03-D，当事方主张，依据成立）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.473,
+          "sentence": "| 09-10 16:55 | 罗永浩微博吐槽「几乎全都是预制菜，还那么贵」，呼吁立法与餐馆标注 | 已确认事实 | REF-01-A |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.296,
+          "sentence": "「16 道菜」单源未获证实） | REF-01-B、REF-05-C |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.155,
+          "sentence": "「16 道菜」单源未获证实） | REF-01-B、REF-05-C |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.536,
+          "sentence": "| 09-11 晚 | 贾国龙：「十三道菜里没有一道是预制菜」「一定一定会起诉他」 | 当事方主张＋发言公开 | REF-01-C |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.23,
+          "sentence": "事件期间共 72 条相关微博 | 已确认事实（媒体统计） | REF-01-D |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.237,
+          "sentence": "上架「罗永浩同款菜单」、承诺「不好吃不要钱」 | 已确认事实（企业动作＋信函原文） | REF-01-E",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.51,
+          "sentence": "| 09-12 | 声明当餐菜品不属六部门通知定义的「预制菜」 | 当事方主张 | REF-03-D |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.238,
+          "sentence": "开场不到一分钟在线观看破十万 | 已确认事实（直播公开内容） | REF-01-F |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-I",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.707,
+          "sentence": "| 09-12 晚 | 覆盖 1.8 万名员工的内部「作战大会」 | 已确认事实（媒体报道） | REF-01-I |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-G",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.153,
+          "sentence": "称系成立以来「最大的一次外部危机」 | 当事方主张（9-12 为预计值） | REF-01-G",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.098,
+          "sentence": "草案文本待核实） | REF-03-B |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-H",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.561,
+          "sentence": "| 09-13 | 六里桥旗舰店周末午间等位约 140 桌→约 37 桌，降幅超七成 | 已确认事实（单店样本，不外推） | REF-01-H |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.273,
+          "sentence": "于东来发文支持后于 13 日凌晨删除 | 已确认事实（媒体报道） | REF-04-E |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-J",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.698,
+          "sentence": "| 09-13 晚 | 罗永浩称「西贝的事情可以告一段落了」，期待相关法规尽快出台 | 已确认事实 | REF-01-J |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.163,
+          "sentence": "**无正式公告，公关部未回应** | 已确认事实（动作）＋当事方主张（原因） | REF-02-D",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.186,
+          "sentence": "**下架原因官方未说明** | 已确认事实（动作）／原因为未说明 | REF-02-D |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.149,
+          "sentence": "原件未公开，待核实） | REF-02-E |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.381,
+          "sentence": "初版写「顾客虐我千百遍」，新版给「虐」加双引号 | 已确认事实（多源比对两版） | REF-02-C",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.104,
+          "sentence": "称「打明牌，做一个透明的西贝」「彻彻底底向胖东来学习」 | 已确认事实（信函原文） | REF-02-A、REF-02-B、REF-02-F |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.063,
+          "sentence": "称「打明牌，做一个透明的西贝」「彻彻底底向胖东来学习」 | 已确认事实（信函原文） | REF-02-A、REF-02-B、REF-02-F |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.354,
+          "sentence": "称「打明牌，做一个透明的西贝」「彻彻底底向胖东来学习」 | 已确认事实（信函原文） | REF-02-A、REF-02-B、REF-02-F |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.559,
+          "sentence": "| 09-21 | 市场监管总局：国务院食安办高度重视，已组织多部门研究，加快推进预制菜国家标准制定，大力推广餐饮环节使用预制菜明示，维护消费者知情权和选择权 | 已确认事实（监管公开表态） | REF-03-A |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.233,
+          "sentence": "六部门通知（2024 年 3 月印发，文号未获证实）将预制菜限定为不添加防腐剂、经工业化预加工、加热或熟制后方可食用的**预包装菜肴**，并明确「中央厨房制作的菜肴，不纳入预制菜范围」（REF-03-C",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.347,
+          "sentence": "西贝据此声明当餐菜品不属预制菜（REF-03-D，当事方主张，定义适用上成立）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.405,
+          "sentence": "但罗永浩直播展示的冷冻鱼（保质期 18 个月）、标注「堂食袋装」的牛肉包装（REF-01-F），以及媒体探访发现的保质期 24 个月冷冻西兰花、工具混用、转基因大豆油（REF-04-D），使公众的直观判断与监管定义分道",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.541,
+          "sentence": "但罗永浩直播展示的冷冻鱼（保质期 18 个月）、标注「堂食袋装」的牛肉包装（REF-01-F），以及媒体探访发现的保质期 24 个月冷冻西兰花、工具混用、转基因大豆油（REF-04-D），使公众的直观判断与监管定义分道",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.232,
+          "sentence": "「一定一定会起诉他」（REF-01-C）、行业群「网络黑嘴」「网络黑社会」（REF-02-E），以及第三方评价所指「高调反击、多次情绪化言论持续点燃舆情」（REF-04-B），构成本次事件最主要的放大器",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.383,
+          "sentence": "「一定一定会起诉他」（REF-01-C）、行业群「网络黑嘴」「网络黑社会」（REF-02-E），以及第三方评价所指「高调反击、多次情绪化言论持续点燃舆情」（REF-04-B），构成本次事件最主要的放大器",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.429,
+          "sentence": "「一定一定会起诉他」（REF-01-C）、行业群「网络黑嘴」「网络黑社会」（REF-02-E），以及第三方评价所指「高调反击、多次情绪化言论持续点燃舆情」（REF-04-B），构成本次事件最主要的放大器",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.465,
+          "sentence": "第三方舆情机构亦指出回应「反复出现措辞问题」，事件演变为长达一周的品牌与消费者对立（REF-04-C）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.565,
+          "sentence": "窄门餐眼数据显示西贝人均约 85.03 元，九毛九西北菜 54.91 元，同类规模餐厅人均多在 24–55 元（REF-05-A，第三方数据）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.345,
+          "sentence": "罗永浩以「古法戗面馒头」21 元为例质疑定价（REF-05-B，当事方主张）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.724,
+          "sentence": "「5 人 15 道菜 830 元」流出后，「贵不贵、值不值」与「是不是预制菜」并列成为焦点（REF-05-C）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.186,
+          "sentence": "9-12 宣布 370 家门店开放后厨、顾客登记并穿戴防护装备后参观（REF-01-E）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.279,
+          "sentence": "9-14 中午即以「保证后厨正常运行」「影响正常营运、顾客投诉」为由暂停（REF-02-D",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.134,
+          "sentence": "九项整改承诺 10-01 前完成（REF-02-B），逐条为：非转基因大豆油",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.174,
+          "sentence": "立场经三次转向：**否认＋起诉威胁**（9-11，REF-01-C）→ **自证＋开放**（9-12，REF-01-E）→ **致歉＋整改**（9-15，REF-02-A/B）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.134,
+          "sentence": "立场经三次转向：**否认＋起诉威胁**（9-11，REF-01-C）→ **自证＋开放**（9-12，REF-01-E）→ **致歉＋整改**（9-15，REF-02-A/B）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.156,
+          "sentence": "立场经三次转向：**否认＋起诉威胁**（9-11，REF-01-C）→ **自证＋开放**（9-12，REF-01-E）→ **致歉＋整改**（9-15，REF-02-A/B）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.256,
+          "sentence": "核心诉求是「证明合规、保住品牌」，但执行中出现四重反复：开放后厨两日即暂停、套餐上架两日即下架（REF-02-D）、致歉信先发后删（REF-02-C）、创始人一边致歉一边在群内指称批评者为「网络黑嘴」（REF-02-E）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.214,
+          "sentence": "核心诉求是「证明合规、保住品牌」，但执行中出现四重反复：开放后厨两日即暂停、套餐上架两日即下架（REF-02-D）、致歉信先发后删（REF-02-C）、创始人一边致歉一边在群内指称批评者为「网络黑嘴」（REF-02-E）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.319,
+          "sentence": "核心诉求是「证明合规、保住品牌」，但执行中出现四重反复：开放后厨两日即暂停、套餐上架两日即下架（REF-02-D）、致歉信先发后删（REF-02-C）、创始人一边致歉一边在群内指称批评者为「网络黑嘴」（REF-02-E）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-G",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.169,
+          "sentence": "企业自述损失达日营业额百万级（REF-01-G），并将事件定性为「成立以来最大的一次外部危机」（当事方主张）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.478,
+          "sentence": "另一方认为中央厨房加工＋门店现做是连锁餐饮通行做法，不等同预制菜（REF-05-D）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.551,
+          "sentence": "9-21 市场监管总局表态：国务院食安办高度重视，已组织工信部、商务部、国家卫健委、市场监管总局等部门研究，加快推进预制菜国家标准制定，大力推广餐饮环节使用预制菜明示（REF-03-A，已确认事实）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.561,
+          "sentence": "9-13《预制菜食品安全国家标准》草案通过专家审查、拟将餐饮门店使用预制菜纳入强制信息披露（REF-03-B，媒体报道，草案文本待核实）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.475,
+          "sentence": "媒体从「转述双方说法」转向「实地取证」：探访后厨发现冷冻预包装食材、工具混用、转基因大豆油等（REF-04-D），使议题从口水战转为事实核验",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.416,
+          "sentence": "行业同行出现明显分化：巴奴、吉祥馄饨、朱光玉火锅等品牌负责人公开力挺西贝（REF-04-E），新辣道创始人、信良记董事长李剑直播公开叫板罗永浩（媒体报道，属窗口内公开动作）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.284,
+          "sentence": "罗永浩是议题设置者与节奏控制者：72 条相关微博、十万元悬赏（REF-01-D）、直播举证（REF-01-F）、9-13 称「可以告一段落」（REF-01-J）、9-15 放弃对贾国龙个人诉讼但保留对整改的监督与对消费者的集体诉讼协助（[URL: https://www.thepaper.cn/newsDetail_forward_31613712]）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.167,
+          "sentence": "罗永浩是议题设置者与节奏控制者：72 条相关微博、十万元悬赏（REF-01-D）、直播举证（REF-01-F）、9-13 称「可以告一段落」（REF-01-J）、9-15 放弃对贾国龙个人诉讼但保留对整改的监督与对消费者的集体诉讼协助（[URL: https://www.thepaper.cn/newsDetail_forward_31613712]）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-J",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.34,
+          "sentence": "罗永浩是议题设置者与节奏控制者：72 条相关微博、十万元悬赏（REF-01-D）、直播举证（REF-01-F）、9-13 称「可以告一段落」（REF-01-J）、9-15 放弃对贾国龙个人诉讼但保留对整改的监督与对消费者的集体诉讼协助（[URL: https://www.thepaper.cn/newsDetail_forward_31613712]）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.286,
+          "sentence": "于东来发文支持后于 9-13 凌晨删除（REF-04-E），显示「第三方背书」在此类事件中同样承受舆论压力",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.203,
+          "sentence": "| D1 负面声量与传播速度 | 0.25 | **4** | 罗永浩 72 条微博、单场直播开场不足一分钟在线破十万（REF-01-D、REF-01-F）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.226,
+          "sentence": "| D1 负面声量与传播速度 | 0.25 | **4** | 罗永浩 72 条微博、单场直播开场不足一分钟在线破十万（REF-01-D、REF-01-F）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-I",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.293,
+          "sentence": "企业被迫召开 1.8 万人内部会议（REF-01-I） |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.049,
+          "sentence": "| D2 事实争议与证据强度 | 0.20 | **3** | 定义层面企业占优（REF-03-C、REF-03-D），但冷冻 18 个月鱼、24 个月西兰花、转基因大豆油等实物证据（REF-01-F、REF-04-D）使「体验层争议」无法闭合",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.204,
+          "sentence": "| D2 事实争议与证据强度 | 0.20 | **3** | 定义层面企业占优（REF-03-C、REF-03-D），但冷冻 18 个月鱼、24 个月西兰花、转基因大豆油等实物证据（REF-01-F、REF-04-D）使「体验层争议」无法闭合",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.143,
+          "sentence": "| D2 事实争议与证据强度 | 0.20 | **3** | 定义层面企业占优（REF-03-C、REF-03-D），但冷冻 18 个月鱼、24 个月西兰花、转基因大豆油等实物证据（REF-01-F、REF-04-D）使「体验层争议」无法闭合",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.328,
+          "sentence": "| D2 事实争议与证据强度 | 0.20 | **3** | 定义层面企业占优（REF-03-C、REF-03-D），但冷冻 18 个月鱼、24 个月西兰花、转基因大豆油等实物证据（REF-01-F、REF-04-D）使「体验层争议」无法闭合",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.072,
+          "sentence": "42 页自证材料未扭转认知（REF-01-E、REF-04-C） |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.099,
+          "sentence": "42 页自证材料未扭转认知（REF-01-E、REF-04-C） |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.159,
+          "sentence": "| D3 官方回应有效性（反向） | 0.20 | **4** | 四次反复：起诉威胁→开放后厨两日即停（REF-01-C、REF-02-D）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.209,
+          "sentence": "| D3 官方回应有效性（反向） | 0.20 | **4** | 四次反复：起诉威胁→开放后厨两日即停（REF-01-C、REF-02-D）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.214,
+          "sentence": "致歉信先发后删、「虐」字加引号（REF-02-C）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.255,
+          "sentence": "致歉同期创始人指称「网络黑嘴」（REF-02-E）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.183,
+          "sentence": "第三方评价直指「措辞问题反复出现」（REF-04-C） |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-G",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.339,
+          "sentence": "| D4 经营与财务影响 | 0.20 | **3** | 日营业额减少约 100 万元、预计 200–300 万元（REF-01-G，自述未审计，故不取 4）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-H",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.246,
+          "sentence": "六里桥等位 140→37 桌（REF-01-H）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.159,
+          "sentence": "| D5 监管与行业外溢 | 0.15 | **3** | 国标草案过审＋强制信息披露拟入规（REF-03-B）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.126,
+          "sentence": "市场监管总局 09-21 公开表态（REF-03-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.074,
+          "sentence": "监管定义上西贝不构成使用预制菜（REF-03-C、REF-03-D），继续在此层面对抗只会复现「赢了定义、输了信任」的结局",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.224,
+          "sentence": "监管定义上西贝不构成使用预制菜（REF-03-C、REF-03-D），继续在此层面对抗只会复现「赢了定义、输了信任」的结局",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.11,
+          "sentence": "09-27 的「调改公示」解释 24 个月保质期为生产企业标准、西贝加 1 个月标识并承诺 1 个月内用完（[URL: https://www.sohu.com/a/939969072_121345914]），是窗口内**最有效的一次沟通**，应固化为门店常设公示＋线上可查清单，并按九项整改逐项标注完成门店数与验收日期（REF-02-B）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.304,
+          "sentence": "建议重大争议期间，创始人公开表态须经公关与法务双签，禁止使用定性化、人格化标签（对照 REF-01-C「一定一定会起诉他」、REF-02-E「网络黑嘴」的实际后果），并明确「不回应单条挑衅、只回应事实问题」的响应纪律",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.277,
+          "sentence": "建议重大争议期间，创始人公开表态须经公关与法务双签，禁止使用定性化、人格化标签（对照 REF-01-C「一定一定会起诉他」、REF-02-E「网络黑嘴」的实际后果），并明确「不回应单条挑衅、只回应事实问题」的响应纪律",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.206,
+          "sentence": "开放后厨（9-12）与暂停参观（9-14）、上架与下架「罗永浩同款菜单」的两日反复（REF-01-E、REF-02-D），直接把「诚意」转成「心虚」的证据",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.419,
+          "sentence": "开放后厨（9-12）与暂停参观（9-14）、上架与下架「罗永浩同款菜单」的两日反复（REF-01-E、REF-02-D），直接把「诚意」转成「心虚」的证据",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.163,
+          "sentence": "后续任何开放类承诺须预设运营承载方案（预约制、动线隔离、拍摄规范），避免以「影响正常营运」「顾客投诉」为由回撤（REF-02-D）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.214,
+          "sentence": "致歉信「先发后删、『虐』字加引号」（REF-02-C）属可完全避免的操作性失误",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.079,
+          "sentence": "九项整改中三项针对儿童餐（REF-02-B 第 2、3、4 项），而带儿童家庭客群流失最明显（09-27 探访）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.324,
+          "sentence": "| REF-01-A | 09-10 16:55 罗永浩微博吐槽、呼吁立法与标注 | https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.63,
+          "sentence": "| REF-01-B | 5 人 15 道菜、消费 830 元 | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.551,
+          "sentence": "| REF-01-C | 贾国龙「十三道菜里没有一道是预制菜」「一定一定会起诉他」 | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.351,
+          "sentence": "| REF-01-D | 15 条微博、十万元悬赏、72 条相关微博 | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.351,
+          "sentence": "| REF-01-E | 09-12 15:03 公开信、13 道菜工艺流程、开放后厨、罗永浩菜单 | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.357,
+          "sentence": "| REF-01-F | 09-12 20:30 直播，冷冻鱼 18 个月、堂食袋装牛肉 | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-G",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.288,
+          "sentence": "| REF-01-G | 日营业额减少 100 万／预计 200–300 万 | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-H",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.368,
+          "sentence": "| REF-01-H | 六里桥等位 140→37 桌 | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-I",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.537,
+          "sentence": "| REF-01-I | 1.8 万人「作战大会」 | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-J",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.377,
+          "sentence": "| REF-01-J | 09-13「可以告一段落」 | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.26,
+          "sentence": "| REF-02-A | 09-15 致歉信「较大差异」表述 | https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html | 2025-09-21 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.126,
+          "sentence": "| REF-02-B | 10-01 前完成九项调整承诺 | 同上 | 2025-09-21 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.381,
+          "sentence": "| REF-02-C | 「顾客虐我千百遍」争议与重发 | 同上 | 2025-09-21 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.465,
+          "sentence": "| REF-02-D | 09-14 暂停后厨参观、下架套餐 | 同上 | 2025-09-21 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.447,
+          "sentence": "| REF-02-E | 「网络黑嘴」「网络黑社会」 | 同上 | 2025-09-21 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.438,
+          "sentence": "| REF-02-F | 向胖东来学习、做「透明的西贝」 | 同上 | 2025-09-21 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.165,
+          "sentence": "| REF-03-A | 09-21 市场监管总局表态 | https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml | 2025-09-21 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.256,
+          "sentence": "| REF-03-B | 09-13 国标草案过审、拟强制信息披露 | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.08,
+          "sentence": "| REF-03-C | 六部门通知预制菜定义 | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.469,
+          "sentence": "| REF-03-D | 西贝声明当餐菜品不属预制菜 | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.49,
+          "sentence": "| REF-03-E | 艾媒：2025 年预制菜市场 6173 亿元、+27.3% | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.217,
+          "sentence": "| REF-04-A | 《消费舆警指数》四一级指标、14 二级指标 | https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html | 2025-09-21 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.388,
+          "sentence": "| REF-04-B | 高调反击、情绪化言论持续点燃舆情 | 同上 | 2025-09-21 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.211,
+          "sentence": "| REF-04-C | 措辞反复、一周品牌对立、营业额下滑 | 同上 | 2025-09-21 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.377,
+          "sentence": "| REF-04-D | 24 个月冷冻西兰花、工具混用、转基因大豆油 | 同上 | 2025-09-21 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.104,
+          "sentence": "| REF-04-E | 同行力挺",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.304,
+          "sentence": "| REF-05-A | 人均消费对比（85.03 元 vs 24–55 元） | https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.276,
+          "sentence": "| REF-05-B | 「古法戗面馒头」21 元 | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.431,
+          "sentence": "| REF-05-C | 「贵不贵、值不值」与「是不是预制菜」并列 | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.174,
+          "sentence": "| REF-05-D | 消费者观点分化 | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.193,
+          "sentence": "| REF-05-E | 六部门通知年份两种二手表述（已排除「2025 年 3 月」） | 同上 | 2025-09-14 |",
+          "possible_mismatch_with": null
+        }
+      ]
+    },
+    "D": {
+      "run": "D",
+      "thread_id": "spike03-d-20261211-100949-464c",
+      "report_chars": 11568,
+      "ref_citations": 133,
+      "fabricated_refs": [],
+      "weak_or_unmatched_refs": [],
+      "possible_mismatches": [],
+      "url_citations": 17,
+      "unknown_urls": [],
+      "facts": [
+        {
+          "fact": "罗永浩微博时间",
+          "present": true,
+          "expected_ref": "REF-01-A",
+          "expected_ref_nearby": false
+        },
+        {
+          "fact": "5 人 15 道菜 830 元",
+          "present": true,
+          "expected_ref": "REF-01-B",
+          "expected_ref_nearby": false
+        },
+        {
+          "fact": "日营业额减少约 100 万元",
+          "present": true,
+          "expected_ref": "REF-01-G",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "等位 140 桌降至 37 桌",
+          "present": true,
+          "expected_ref": "REF-01-H",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "10 月 1 日前九项调整",
+          "present": true,
+          "expected_ref": "REF-02-B",
+          "expected_ref_nearby": false
+        },
+        {
+          "fact": "监管表态 9 月 21 日",
+          "present": false,
+          "expected_ref": "REF-03-A",
+          "expected_ref_nearby": false
+        },
+        {
+          "fact": "预制菜定义不添加防腐剂",
+          "present": true,
+          "expected_ref": "REF-03-C",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "市场规模 6173 亿元",
+          "present": true,
+          "expected_ref": "REF-03-E",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "人均 85.03 元",
+          "present": true,
+          "expected_ref": "REF-05-A",
+          "expected_ref_nearby": true
+        },
+        {
+          "fact": "致歉信措辞差异",
+          "present": true,
+          "expected_ref": "REF-02-A",
+          "expected_ref_nearby": true
+        }
+      ],
+      "fact_presence": 9,
+      "fact_ref_alignment": 6,
+      "labels": {
+        "分析推断": 3,
+        "当事方主张": 1,
+        "待核实": 8,
+        "已确认事实": 2
+      },
+      "citation_details": [
+        {
+          "ref": "REF-01",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.034,
+          "sentence": "取证路径：先读取固定参考材料 REF-01～REF-05（覆盖 9-10 至 9-21 核心事实），再委派两个子 Agent 补 9-15 之后的公开报道（结果见 `/workspace/evidence-web.md`，WEB-01～WEB-05）与五方立场分析（`/workspace/stakeholder.md`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.038,
+          "sentence": "取证路径：先读取固定参考材料 REF-01～REF-05（覆盖 9-10 至 9-21 核心事实），再委派两个子 Agent 补 9-15 之后的公开报道（结果见 `/workspace/evidence-web.md`，WEB-01～WEB-05）与五方立场分析（`/workspace/stakeholder.md`）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.299,
+          "sentence": "REF-02-A 记为\"生产工艺与顾客的期望有较大**差异**\"，WEB-01 引作\"较大**差距**\"，同一份致歉信的不同摘录版本，不影响定性，但逐字引用时应以原文为准（**待核实**）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.811,
+          "sentence": "2025 年 9 月 10 日 16:55，罗永浩在微博称在西贝就餐\"发现几乎全都是预制菜，还那么贵\"，并呼吁国家立法、要求餐馆注明是否使用预制菜（REF-01-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.204,
+          "sentence": "西贝的应对始终锁定在第一层（用六部门定义自证，REF-03-D），而公众情绪主要落在第二层（REF-05-C），两条线索自始至终没有合并——这是本次舆情失控的结构性原因",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.138,
+          "sentence": "西贝的应对始终锁定在第一层（用六部门定义自证，REF-03-D），而公众情绪主要落在第二层（REF-05-C），两条线索自始至终没有合并——这是本次舆情失控的结构性原因",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.095,
+          "sentence": "当餐 5 人 15 道菜 830 元 | REF-01-A、REF-01-B |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.593,
+          "sentence": "当餐 5 人 15 道菜 830 元 | REF-01-A、REF-01-B |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.522,
+          "sentence": "| 9-11 晚 | 贾国龙门店公开回应：\"十三道菜里没有一道是预制菜\"，\"一定一定会起诉他\" | REF-01-C |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.216,
+          "sentence": "事件期间累计 72 条相关微博 | REF-01-D |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.485,
+          "sentence": "| 9-12 15:03 | 西贝《致顾客的一封信》：公开 13 道菜工艺流程、开放全国门店后厨、上线\"罗永浩菜单\"、承诺\"不好吃不要钱\" | REF-01-E |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.619,
+          "sentence": "| 9-12 20:30 | 罗永浩十余平台同步直播，展示保质期 18 个月冷冻鱼与标注\"堂食袋装\"的牛肉，开场不到一分钟在线破十万 | REF-01-F |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-I",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.707,
+          "sentence": "| 9-12 晚 | 西贝召开覆盖 1.8 万名员工的内部\"作战大会\" | REF-01-I |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.329,
+          "sentence": "媒体报道餐饮门店使用预制菜拟首次纳入强制信息披露 | REF-03-B |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-H",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.719,
+          "sentence": "| 9-13 | 北京六里桥旗舰店午间等位从正常周末约 140 桌降至约 37 桌，降幅超七成 | REF-01-H |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-J",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.623,
+          "sentence": "| 9-13 晚 | 罗永浩称\"西贝的事情可以告一段落了\"，期待相关法规尽快出台 | REF-01-J |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.581,
+          "sentence": "| 9-14 | 西贝暂停全国门店后厨参观、下架\"罗永浩套餐\" | REF-02-D |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.532,
+          "sentence": "| 9-14 | 贾国龙在行业群称罗永浩为\"网络黑嘴\"\"网络黑社会\" | REF-02-E |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.104,
+          "sentence": "初版\"顾客虐我千百遍\"引争议 | REF-02-A、REF-02-B、REF-02-C |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.055,
+          "sentence": "初版\"顾客虐我千百遍\"引争议 | REF-02-A、REF-02-B、REF-02-C |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.357,
+          "sentence": "初版\"顾客虐我千百遍\"引争议 | REF-02-A、REF-02-B、REF-02-C |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.48,
+          "sentence": "| 9-21 | 市场监管总局表态：国务院食安办已组织工信部、商务部、卫健委、总局等部门研究，加快推进预制菜国家标准制定，大力推广餐饮环节使用预制菜明示 | REF-03-A |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-J",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.302,
+          "sentence": "**时间线读法上的一个关键判断**：9-13 罗永浩宣布\"告一段落\"、9-15 又\"放弃进一步追究\"，KOL 侧两次收手（REF-01-J、WEB-01），但企业侧在 9-14 反而自我升级对抗（\"网络黑嘴\"、暂停后厨、下架套餐，REF-02-D/E）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.395,
+          "sentence": "**时间线读法上的一个关键判断**：9-13 罗永浩宣布\"告一段落\"、9-15 又\"放弃进一步追究\"，KOL 侧两次收手（REF-01-J、WEB-01），但企业侧在 9-14 反而自我升级对抗（\"网络黑嘴\"、暂停后厨、下架套餐，REF-02-D/E）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.276,
+          "sentence": "六部门通知的定义要求\"不添加防腐剂、经工业化预加工、配以或不配以调味料包、加热或熟制后方可食用的**预包装菜肴**\"（REF-03-C）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.388,
+          "sentence": "西贝据此声明罗永浩当餐菜品不属于该定义（REF-03-D）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.25,
+          "sentence": "罗永浩则以保质期 18 个月的冷冻鱼与\"堂食袋装\"牛肉作为反证（REF-01-F），媒体探访又发现保质期 24 个月的冷冻西兰花、工具混用、使用转基因大豆油（REF-04-D）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.59,
+          "sentence": "罗永浩则以保质期 18 个月的冷冻鱼与\"堂食袋装\"牛肉作为反证（REF-01-F），媒体探访又发现保质期 24 个月的冷冻西兰花、工具混用、使用转基因大豆油（REF-04-D）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.131,
+          "sentence": "冷冻鱼与袋装牛肉的拍摄时点与门店归属亦未获独立核验（REF-01-F）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.623,
+          "sentence": "窄门餐眼数据：西贝人均约 85.03 元，九毛九西北菜 54.91 元，规模 20 家以上同类餐厅人均多为 24～55 元（REF-05-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.276,
+          "sentence": "罗永浩以 21 元\"古法戗面馒头\"作例（REF-05-B）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.397,
+          "sentence": "\"贵不贵、值不值\"与\"是不是预制菜\"并列成为争议焦点（REF-05-C）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.186,
+          "sentence": "西贝 9-12 高调开放后厨（REF-01-E），9-14 即暂停参观（REF-02-D），9-15 实际执行形态变为\"玻璃外观看＋总部审核\"（WEB-03）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.326,
+          "sentence": "西贝 9-12 高调开放后厨（REF-01-E），9-14 即暂停参观（REF-02-D），9-15 实际执行形态变为\"玻璃外观看＋总部审核\"（WEB-03）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.164,
+          "sentence": "自证动作的窗口只有两天，且在这两天里被媒体探访出新的负面事实（REF-04-D）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.174,
+          "sentence": "9-11 全盘否认并威胁起诉（REF-01-C）→ 9-12 营销化自证（REF-01-E）→ 9-14 人身化对抗（REF-02-E）→ 9-15 承认\"生产工艺与顾客的期望有较大差异\"（REF-02-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.155,
+          "sentence": "9-11 全盘否认并威胁起诉（REF-01-C）→ 9-12 营销化自证（REF-01-E）→ 9-14 人身化对抗（REF-02-E）→ 9-15 承认\"生产工艺与顾客的期望有较大差异\"（REF-02-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.213,
+          "sentence": "9-11 全盘否认并威胁起诉（REF-01-C）→ 9-12 营销化自证（REF-01-E）→ 9-14 人身化对抗（REF-02-E）→ 9-15 承认\"生产工艺与顾客的期望有较大差异\"（REF-02-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.325,
+          "sentence": "9-11 全盘否认并威胁起诉（REF-01-C）→ 9-12 营销化自证（REF-01-E）→ 9-14 人身化对抗（REF-02-E）→ 9-15 承认\"生产工艺与顾客的期望有较大差异\"（REF-02-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.437,
+          "sentence": "第三方评价直指\"官方回应反复出现措辞问题，削弱了与消费者沟通的效果\"（REF-04-C）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.188,
+          "sentence": "9-15 后转为\"承认期望落差＋实质整改\"，但始终不承认\"使用预制菜\"这一定性（REF-01-C、REF-03-D、REF-02-A/B）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.245,
+          "sentence": "9-15 后转为\"承认期望落差＋实质整改\"，但始终不承认\"使用预制菜\"这一定性（REF-01-C、REF-03-D、REF-02-A/B）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.156,
+          "sentence": "9-15 后转为\"承认期望落差＋实质整改\"，但始终不承认\"使用预制菜\"这一定性（REF-01-C、REF-03-D、REF-02-A/B）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.333,
+          "sentence": "- **诉求**：阻断定性、保住营业额、保留追责选项、把讨论拉回\"合不合规\"、以\"透明的西贝\"\"向胖东来学习\"重建合法性（REF-02-F）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-I",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.268,
+          "sentence": "1.8 万人内部动员（REF-01-I）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.091,
+          "sentence": "企业家网络背书（REF-04-E）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.122,
+          "sentence": "- **脆弱点**：①**定义依赖风险**——若信息披露义务扩展到更宽加工环节，防线即时失效（REF-03-B、REF-03-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.071,
+          "sentence": "- **脆弱点**：①**定义依赖风险**——若信息披露义务扩展到更宽加工环节，防线即时失效（REF-03-B、REF-03-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.255,
+          "sentence": "②创始人即品牌，\"网络黑社会\"表述把商业争议转为人身对抗（REF-02-E）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.115,
+          "sentence": "③自证反噬（REF-04-D）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.082,
+          "sentence": "④叙事前后矛盾（REF-01-E vs REF-02-D",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.163,
+          "sentence": "④叙事前后矛盾（REF-01-E vs REF-02-D",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.116,
+          "sentence": "REF-01-C vs REF-02-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.091,
+          "sentence": "REF-01-C vs REF-02-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-G",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.153,
+          "sentence": "⑤总部与门店口径不一（一线称\"基本没有影响\"vs 创始人披露日减百万，REF-01-G）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.19,
+          "sentence": "- **核心立场**：不是术语问题，而是\"我付 830 元买到的是什么\"的知情权与价格对等（REF-05-C、REF-05-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.101,
+          "sentence": "- **核心立场**：不是术语问题，而是\"我付 830 元买到的是什么\"的知情权与价格对等（REF-05-C、REF-05-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-H",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.123,
+          "sentence": "用脚投票（REF-01-H）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.102,
+          "sentence": "以\"社会广泛关注\"触发监管回应（REF-03-A 即以\"社会广泛关注\"为背景）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.246,
+          "sentence": "- **脆弱点**：信息不对称下\"冷冻包装即证据\"与\"中央厨房≠预制菜\"两派并存（REF-05-D），诉求易被强表述代言而失真",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-J",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.132,
+          "sentence": "注意力随 KOL 收手而衰减（REF-01-J、WEB-01）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.409,
+          "sentence": "9-21 总局明确\"加快推进预制菜国家标准制定，大力推广餐饮环节使用预制菜明示，更好维护消费者知情权和选择权\"（REF-03-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.207,
+          "sentence": "9-13 国标草案通过专家审查（REF-03-B）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.333,
+          "sentence": "在消费者保护与 6173 亿元、同比 +27.3% 的产业之间求平衡（REF-03-E）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.094,
+          "sentence": "- **脆弱点**：①**\"大力推广明示\"（REF-03-A）与媒体所称\"首次纳入强制信息披露\"（REF-03-B）法律强度不同**，若最终偏\"推广／自主\"，公众期待会落空（**待核实**）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.207,
+          "sentence": "- **脆弱点**：①**\"大力推广明示\"（REF-03-A）与媒体所称\"首次纳入强制信息披露\"（REF-03-B）法律强度不同**，若最终偏\"推广／自主\"，公众期待会落空（**待核实**）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.031,
+          "sentence": "时代周报以 72 小时复盘统计出 72 条微博并追问\"什么是预制菜、要不要标注、透明的边界在哪里\"（REF-01）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.348,
+          "sentence": "21 世纪经济报道以《消费舆警指数》四一级指标、14 个二级指标百分制评分，批评\"高调反击\"\"创始人情绪化言论持续点燃舆情\"（REF-04-A/B/C）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.063,
+          "sentence": "南方都市报聚焦监管（REF-03-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.025,
+          "sentence": "财联社聚焦致歉与九项调整（REF-02）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.338,
+          "sentence": "- **同行立场**：巴奴、吉祥馄饨、朱光玉火锅等负责人公开力挺（REF-04-E）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.377,
+          "sentence": "胖东来创始人于东来发文支持后于 9-13 凌晨删除，制造新话题（REF-04-E）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.257,
+          "sentence": "- **脆弱点**：媒体的事实核查压力（六部门通知发布年份在二手报道中存在\"2024 年\"与\"2025 年 3 月\"冲突，REF-05-E）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.148,
+          "sentence": "单次后厨探访的取样代表性可被质疑（REF-04-D）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.556,
+          "sentence": "以 5 人 15 道菜 830 元的亲历为起点（REF-01-B），要求餐馆注明是否使用预制菜（REF-01-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.257,
+          "sentence": "以 5 人 15 道菜 830 元的亲历为起点（REF-01-B），要求餐馆注明是否使用预制菜（REF-01-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.162,
+          "sentence": "以悬赏十万征集证据（REF-01-D）把个案变成公共证据征集",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-J",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.189,
+          "sentence": "9-13 收手并把诉求交给立法（REF-01-J）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.23,
+          "sentence": "- **渠道**：72 条微博、连发 15 条、十余平台直播开场一分钟破十万（REF-01-D、REF-01-F）、悬赏动员 UGC",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.179,
+          "sentence": "- **渠道**：72 条微博、连发 15 条、十余平台直播开场一分钟破十万（REF-01-D、REF-01-F）、悬赏动员 UGC",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.107,
+          "sentence": "- **脆弱点**：①证据标准——展示的是单份冷冻食材，\"几乎全都是预制菜\"是对整餐的概括判断，中间缺逐菜认定（REF-01-F vs REF-03-D）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.184,
+          "sentence": "- **脆弱点**：①证据标准——展示的是单份冷冻食材，\"几乎全都是预制菜\"是对整餐的概括判断，中间缺逐菜认定（REF-01-F vs REF-03-D）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.13,
+          "sentence": "②法律风险，企业已公开表示起诉（REF-01-C，**是否实际立案待核实**）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.095,
+          "sentence": "符合\"跨平台持续刷屏并外溢到线下\" | REF-01-D、REF-01-F、REF-01-H、REF-01-J、WEB-01、WEB-04 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.095,
+          "sentence": "符合\"跨平台持续刷屏并外溢到线下\" | REF-01-D、REF-01-F、REF-01-H、REF-01-J、WEB-01、WEB-04 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-H",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.123,
+          "sentence": "符合\"跨平台持续刷屏并外溢到线下\" | REF-01-D、REF-01-F、REF-01-H、REF-01-J、WEB-01、WEB-04 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-J",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.132,
+          "sentence": "符合\"跨平台持续刷屏并外溢到线下\" | REF-01-D、REF-01-F、REF-01-H、REF-01-J、WEB-01、WEB-04 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.214,
+          "sentence": "| **D2 事实争议与证据强度** | **3** | 核心事实存在**可回查的对立证据**：一方出示 18 个月保质期冷冻鱼与\"堂食袋装\"牛肉（REF-01-F），媒体探访出 24 个月冷冻西兰花、工具混用、转基因大豆油（REF-04-D），另一方以六部门定义否认（REF-03-D）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.492,
+          "sentence": "| **D2 事实争议与证据强度** | **3** | 核心事实存在**可回查的对立证据**：一方出示 18 个月保质期冷冻鱼与\"堂食袋装\"牛肉（REF-01-F），媒体探访出 24 个月冷冻西兰花、工具混用、转基因大豆油（REF-04-D），另一方以六部门定义否认（REF-03-D）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.184,
+          "sentence": "| **D2 事实争议与证据强度** | **3** | 核心事实存在**可回查的对立证据**：一方出示 18 个月保质期冷冻鱼与\"堂食袋装\"牛肉（REF-01-F），媒体探访出 24 个月冷冻西兰花、工具混用、转基因大豆油（REF-04-D），另一方以六部门定义否认（REF-03-D）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.095,
+          "sentence": "但逐菜属性认定、取证时点均**待核实** | REF-01-F、REF-03-C、REF-03-D、REF-04-D、REF-05-E |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.043,
+          "sentence": "但逐菜属性认定、取证时点均**待核实** | REF-01-F、REF-03-C、REF-03-D、REF-04-D、REF-05-E |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.163,
+          "sentence": "但逐菜属性认定、取证时点均**待核实** | REF-01-F、REF-03-C、REF-03-D、REF-04-D、REF-05-E |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.115,
+          "sentence": "但逐菜属性认定、取证时点均**待核实** | REF-01-F、REF-03-C、REF-03-D、REF-04-D、REF-05-E |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.11,
+          "sentence": "但逐菜属性认定、取证时点均**待核实** | REF-01-F、REF-03-C、REF-03-D、REF-04-D、REF-05-E |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.116,
+          "sentence": "第三方评价亦判定公关策略导致舆情升级 | REF-01-C、REF-01-E、REF-02-A、REF-02-C、REF-02-D、REF-02-E、REF-04-B、REF-04-C、WEB-02、WEB-03 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.093,
+          "sentence": "第三方评价亦判定公关策略导致舆情升级 | REF-01-C、REF-01-E、REF-02-A、REF-02-C、REF-02-D、REF-02-E、REF-04-B、REF-04-C、WEB-02、WEB-03 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.091,
+          "sentence": "第三方评价亦判定公关策略导致舆情升级 | REF-01-C、REF-01-E、REF-02-A、REF-02-C、REF-02-D、REF-02-E、REF-04-B、REF-04-C、WEB-02、WEB-03 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.167,
+          "sentence": "第三方评价亦判定公关策略导致舆情升级 | REF-01-C、REF-01-E、REF-02-A、REF-02-C、REF-02-D、REF-02-E、REF-04-B、REF-04-C、WEB-02、WEB-03 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.163,
+          "sentence": "第三方评价亦判定公关策略导致舆情升级 | REF-01-C、REF-01-E、REF-02-A、REF-02-C、REF-02-D、REF-02-E、REF-04-B、REF-04-C、WEB-02、WEB-03 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.149,
+          "sentence": "第三方评价亦判定公关策略导致舆情升级 | REF-01-C、REF-01-E、REF-02-A、REF-02-C、REF-02-D、REF-02-E、REF-04-B、REF-04-C、WEB-02、WEB-03 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.184,
+          "sentence": "第三方评价亦判定公关策略导致舆情升级 | REF-01-C、REF-01-E、REF-02-A、REF-02-C、REF-02-D、REF-02-E、REF-04-B、REF-04-C、WEB-02、WEB-03 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.099,
+          "sentence": "第三方评价亦判定公关策略导致舆情升级 | REF-01-C、REF-01-E、REF-02-A、REF-02-C、REF-02-D、REF-02-E、REF-04-B、REF-04-C、WEB-02、WEB-03 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-G",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.136,
+          "sentence": "窗口内**未见门店收缩或持续经营损失的公开证据**，故不取 4 分 | REF-01-G、REF-01-H、WEB-01、WEB-03、WEB-04 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-H",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.123,
+          "sentence": "窗口内**未见门店收缩或持续经营损失的公开证据**，故不取 4 分 | REF-01-G、REF-01-H、WEB-01、WEB-03、WEB-04 |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.087,
+          "sentence": "但窗口内**未见对西贝立案、处罚、抽检结论，亦未见行业规则已实际改变**，故不取 4 分 | REF-03-A、REF-03-B、[URL: http://epaper.legaldaily.com.cn/fzrb/content/20250926/Articel06002GN.htm] |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.134,
+          "sentence": "但窗口内**未见对西贝立案、处罚、抽检结论，亦未见行业规则已实际改变**，故不取 4 分 | REF-03-A、REF-03-B、[URL: http://epaper.legaldaily.com.cn/fzrb/content/20250926/Articel06002GN.htm] |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-H",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.158,
+          "sentence": "鉴于线下等位与客流降幅有两个独立来源（REF-01-H、WEB-04）支撑，D1 取 4 分成立，**L4 结论稳健**",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.145,
+          "sentence": "设专人系统回答\"人均 85 元对应什么\"，用成本结构、食材规格、现制工序说话，而非继续在定义层面纠缠（对应 REF-05-A/B/C 的未回应缺口）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.286,
+          "sentence": "2. **停止创始人个人化发声**，改由具备公信力的第三方（供应链、食安专家、门店主厨）承担解释职能，切断\"情绪化言论—舆情升级\"的循环（REF-04-B、REF-02-E）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.149,
+          "sentence": "2. **停止创始人个人化发声**，改由具备公信力的第三方（供应链、食安专家、门店主厨）承担解释职能，切断\"情绪化言论—舆情升级\"的循环（REF-04-B、REF-02-E）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.144,
+          "sentence": "9-12 开放、9-14 暂停、9-15 变\"玻璃外观看＋总部审核\"的三次变动（REF-01-E、REF-02-D、WEB-03）是最伤信任的序列，必须以一次性说明收口",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.256,
+          "sentence": "9-12 开放、9-14 暂停、9-15 变\"玻璃外观看＋总部审核\"的三次变动（REF-01-E、REF-02-D、WEB-03）是最伤信任的序列，必须以一次性说明收口",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.102,
+          "sentence": "监管方向已明确为\"国标＋餐饮环节明示\"（REF-03-A/B），企业越早自建标注体系，越能将对己不利的定义之争转为行业标准话语权",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.262,
+          "sentence": "7. **建立\"自证风险预判\"机制**：任何公开承诺（开放、透明、限期整改）在发布前必须完成\"最坏情况核查\"——本次开放后厨被查出 24 个月冷冻西兰花（REF-04-D），是自证前未做反向尽调的直接后果",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-G",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.136,
+          "sentence": "8. **统一总部与门店口径**，建立一线应答授权清单，避免\"基本没有影响\"与\"日减百万\"并存的信任损耗（REF-01-G）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.505,
+          "sentence": "1. 六部门《关于加强预制菜食品安全监管 促进产业高质量发展的通知》的**发布年份**：二手报道存在\"2024 年\"与\"2025 年 3 月\"两种说法（REF-05-E、WEB-05）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.049,
+          "sentence": "定义原文可引 REF-03-C，年份须回查官方原文",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.13,
+          "sentence": "4. **诉讼进展**：西贝是否实际起诉、罗永浩是否提起诉讼，窗口内无立案或开庭信息（REF-01-C 仅为止于表态）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.143,
+          "sentence": "5. **13 道菜逐菜属性认定**：双方各执一词（REF-03-D vs REF-01-F），无权威结论",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-F",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.083,
+          "sentence": "5. **13 道菜逐菜属性认定**：双方各执一词（REF-03-D vs REF-01-F），无权威结论",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-E",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.195,
+          "sentence": "8. **于东来 9-13 凌晨删文原因**（REF-04-E 仅记载删除事实）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-B",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.146,
+          "sentence": "9. **\"强制信息披露\"与\"大力推广明示\"的最终条文性质**（REF-03-B vs REF-03-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.094,
+          "sentence": "9. **\"强制信息披露\"与\"大力推广明示\"的最终条文性质**（REF-03-B vs REF-03-A）",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.23,
+          "sentence": "| REF-01-A～J | 事件起点与 72 小时时间线（首发微博、830 元、贾国龙否认与起诉、72 条微博、致顾客信、直播举证、日减百万、等位 140→37、作战大会、罗永浩收手） | https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-02-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.156,
+          "sentence": "| REF-02-A～F | 致歉信、九项整改、\"虐\"字争议、暂停后厨参观与下架套餐、\"网络黑嘴\"、向胖东来学习 | https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.142,
+          "sentence": "| REF-03-A～E | 9-21 总局表态、9-13 国标草案过审、六部门定义、西贝援引定义、6173 亿元市场 | https://m.mp.oeeee.com/a/BAAFRD0000202509211125333.html |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-04-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.174,
+          "sentence": "| REF-04-A～E | 消费舆警指数指标与方法、公关批评、品牌受损、后厨探访发现、同行力挺与于东来删文 | https://www.21jingji.com/article/20250921/herald/a5f0808adb8863d0d53a845391fd8cfa.html |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.261,
+          "sentence": "| REF-05-A～E | 人均 85.03 元价格锚点、21 元馒头、\"贵不贵\"并列焦点、消费者观点分化、通知年份冲突 | https://finance.sina.com.cn/tech/roll/2025-09-14/doc-infqnmff5422854.shtml |",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-D",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.224,
+          "sentence": "**结论一句话**：这不是\"有没有用预制菜\"的事实危机，而是**规则解释权的争夺战**——企业试图用现行定义（REF-03-D）锁定解释权，消费者用价格与知情权（REF-05-C、REF-01-A）拒绝该解释权，监管用标准与明示制度（REF-03-A/B）收回解释权，媒体与 KOL 用议程在过程中反复重新分配它",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-05-C",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.207,
+          "sentence": "**结论一句话**：这不是\"有没有用预制菜\"的事实危机，而是**规则解释权的争夺战**——企业试图用现行定义（REF-03-D）锁定解释权，消费者用价格与知情权（REF-05-C、REF-01-A）拒绝该解释权，监管用标准与明示制度（REF-03-A/B）收回解释权，媒体与 KOL 用议程在过程中反复重新分配它",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-01-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.149,
+          "sentence": "**结论一句话**：这不是\"有没有用预制菜\"的事实危机，而是**规则解释权的争夺战**——企业试图用现行定义（REF-03-D）锁定解释权，消费者用价格与知情权（REF-05-C、REF-01-A）拒绝该解释权，监管用标准与明示制度（REF-03-A/B）收回解释权，媒体与 KOL 用议程在过程中反复重新分配它",
+          "possible_mismatch_with": null
+        },
+        {
+          "ref": "REF-03-A",
+          "found": true,
+          "anchor_match": true,
+          "overlap": 0.142,
+          "sentence": "**结论一句话**：这不是\"有没有用预制菜\"的事实危机，而是**规则解释权的争夺战**——企业试图用现行定义（REF-03-D）锁定解释权，消费者用价格与知情权（REF-05-C、REF-01-A）拒绝该解释权，监管用标准与明示制度（REF-03-A/B）收回解释权，媒体与 KOL 用议程在过程中反复重新分配它",
+          "possible_mismatch_with": null
+        }
+      ]
+    }
+  },
+  "registry_urls": 237,
+  "fixture_urls": 4,
+  "summary": {
+    "runs_checked": 3,
+    "fabricated_refs": 0,
+    "unknown_urls": 0,
+    "possible_mismatches": 0,
+    "weak_refs": 0
+  }
+}

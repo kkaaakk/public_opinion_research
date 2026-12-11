@@ -1,0 +1,192 @@
+{
+  "experiment": "D2: cancellation, timeout and retry",
+  "generated_at": "2026-12-10T15:24:36+00:00",
+  "cancel": {
+    "thread": "spike02-d2-cancel-237a1916",
+    "cancelled": true,
+    "error": null,
+    "checkpoint_after_cancel": {
+      "checkpoints": {
+        "rows": 4,
+        "checkpoint_json_bytes": 2885
+      },
+      "blobs": {
+        "rows": 2,
+        "payload_bytes": 317
+      },
+      "writes": {
+        "rows": 5,
+        "payload_bytes": 660
+      },
+      "namespaces": [
+        {
+          "checkpoint_ns": "",
+          "n": 4
+        }
+      ],
+      "channels": [
+        {
+          "channel": "__pregel_tasks",
+          "n": 1,
+          "bytes": 107
+        },
+        {
+          "channel": "__start__",
+          "n": 1,
+          "bytes": 210
+        }
+      ]
+    },
+    "messages_after_cancel": 2,
+    "resume_error": null,
+    "messages_after_resume": 4,
+    "state_after_resume": {
+      "next": [],
+      "final_text": "cancel run final: CANCEL-TOOL-DONE-2F7"
+    },
+    "checkpoint_after_resume": {
+      "checkpoints": {
+        "rows": 7,
+        "checkpoint_json_bytes": 6728
+      },
+      "blobs": {
+        "rows": 3,
+        "payload_bytes": 318
+      },
+      "writes": {
+        "rows": 10,
+        "payload_bytes": 1263
+      },
+      "namespaces": [
+        {
+          "checkpoint_ns": "",
+          "n": 7
+        }
+      ],
+      "channels": [
+        {
+          "channel": "__pregel_tasks",
+          "n": 2,
+          "bytes": 108
+        },
+        {
+          "channel": "__start__",
+          "n": 1,
+          "bytes": 210
+        }
+      ]
+    },
+    "ledger": {
+      "counts": {
+        "model_call:cancel-model": 2,
+        "tool_start:slow_cancel_tool": 2,
+        "tool_cancelled:slow_cancel_tool": 1,
+        "tool_finally:slow_cancel_tool": 2,
+        "tool_done:slow_cancel_tool": 1
+      },
+      "by_kind": {
+        "model_call": {
+          "cancel-model": 2
+        },
+        "tool_start": {
+          "slow_cancel_tool": 2
+        },
+        "tool_cancelled": {
+          "slow_cancel_tool": 1
+        },
+        "tool_finally": {
+          "slow_cancel_tool": 2
+        },
+        "tool_done": {
+          "slow_cancel_tool": 1
+        }
+      },
+      "total": 8
+    }
+  },
+  "timeout": {
+    "attempts": 2,
+    "timeouts": 2,
+    "final_text": "timeout retry final",
+    "messages": [
+      {
+        "type": "HumanMessage",
+        "name": null,
+        "preview": "call timeout_tool"
+      },
+      {
+        "type": "AIMessage",
+        "name": "spike02-timeout",
+        "preview": ""
+      },
+      {
+        "type": "ToolMessage",
+        "name": "timeout_tool",
+        "preview": "Tool 'timeout_tool' failed after 2 attempts with TimeoutError: application-level tool timeout. Please try again."
+      },
+      {
+        "type": "AIMessage",
+        "name": "spike02-timeout",
+        "preview": "timeout retry final"
+      }
+    ]
+  },
+  "tool_retry": {
+    "attempts": 3,
+    "done": 1,
+    "thread_tool_call_count": {
+      "__all__": 1
+    },
+    "final_text": "flaky final: FLAKY-TOOL-DONE-9K1",
+    "messages": [
+      {
+        "type": "HumanMessage",
+        "name": null,
+        "preview": "call flaky_tool"
+      },
+      {
+        "type": "AIMessage",
+        "name": "spike02-tool-retry",
+        "preview": ""
+      },
+      {
+        "type": "ToolMessage",
+        "name": "flaky_tool",
+        "preview": "FLAKY TOOL RESULT: FLAKY-TOOL-DONE-9K1"
+      },
+      {
+        "type": "AIMessage",
+        "name": "spike02-tool-retry",
+        "preview": "flaky final: FLAKY-TOOL-DONE-9K1"
+      }
+    ]
+  },
+  "model_retry": {
+    "attempts": 3,
+    "ledger_attempts": 3,
+    "final_text": "model retry final"
+  },
+  "model_config": {
+    "class": "ChatOpenAI",
+    "request_timeout": 180.0,
+    "max_retries": 2
+  },
+  "checks": {
+    "cancel_raised_cancelled_error": true,
+    "cancel_propagated_to_async_tool": true,
+    "checkpoint_survived_cancel": true,
+    "resume_after_cancel_completed": true,
+    "cancel_tool_reexecuted": true,
+    "app_timeout_retried": true,
+    "tool_retry_three_attempts": true,
+    "retry_not_counted_by_tool_limit": true,
+    "model_retry_three_attempts": true,
+    "model_timeout_config_present": true
+  },
+  "notes": [
+    "asyncio cancellation propagates to an async tool; a sync blocking tool would keep running in its thread.",
+    "LangChain tools have no native timeout field; the timeout probe wraps the coroutine with asyncio.wait_for.",
+    "Tool/model retries are in-process middleware; they are not process-level recovery.",
+    "Resume after cancellation is an explicit application action, not automatic."
+  ]
+}

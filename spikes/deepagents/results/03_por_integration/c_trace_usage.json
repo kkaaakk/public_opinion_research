@@ -1,0 +1,433 @@
+{
+  "experiment": "C: trace association and actual usage",
+  "generated_at": "2026-12-11T02:15:12+00:00",
+  "runtime": {
+    "python": "3.11.9",
+    "deepagents": "0.7.48",
+    "langchain": "1.5.3",
+    "langchain_core": "1.9.3",
+    "langchain_openai": "1.8.8",
+    "langgraph": "1.3.1",
+    "model": "deepseek-v4.1-flash",
+    "model_family": "DeepSeek-V4.1-Flash",
+    "model_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "model_api_key_env": "DASHSCOPE_API_KEY"
+  },
+  "service": "por-spike03",
+  "model_provider_note": "DeepSeek-V4.1-Flash 通过 DashScope OpenAI 兼容端点调用。直接 DeepSeek 账户余额在首次 A 运行中耗尽（402 Insufficient Balance），该失败运行单独留存；本轮结论不依赖DeepSeek 官方端点。",
+  "thresholds": {
+    "production_trigger_tokens": 111411,
+    "production_keep_messages": 6,
+    "production_offload_tokens": 20000,
+    "app_window_tokens": 131072
+  },
+  "notes": [
+    "只读取 A/B/D 的脱敏证据，不重新调用模型。",
+    "Usage 来自每次模型响应的 provider usage_metadata；未使用供应商账单接口，因此不做计费对账。",
+    "logical_model_calls 按 on_chat_model_start 计数，physical_model_requests 按唯一 run_id 计数；两者不等时标注重试或中断。"
+  ],
+  "sources": {
+    "A": "a_autonomy.json",
+    "B": "b_context_evidence.json",
+    "D": "d_recovery.json"
+  },
+  "runs": {
+    "A": {
+      "source": "A",
+      "thread_id": "spike03-a-20261211-094110-67e2",
+      "duration_s": 173.094,
+      "logical_model_calls": 25,
+      "physical_model_requests": 25,
+      "started_without_end": [],
+      "unknown_usage_requests": 0,
+      "usage_by_category": {
+        "main": {
+          "requests": 10,
+          "input": 143893,
+          "output": 14351,
+          "total": 158244,
+          "cache_read": 109568
+        },
+        "subagent": {
+          "requests": 15,
+          "input": 150144,
+          "output": 19554,
+          "total": 169698,
+          "cache_read": 108672
+        },
+        "summarization": {
+          "requests": 0,
+          "input": 0,
+          "output": 0,
+          "total": 0,
+          "cache_read": 0
+        }
+      },
+      "usage_by_agent": {
+        "por-manager": {
+          "requests": 10,
+          "input": 143893,
+          "output": 14351,
+          "cache_read": 109568,
+          "tools": {
+            "read_file": 5,
+            "list_references": 1,
+            "read_reference": 5,
+            "ls": 2,
+            "task": 2,
+            "web_search": 4
+          }
+        },
+        "evidence-researcher": {
+          "requests": 15,
+          "input": 150144,
+          "output": 19554,
+          "cache_read": 108672,
+          "tools": {
+            "list_references": 2,
+            "read_reference": 9,
+            "web_search": 6,
+            "write_file": 2
+          }
+        }
+      },
+      "tool_calls": {
+        "read_file": 5,
+        "list_references": 3,
+        "read_reference": 14,
+        "ls": 2,
+        "web_search": 10,
+        "write_file": 2,
+        "task": 2
+      },
+      "tool_failures": {},
+      "task_delegations": [
+        {
+          "subagent_type": "evidence-researcher",
+          "duration_s": 58.613,
+          "result_chars": 728
+        },
+        {
+          "subagent_type": "evidence-researcher",
+          "duration_s": 74.354,
+          "result_chars": 728
+        }
+      ],
+      "workspace_io": {
+        "read": [
+          {
+            "agent": "por-manager",
+            "path": "/workspace/notes_regulator_industry.md"
+          },
+          {
+            "agent": "por-manager",
+            "path": "/workspace/notes_consumer_kol.md"
+          }
+        ],
+        "write": [
+          {
+            "agent": "evidence-researcher",
+            "path": "/workspace/notes_regulator_industry.md"
+          },
+          {
+            "agent": "evidence-researcher",
+            "path": "/workspace/notes_consumer_kol.md"
+          }
+        ]
+      },
+      "final_artifacts": [
+        {
+          "path": "/workspace/notes_regulator_industry.md",
+          "chars": 9422
+        },
+        {
+          "path": "/workspace/notes_consumer_kol.md",
+          "chars": 11724
+        }
+      ],
+      "final_report_chars": 11146,
+      "summarization_requests": 0
+    },
+    "B": {
+      "source": "B",
+      "thread_id": "spike03-b-20261211-095821-c347",
+      "duration_s": 553.183,
+      "logical_model_calls": 45,
+      "physical_model_requests": 45,
+      "started_without_end": [],
+      "unknown_usage_requests": 0,
+      "usage_by_category": {
+        "main": {
+          "requests": 24,
+          "input": 362533,
+          "output": 27575,
+          "total": 390108,
+          "cache_read": 225280
+        },
+        "subagent": {
+          "requests": 14,
+          "input": 147553,
+          "output": 15035,
+          "total": 162588,
+          "cache_read": 109568
+        },
+        "summarization": {
+          "requests": 7,
+          "input": 84248,
+          "output": 61692,
+          "total": 145940,
+          "cache_read": 5376
+        }
+      },
+      "usage_by_agent": {
+        "por-manager": {
+          "requests": 24,
+          "input": 362533,
+          "output": 27575,
+          "cache_read": 225280,
+          "tools": {
+            "read_file": 18,
+            "list_references": 2,
+            "read_reference": 7,
+            "web_search": 3,
+            "write_file": 2,
+            "ls": 4,
+            "task": 2
+          }
+        },
+        "summarization": {
+          "requests": 7,
+          "input": 84248,
+          "output": 61692,
+          "cache_read": 5376,
+          "tools": {}
+        },
+        "evidence-researcher": {
+          "requests": 14,
+          "input": 147553,
+          "output": 15035,
+          "cache_read": 109568,
+          "tools": {
+            "list_references": 2,
+            "ls": 1,
+            "read_reference": 7,
+            "web_search": 6,
+            "write_file": 2
+          }
+        }
+      },
+      "tool_calls": {
+        "read_file": 18,
+        "list_references": 4,
+        "read_reference": 14,
+        "web_search": 9,
+        "write_file": 4,
+        "ls": 5,
+        "task": 2
+      },
+      "tool_failures": {},
+      "task_delegations": [
+        {
+          "subagent_type": "evidence-researcher",
+          "duration_s": 53.978,
+          "result_chars": 728
+        },
+        {
+          "subagent_type": "evidence-researcher",
+          "duration_s": 68.548,
+          "result_chars": 728
+        }
+      ],
+      "workspace_io": {
+        "read": [
+          {
+            "agent": "por-manager",
+            "path": "/workspace/timeline-draft.md"
+          },
+          {
+            "agent": "por-manager",
+            "path": "/workspace/timeline-draft.md"
+          },
+          {
+            "agent": "por-manager",
+            "path": "/workspace/window-0922-0930.md"
+          },
+          {
+            "agent": "por-manager",
+            "path": "/workspace/conflict-check.md"
+          },
+          {
+            "agent": "por-manager",
+            "path": "/workspace/conflict-check.md"
+          },
+          {
+            "agent": "por-manager",
+            "path": "/workspace/timeline-draft.md"
+          }
+        ],
+        "write": [
+          {
+            "agent": "por-manager",
+            "path": "/workspace/timeline-draft.md"
+          },
+          {
+            "agent": "evidence-researcher",
+            "path": "/workspace/window-0922-0930.md"
+          },
+          {
+            "agent": "evidence-researcher",
+            "path": "/workspace/conflict-check.md"
+          },
+          {
+            "agent": "por-manager",
+            "path": "/workspace/timeline-draft.md"
+          }
+        ]
+      },
+      "final_artifacts": [
+        {
+          "path": "/workspace/timeline-draft.md",
+          "chars": 8666
+        },
+        {
+          "path": "/workspace/window-0922-0930.md",
+          "chars": 4064
+        },
+        {
+          "path": "/workspace/conflict-check.md",
+          "chars": 7714
+        }
+      ],
+      "final_report_chars": 13569,
+      "summarization_requests": 7
+    },
+    "D": {
+      "source": "D",
+      "thread_id": "spike03-d-20261211-100949-464c",
+      "duration_s": 202.602,
+      "logical_model_calls": 24,
+      "physical_model_requests": 24,
+      "started_without_end": [],
+      "unknown_usage_requests": 0,
+      "usage_by_category": {
+        "main": {
+          "requests": 8,
+          "input": 81257,
+          "output": 12571,
+          "total": 93828,
+          "cache_read": 0
+        },
+        "subagent": {
+          "requests": 16,
+          "input": 178769,
+          "output": 24723,
+          "total": 203492,
+          "cache_read": 0
+        },
+        "summarization": {
+          "requests": 0,
+          "input": 0,
+          "output": 0,
+          "total": 0,
+          "cache_read": 0
+        }
+      },
+      "usage_by_agent": {
+        "main": {
+          "requests": 2,
+          "input": 37363,
+          "output": 9623,
+          "total": 46986,
+          "cache_read": 0
+        },
+        "evidence-researcher+stakeholder-analyst": {
+          "requests": 16,
+          "input": 178769,
+          "output": 24723,
+          "total": 203492,
+          "cache_read": 0
+        },
+        "summarization": {
+          "requests": 0,
+          "input": 0,
+          "output": 0,
+          "total": 0,
+          "cache_read": 0
+        }
+      },
+      "tool_calls": {
+        "read_file": 6,
+        "list_references": 3,
+        "read_reference": 12,
+        "task": 2,
+        "ls": 3,
+        "web_search": 5,
+        "write_file": 2,
+        "slow_evidence_scan": 2
+      },
+      "tool_failures": {},
+      "task_delegations": [
+        {
+          "subagent_type": null,
+          "duration_s": null,
+          "result_chars": 549
+        },
+        {
+          "subagent_type": null,
+          "duration_s": null,
+          "result_chars": 513
+        }
+      ],
+      "workspace_io": {
+        "read": [],
+        "write": []
+      },
+      "final_artifacts": [
+        {
+          "path": "/workspace/evidence-web.md",
+          "chars": 6016
+        },
+        {
+          "path": "/workspace/stakeholder.md",
+          "chars": 15987
+        }
+      ],
+      "final_report_chars": 11568,
+      "summarization_requests": 0,
+      "usage_note": "初始进程的已完成模型请求 usage 由增量 trace 恢复；终止时受控工具正在执行，没有在途模型请求。"
+    }
+  },
+  "totals": {
+    "input": 1148397,
+    "output": 175501,
+    "total": 1323898,
+    "cache_read": 558464,
+    "requests": 94
+  },
+  "recovery_usage": {
+    "killed_pid": null,
+    "killed_process_usage": "unknown",
+    "reason": "原始子进程被 taskkill 终止；进程内的 collector 与最后一次模型请求的 usage 随进程消失，不按 0 消耗处理，也不做估算。恢复进程的 usage 单独记录。"
+  },
+  "consistency": {
+    "usage_source": "provider usage_metadata on each model response",
+    "billing_reconciliation": "not performed",
+    "retry_or_duplicate_requests": {
+      "A": {
+        "logical": 25,
+        "physical": 25,
+        "unmatched": []
+      },
+      "B": {
+        "logical": 45,
+        "physical": 45,
+        "unmatched": []
+      },
+      "D": {
+        "logical": 24,
+        "physical": 24,
+        "unmatched": []
+      }
+    }
+  }
+}
