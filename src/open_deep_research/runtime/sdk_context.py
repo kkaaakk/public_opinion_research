@@ -579,7 +579,9 @@ class SDKContextHarness:
                 )
             progress = updated.model_dump(mode="json")
             refs = references_in(dumps(progress))
-            refs.update(ref for finding in updated.findings for ref in finding.evidence_refs)
+            refs.update(
+                evidence.ref for finding in updated.findings for evidence in finding.evidence_refs
+            )
             if not refs <= self.visible_memory().keys():
                 raise ValueError("Research progress contains an unavailable reference")
         except Exception as exc:

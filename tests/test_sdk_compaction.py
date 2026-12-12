@@ -87,6 +87,9 @@ def test_summarize_history_merges_progress_and_keeps_task(monkeypatch):
     request, = requests
     assert request.schema_name == "ResearchProgress"
     assert all(text in request.prompt for text in ("SOURCE PENDING", "CURRENT TASK", "older tool steps"))
+    assert "Copy the exact original result ID" in request.prompt
+    assert "omit empty or irrelevant results" in request.prompt
+    assert "Update descriptions" in request.prompt
 
 
 @pytest.mark.parametrize("empty", [False, True], ids=["missing-field", "empty-progress"])
@@ -101,6 +104,24 @@ def test_summarize_history_rejects_incomplete_update(monkeypatch, empty):
             "closed turns", previous_progress=None, task_context="task", model_name="openai:fixture-summary",
         ))
     assert len(request) == 1
+
+
+@pytest.mark.parametrize("evidence", [
+    "TOOL_old",
+    {"ref": "TOOL_old"},
+    {"ref": "TOOL_old", "description": " \t "},
+    {"ref": 42, "description": "Signed notice confirms the date."},
+], ids=["bare-id", "missing-description", "blank-description", "nonstring-id"])
+def test_summarize_history_requires_structured_evidence(monkeypatch, evidence):
+    fields = _progress().model_dump()
+    fields["findings"] = [{"content": "County notice dated April 3", "evidence_refs": [evidence]}]
+    requests = install_sequence(monkeypatch, fields)
+
+    with pytest.raises(ModelOutputError, match="Invalid structured output"):
+        asyncio.run(summarize_history(
+            "closed turns", previous_progress=None, task_context="task", model_name="openai:fixture-summary",
+        ))
+    assert len(requests) == 1
 
 
 @pytest.mark.parametrize("input_tokens", [None, 0, 3199])
@@ -120,7 +141,10 @@ def test_compaction_keeps_three_recent_turns_and_reapplies_progress_at_low_usage
         "call-0", "search", "{}", 1, status="succeeded", result_ref=ref,
     )
     updated = _progress(
-        findings=[{"content": "County notice dated April 3", "evidence_refs": [ref]}],
+        findings=[{
+            "content": "County notice dated April 3",
+            "evidence_refs": [{"ref": ref, "description": "County register records the notice's issue date."}],
+        }],
         evidence_gaps=["Verify next date"],
     )
     requests = install_sequence(monkeypatch, updated)
@@ -147,7 +171,7 @@ def test_compaction_keeps_three_recent_turns_and_reapplies_progress_at_low_usage
     assert len(requests) == 1
 
 
-@pytest.mark.parametrize("kind", ["visible", "other-role", "invented"])
+@pytest.mark.parametrize("kind", ["visible", "other-role", "invented", "altered", "inline"])
 def test_progress_references_respect_existing_grants_and_can_drop_older_refs(monkeypatch, kind):
     harness, data = _input(unit_count=4, capacity=4300)
     harness.run_id = "run"
@@ -163,7 +187,10 @@ def test_progress_references_respect_existing_grants_and_can_drop_older_refs(mon
     harness.results["call-0"] = ObservedToolResult(
         "call-0", "search", "{}", 1, status="succeeded", result_ref=unused,
     )
-    prior = _progress(findings=[{"content": "Prior finding", "evidence_refs": [unused]}])
+    prior = _progress(findings=[{
+        "content": "Prior finding",
+        "evidence_refs": [{"ref": unused, "description": "Earlier notice lists the proposed timetable."}],
+    }])
     previous = {
         "progress": prior.model_dump(),
         "covered_history_until": 4,
@@ -171,9 +198,10 @@ def test_progress_references_respect_existing_grants_and_can_drop_older_refs(mon
     }
     harness.progress_checkpoint = previous
     data.input[6]["output"] += f" {public} {internal}"
-    candidate = {"visible": public, "other-role": internal, "invented": "TOOL_fake"}[kind]
+    candidate = {"other-role": internal, "invented": "TOOL_fake", "altered": f" {public}"}.get(kind, public)
+    description = f"Related material {internal}" if kind == "inline" else "County register records the issue date."
     requests = install_sequence(monkeypatch, _progress(
-        findings=[{"content": "Check the notice", "evidence_refs": [candidate]}],
+        findings=[{"content": "Check the notice", "evidence_refs": [{"ref": candidate, "description": description}]}],
     ))
     result = asyncio.run(harness._compact_history(data, TEST_AGENT))
     assert len(requests) == 1 and unused in requests[0].prompt
@@ -298,7 +326,11 @@ def test_unknown_model_keeps_the_conservative_application_window():
 
 @pytest.mark.parametrize("complete", [True, False], ids=["success", "failure"])
 def test_context_checkpoint_replays_progress_without_rebilling(monkeypatch, budget_db, complete):
-    progress = PROGRESS if complete else _progress()
+    ref = "TOOL_" + "b" * 64
+    progress = _progress(findings=[{
+        "content": "County notice dated April 3",
+        "evidence_refs": [{"ref": ref, "description": "County register lists the issue date of the signed notice."}],
+    }]) if complete else _progress()
     requests = install_sequence(monkeypatch, Reply(progress, 5, 3))
     serializer = RunJSON()
     model_record = serializer.serialize(ModelResponse(
@@ -320,6 +352,10 @@ def test_context_checkpoint_replays_progress_without_rebilling(monkeypatch, budg
     windows = []
     for _ in range(2):
         harness, original = _input(input_tokens=None)
+        original.input[3]["output"] += f" {ref}"
+        harness.results["call-0"] = ObservedToolResult(
+            "call-0", "search", "{}", 1, status="succeeded", result_ref=ref,
+        )
         asyncio.run(CONTEXT_HOOKS.on_llm_end(
             RunContextWrapper(context=harness.context), TEST_AGENT, serializer.deserialize(model_record),
         ))
@@ -343,6 +379,43 @@ def test_context_checkpoint_replays_progress_without_rebilling(monkeypatch, budg
         original.input[0]["content"] = "changed task"
         with pytest.raises(ExecutionControlError, match="does not match SDK history"):
             asyncio.run(harness.durable_filter_model_input(data))
+
+
+def test_legacy_checkpoint_replays_and_is_available_to_the_next_summary(monkeypatch):
+    harness, original = _input()
+    ref = "TOOL_" + "a" * 64
+    legacy = _progress().model_dump()
+    legacy["findings"] = [{"content": "Prior finding", "evidence_refs": [ref]}]
+    serializer = RunJSON()
+    saved = serializer.serialize({
+        "failed_at": None,
+        "checkpoint": {
+            "progress": legacy,
+            "covered_history_until": 4,
+            "prefix_digest": digest(original.input[:4]),
+        },
+    })
+
+    async def replay(_options, _prepare):
+        return serializer.deserialize(saved)
+
+    monkeypatch.setattr(sdk_context.DBOS, "run_step_async", replay)
+    requests = install_sequence(monkeypatch, _progress(evidence_gaps=[f"Verify source {ref}"]))
+    harness.results["call-0"] = ObservedToolResult(
+        "call-0", "search", "{}", 1, status="succeeded", result_ref=ref,
+    )
+    data = CallModelData(model_data=original, agent=TEST_AGENT, context=harness.context)
+
+    async def scenario():
+        replayed = await harness.durable_filter_model_input(data)
+        assert replayed.input[1]["content"] == f"<Research Progress>\n{dumps(legacy)}\n</Research Progress>"
+        assert not requests
+        await harness.filter_model_input(data)
+
+    asyncio.run(scenario())
+    request, = requests
+    assert dumps(legacy) in request.prompt
+    assert harness.progress_checkpoint["progress"]["evidence_gaps"] == [f"Verify source {ref}"]
 
 
 def test_end_hook_distinguishes_zero_and_missing_usage_across_invocations():
